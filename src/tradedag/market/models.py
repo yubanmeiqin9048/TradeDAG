@@ -43,7 +43,7 @@ from tradedag.kernel.rules import (
     auction_collect_at,
     continuous_session_start,
 )
-from tradedag.kernel.types import Form
+from tradedag.kernel.types import Form, HistoricalApproximations
 
 
 @dataclass(frozen=True)
@@ -160,20 +160,6 @@ class FineMatchingDayContext:
     lower_limit: Decimal | None
     open_auction_unmatched_shares: int | None
     suspended: bool
-
-
-@dataclass(frozen=True)
-class HistoricalApproximations:
-    """
-    历史回测与画布回放的三项显式历史近似开关。
-
-    `book_pricing` 默认开启；`static_facts`（静态行业、所属板块、场内 ETF 当日回转及特殊涨跌停比例近似）与
-    `non_pit_sources`（非时点选股目录近似）默认关闭。
-    """
-
-    book_pricing: bool = True
-    static_facts: bool = False
-    non_pit_sources: bool = False
 
 
 @dataclass(frozen=True)

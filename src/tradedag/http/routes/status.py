@@ -7,26 +7,23 @@ from __future__ import annotations
 from typing import Literal
 
 from fastapi import APIRouter
+from tradedag_sdk.advice import ADVICE_CAPABILITY_ID
 from tradedag_sdk.terminal import TERMINAL_CAPABILITY_ID
 from tradedag_sdk.types import BEIJING
 
 from tradedag.http.core import UNREGISTERED_CAPABILITY_REASON, AdminDep, AdminState
-from tradedag.trading.models import ServiceStatus, TerminalSessionStatus
+from tradedag.trading.models import ServiceStatus
 
 router = APIRouter(prefix="/api/workbench", tags=["P08"])
 
 
 def _capability_service_status(
     admin: AdminState,
-    service: Literal["sources", "market", "terminal"],
+    service: Literal["sources", "market", "advice", "terminal"],
 ) -> ServiceStatus:
     summary = admin.plugins.capability_summary(service)
     if summary is not None:
-        terminal_session = (
-            TerminalSessionStatus.model_validate(summary.terminal_session.model_dump())
-            if service == TERMINAL_CAPABILITY_ID and summary.terminal_session is not None
-            else None
-        )
+        terminal_session = summary.terminal_session if service == TERMINAL_CAPABILITY_ID else None
         return ServiceStatus(
             service=service,
             state=summary.service_state,
@@ -55,6 +52,7 @@ def _collect_status(admin: AdminState) -> tuple[ServiceStatus, ...]:
     return (
         _capability_service_status(admin, "sources"),
         _capability_service_status(admin, "market"),
+        _capability_service_status(admin, ADVICE_CAPABILITY_ID),
         calendar,
         _capability_service_status(admin, TERMINAL_CAPABILITY_ID),
         *admin.worker_status(),
@@ -64,6 +62,6 @@ def _collect_status(admin: AdminState) -> tuple[ServiceStatus, ...]:
 @router.get("/status", operation_id="get_status")
 def status(admin: AdminDep) -> tuple[ServiceStatus, ...]:
     """
-    汇总选股来源、行情、交易日历、终端会话与后台工作线程的当前运行状态。
+    汇总选股来源、行情、仓位建议、交易日历、终端会话与后台工作线程的当前运行状态。
     """
     return _collect_status(admin)

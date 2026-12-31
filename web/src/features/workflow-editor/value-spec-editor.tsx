@@ -1,9 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, ChevronDown, ChevronRight, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { formulaPresetsQueryOptions } from "@/shared/api/queries";
 import {
   api,
   type AvailableField,
@@ -11,7 +9,6 @@ import {
   type FieldNamespace,
   type FormulaInputRequirement,
   type InputSpec,
-  type Preset,
   type ValueUnit,
 } from "@/shared/api/resources";
 import { FormulaEditor, type FormulaEditorHandle } from "@/shared/components/formula-editor";
@@ -793,7 +790,7 @@ export function MissingFallbackEditor({
   );
 }
 
-/** 公式参数绑定编辑器：支持参数预设套用，以及每个参数在「固定数值」与「动态字段/内联表达式」间切换。 */
+/** 公式参数绑定编辑器：支持每个参数在「固定数值」与「动态字段/内联表达式」间切换。 */
 export function FormulaParameterBindings({
   def,
   use,
@@ -808,44 +805,12 @@ export function FormulaParameterBindings({
   onChange: (nextUse: FormulaUse) => void;
 }) {
   const prefix = ariaPrefix ? `${ariaPrefix} ` : "";
-  const presetsQuery = useQuery(
-    formulaPresetsQueryOptions(
-      def.formula_id,
-      { offset: 0, limit: 100 },
-      { enabled: def.parameters.length > 0 },
-    ),
-  );
-  const presets: Preset[] =
-    def.parameters.length > 0 && Array.isArray(presetsQuery.data?.items)
-      ? presetsQuery.data.items
-      : [];
 
   if (def.parameters.length === 0) return null;
 
   return (
     <div className="flex flex-col gap-2.5 border-t border-border-soft/80 pt-2.5">
       <span className="text-2xs font-medium text-muted-foreground">公式参数绑定</span>
-      {presets.length > 0 && (
-        <Field label="参数预设">
-          <Select
-            ariaLabel={`${prefix}参数预设`}
-            value=""
-            placeholder="套用参数预设"
-            options={presets.map((p) => [p.preset_id, p.name])}
-            onChange={(presetId) => {
-              const preset = presets.find((p) => p.preset_id === presetId);
-              if (!preset) return;
-              const nextParams: Record<string, ValueSpec> = Object.fromEntries(
-                def.parameters.map((p) => [p.name, constantOperand(p.default)]),
-              );
-              for (const [k, v] of Object.entries(preset.parameters as Record<string, unknown>)) {
-                if (typeof v === "number") nextParams[k] = constantOperand(v);
-              }
-              onChange({ ...use, parameters: nextParams });
-            }}
-          />
-        </Field>
-      )}
       {def.parameters.map((p) => {
         const raw = use.parameters[p.name];
         const bindingMode: "number" | "field" | "expression" =
@@ -1231,7 +1196,7 @@ export function SetStatSubEditor({
     items: [
       {
         kind: "compare",
-        left: fieldRefOperand("market", "change_pct"),
+        left: fieldRefOperand("market", "change_rate"),
         comparison: { operator: "gt", threshold: constantOperand(0, "percent"), upper: null },
       },
     ],

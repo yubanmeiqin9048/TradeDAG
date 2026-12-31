@@ -23,13 +23,11 @@ import {
   type ListBacktestsQuery,
   type BacktestRoundSummary,
   type BacktestRunDetail,
-  type NodeType,
   type Order,
   type Page,
   type Plan,
   type PluginConfigView,
   type PluginsOverview,
-  type Preset,
   type Revision,
   type ServiceStatus,
   type StrategyGroup,
@@ -55,7 +53,6 @@ export const RESOURCE_TOPICS: readonly ChangeTopic[] = ["account", "plans", "ord
 export const queryKeys = {
   fieldCatalog: ["field-catalog"] as const,
   status: ["status"] as const,
-  nodeTypes: ["node-types"] as const,
   strategies: ["strategies"] as const,
   advice: {
     today: ["advice", "today"] as const,
@@ -173,8 +170,6 @@ export const queryKeys = {
   },
   formulas: {
     list: (limit: number) => ["formulas", "list", { limit }] as const,
-    presets: (formulaId: string, params: { offset?: number; limit?: number }) =>
-      ["formulas", formulaId, "presets", params] as const,
     references: (formulaId: string, params: { offset: number; limit: number; order?: SortOrder }) =>
       ["formulas", formulaId, "references", params] as const,
   },
@@ -392,27 +387,6 @@ export function formulasListQueryOptions(limit = 500, options?: { enabled?: bool
   });
 }
 
-export function formulaPresetsQueryOptions(
-  formulaId: string,
-  params: { offset?: number; limit?: number } = { limit: 100 },
-  options?: { enabled?: boolean; topics?: readonly ChangeTopic[] },
-) {
-  return workbenchQueryOptions<Page<Preset>>({
-    queryKey: queryKeys.formulas.presets(formulaId, params),
-    queryFn: (signal) => api.presets(formulaId, params, signal),
-    topics: options?.topics,
-    enabled: options?.enabled,
-  });
-}
-
-export function nodeTypesQueryOptions() {
-  return workbenchQueryOptions<NodeType[]>({
-    queryKey: queryKeys.nodeTypes,
-    queryFn: (signal) => api.nodeTypes(signal),
-    staleTime: Infinity,
-  });
-}
-
 export function strategiesQueryOptions(options?: { enabled?: boolean }) {
   return workbenchQueryOptions<StrategyGroup[]>({
     queryKey: queryKeys.strategies,
@@ -511,7 +485,11 @@ export function backtestPreviewQueryOptions(
 ) {
   return workbenchQueryOptions<BacktestConfigPreview>({
     queryKey: queryKeys.backtests.preview(workflowIds),
-    queryFn: (signal) => api.previewBacktestConfig({ workflow_ids: [...workflowIds] }, signal),
+    queryFn: (signal) =>
+      api.previewBacktestConfig(
+        { workflows: workflowIds.map((workflow_id) => ({ workflow_id })) },
+        signal,
+      ),
     topics: ["workflows", "account", "formulas"],
     enabled: (options?.enabled ?? true) && workflowIds.length > 0,
   });

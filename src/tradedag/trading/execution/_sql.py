@@ -26,7 +26,6 @@ from tradedag.trading.models import (
     FunnelPlanRow,
     OpenOrderSnapshot,
     Order,
-    OrderEvidence,
     OrderOrigin,
     OrderSummary,
     PendingResourceRejection,
@@ -34,6 +33,7 @@ from tradedag.trading.models import (
     PlanningDecision,
     PlanningSkip,
     SimulatedMatch,
+    TerminalOrderEvidence,
     TradingEnvironment,
 )
 from tradedag.trading.venues.sim_realtime import SimBookSide, SimulatedBaseline
@@ -52,7 +52,7 @@ _BATCH = TypeAdapter(Batch)
 _PLAN = TypeAdapter(Plan)
 _ORDER = TypeAdapter(Order)
 _FILL = TypeAdapter(BookedFill)
-_EVIDENCE = TypeAdapter(OrderEvidence)
+_EVIDENCE = TypeAdapter(TerminalOrderEvidence)
 _SIM_MATCH = TypeAdapter(SimulatedMatch)
 _SIM_BASELINE = TypeAdapter(SimulatedBaseline)
 
@@ -1059,17 +1059,17 @@ class ExecutionStore:
             plans=tuple(plan_rows),
         )
 
-    def save_evidence(self, tx: WriteTx, evidence: OrderEvidence) -> None:
+    def save_evidence(self, tx: WriteTx, evidence: TerminalOrderEvidence) -> None:
         write_conn(tx).execute(
             "INSERT INTO ex_evidence(id,body) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
             (evidence.evidence_id, _EVIDENCE.dump_json(evidence).decode()),
         )
 
-    def find_evidence(self, tx: ReadTx, evidence_id: str) -> OrderEvidence | None:
+    def find_evidence(self, tx: ReadTx, evidence_id: str) -> TerminalOrderEvidence | None:
         row = read_conn(tx).execute("SELECT body FROM ex_evidence WHERE id=?", (evidence_id,)).fetchone()
         return None if row is None else _EVIDENCE.validate_json(row[0])
 
-    def list_evidence(self, tx: ReadTx, *, order_id: str | None = None) -> tuple[OrderEvidence, ...]:
+    def list_evidence(self, tx: ReadTx, *, order_id: str | None = None) -> tuple[TerminalOrderEvidence, ...]:
         if order_id is None:
             rows = read_conn(tx).execute("SELECT body FROM ex_evidence ORDER BY rowid")
         else:
@@ -1086,7 +1086,7 @@ class ExecutionStore:
         row = read_conn(tx).execute("SELECT 1 FROM ex_manual_evidence WHERE evidence_id=?", (evidence_id,)).fetchone()
         return row is not None
 
-    def find_evidence_command(self, tx: ReadTx, order_id: str, key: str) -> OrderEvidence | None:
+    def find_evidence_command(self, tx: ReadTx, order_id: str, key: str) -> TerminalOrderEvidence | None:
         row = (
             read_conn(tx)
             .execute(
@@ -1097,7 +1097,7 @@ class ExecutionStore:
         )
         return None if row is None else _EVIDENCE.validate_json(row[0])
 
-    def record_evidence_command(self, tx: WriteTx, order_id: str, key: str, evidence: OrderEvidence) -> None:
+    def record_evidence_command(self, tx: WriteTx, order_id: str, key: str, evidence: TerminalOrderEvidence) -> None:
         write_conn(tx).execute(
             "INSERT INTO ex_command(action,target,key,body) VALUES ('evidence',?,?,?)",
             (order_id, key, _EVIDENCE.dump_json(evidence).decode()),

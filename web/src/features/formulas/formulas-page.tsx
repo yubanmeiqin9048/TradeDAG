@@ -17,8 +17,8 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { newCommandKey } from "@/shared/api/client";
-import { formulaPresetsQueryOptions, formulasListQueryOptions } from "@/shared/api/queries";
-import { api, type Definition, type EntryImpact, type FormulaInputRequirement, type Preset } from "@/shared/api/resources";
+import { formulasListQueryOptions } from "@/shared/api/queries";
+import { api, type Definition, type EntryImpact, type FormulaInputRequirement } from "@/shared/api/resources";
 import { CountBadge } from "@/shared/ui/count-badge";
 import { EntryImpactPreview, EntryImpactSummary } from "@/shared/components/entry-impact";
 import { FormulaEditor, type FormulaEditorHandle } from "@/shared/components/formula-editor";
@@ -47,13 +47,12 @@ import { toast } from "@/shared/ui/toast";
 import { Tip } from "@/shared/ui/tooltip";
 import { useAction } from "@/shared/hooks/use-command";
 import { useUnsavedGuard } from "@/shared/hooks/use-unsaved-guard";
-import { useVisibleOnce } from "@/shared/hooks/use-visible-once";
 import { shortId } from "@/shared/lib/format";
 import { tokenizeFormula } from "@/shared/lib/formula-language";
 import { refetchAll } from "@/shared/lib/query";
 import { cn } from "@/shared/lib/utils";
 
-import { FormulaErrorBanner, PresetsCard, ReferencesCard } from "./presets-and-refs";
+import { FormulaErrorBanner, ReferencesCard } from "./presets-and-refs";
 import { SyntaxReferencePopover } from "./syntax-popover";
 import { TrialCard, type TrialCardHandle } from "./trial-card";
 
@@ -65,7 +64,7 @@ const FILTERS: FilterKey[] = ["active", "custom", "builtin", "archived"];
 
 const FILTER_META: Record<FilterKey, { label: string; hint: string }> = {
   active: { label: "可用", hint: "全部可用公式（自定义与内置模板）" },
-  custom: { label: "自定义", hint: "可编辑文本、参数与预设" },
+  custom: { label: "自定义", hint: "可编辑文本与参数" },
   builtin: { label: "内置", hint: "只读模板 · 可复制后改写" },
   archived: { label: "已归档", hint: "新修订不可再引用" },
 };
@@ -593,23 +592,12 @@ function FormulaDetail({
   const [validated, setValidated] = useState<string>();
   const [receipt, setReceipt] = useState<{ draft: string; entries: EntryImpact[] }>();
   const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
-  const [trialPresetFill, setTrialPresetFill] = useState<{ seq: number; values: Record<string, number> }>();
   const [lastCommand, setLastCommand] = useState<"validate" | "save">("save");
 
   const editorRef = useRef<FormulaEditorHandle | null>(null);
   const trialRef = useRef<TrialCardHandle | null>(null);
 
   const preview = useCallback(() => api.formulaImpact(def.formula_id), [def.formula_id]);
-  const { ref: presetsRef, visible: presetsVisible } = useVisibleOnce<HTMLElement>();
-  const { ref: trialPresetsRef, visible: trialPresetsVisible } = useVisibleOnce<HTMLDivElement>();
-  const presetsVisibleInAnyEntry = presetsVisible || trialPresetsVisible;
-  const presets = useQuery(
-    formulaPresetsQueryOptions(
-      def.formula_id,
-      { limit: 100 },
-      { enabled: !isNew && presetsVisibleInAnyEntry, topics: ["formulas"] },
-    ),
-  );
   const remembered = useRef({ params: new Map<string, Param>(), outs: new Map<string, Out>() });
   const save = useAction(api.saveFormula);
   const validate = useAction(api.validateFormula);
@@ -721,16 +709,6 @@ function FormulaDetail({
 
   const signalCount = effectiveDraft.outputs.filter((o) => o.kind === "signal").length;
   const numberCount = effectiveDraft.outputs.length - signalCount;
-  const presetsList = presets.data?.items ?? [];
-
-  const handleApplyPresetToTrial = (preset: Preset) => {
-    const next: Record<string, number> = {};
-    for (const [k, v] of Object.entries(preset.parameters as Record<string, unknown>)) {
-      if (typeof v === "number") next[k] = v;
-    }
-    setTrialPresetFill((prev) => ({ seq: (prev?.seq ?? 0) + 1, values: next }));
-    toast.info("已套用预设到试算", preset.name);
-  };
 
   return (
     <div className="flex min-h-0 min-w-0 flex-col gap-3 lg:h-full lg:overflow-hidden">
@@ -969,24 +947,10 @@ function FormulaDetail({
             def={effectiveDraft}
             liveInputRequirement={liveInputReq}
             outputIssue={outputIssue}
-            presets={presetsList}
-            presetsRef={isNew ? undefined : trialPresetsRef}
-            presetFill={trialPresetFill}
             trialRef={trialRef}
           />
 
-          {!isNew && (
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-              <PresetsCard
-                cardRef={presetsRef}
-                def={def}
-                readOnly={!!def.archived}
-                presets={presets}
-                onApplyPreset={handleApplyPresetToTrial}
-              />
-              <ReferencesCard formulaId={def.formula_id} definition={def} />
-            </div>
-          )}
+          {!isNew && <ReferencesCard formulaId={def.formula_id} definition={def} />}
         </div>
       </div>
 

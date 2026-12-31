@@ -208,7 +208,7 @@ class AdviceService:
                 received_at=as_of_bj,
                 available_at=None,
                 next_check_at=min(available_bj, cutoff),
-                deadline=cutoff,
+                cutoff=cutoff,
                 problem=None,
             )
         if ephemeral is not None and key is not None:
@@ -234,7 +234,7 @@ class AdviceService:
             received_at=available_bj,
             available_at=available_bj,
             next_check_at=None,
-            deadline=cutoff,
+            cutoff=cutoff,
             problem=None,
         )
 
@@ -310,7 +310,7 @@ class AdviceService:
                     received_at=eval_at,
                     available_at=None,
                     next_check_at=min(available_bj, cutoff),
-                    deadline=cutoff,
+                    cutoff=cutoff,
                     problem=None,
                 )
             return AdviceResult(
@@ -322,7 +322,7 @@ class AdviceService:
                 received_at=state.received_at or eval_at,
                 available_at=available_bj,
                 next_check_at=None,
-                deadline=cutoff,
+                cutoff=cutoff,
                 problem=None,
             )
         return AdviceResult(
@@ -334,7 +334,7 @@ class AdviceService:
             received_at=state.received_at or eval_at,
             available_at=None,
             next_check_at=min(state.next_read_at, cutoff),
-            deadline=cutoff,
+            cutoff=cutoff,
             problem=state.problem,
         )
 
@@ -524,7 +524,7 @@ class AdviceService:
                         received_at=now,
                         available_at=None,
                         next_check_at=min(now + timedelta(seconds=_BUSY_RETRY_SECONDS), cutoff),
-                        deadline=cutoff,
+                        cutoff=cutoff,
                         problem=None,
                     )
             elif state is not None and now < state.next_read_at:
@@ -559,7 +559,7 @@ class AdviceService:
                     received_at=started_at,
                     available_at=None,
                     next_check_at=min(now + timedelta(seconds=_BUSY_RETRY_SECONDS), cutoff),
-                    deadline=cutoff,
+                    cutoff=cutoff,
                     problem=None,
                 )
         finally:

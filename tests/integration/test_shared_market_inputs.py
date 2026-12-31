@@ -80,14 +80,14 @@ def _quote(
     evidence = _stamp(clock, source=source)
     book_stamp = _stamp(clock, source=source) if with_book else None
     bids = (BookLevel(1, Decimal("8.4"), Decimal(100)),) if with_book else ()
-    pct = (last / previous_close - 1) * 100 if last is not None and previous_close else None
+    rate = last / previous_close - 1 if last is not None and previous_close else None
     return Quote(
         security=security,
         stamp=evidence,
         last=last,
         open=opening,
         previous_close=previous_close,
-        change_pct=pct,
+        change_rate=rate,
         bids=bids,
         asks=(),
         book_stamp=book_stamp,

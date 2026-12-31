@@ -208,7 +208,7 @@ def _holding_member(ledger: Ledger, uow: UnitOfWork, position: PositionKey) -> M
             if pos.position == position
         ]
     shares = holdings[0].shares if holdings else None
-    return Member(position, (), {}, (), None, None, None, shares, holdings=tuple(holdings))
+    return Member(position, (), (), None, None, None, shares, holdings=tuple(holdings))
 
 
 def _upstream_ancestors(target_node_id: str, incoming: dict[str, list[tuple[str, str, str]]]) -> set[str]:
@@ -276,7 +276,7 @@ def _resolve_draft_input_members(
         cfg = node.config
         if isinstance(cfg, SecuritiesNode):
             port_rows[nid, "out"] = tuple(
-                Member(sec, (), {}, (), None, None, None, None).with_name(sec.name or env.market.cached_name(sec))
+                Member(sec, (), (), None, None, None, None).with_name(sec.name or env.market.cached_name(sec))
                 for sec in sorted(cfg.securities, key=order_key)
             )
         elif isinstance(cfg, WatchlistNode):
@@ -287,7 +287,6 @@ def _resolve_draft_input_members(
                 Member(
                     wm.security,
                     wm.source_ids,
-                    {},
                     (),
                     None,
                     None,
@@ -312,7 +311,6 @@ def _resolve_draft_input_members(
                 Member(
                     sec,
                     (),
-                    {},
                     (),
                     None,
                     None,
@@ -338,7 +336,7 @@ def _resolve_draft_input_members(
             unique_members = tuple(sorted(set(data.members), key=order_key))
             source_snapshots[source_ref] = frozenset(unique_members)
             port_rows[nid, "out"] = tuple(
-                Member(sec, (source_ref,), {}, (), None, None, None, None, strategy_hit_count=1).with_name(
+                Member(sec, (source_ref,), (), None, None, None, None, strategy_hit_count=1).with_name(
                     sec.name or env.market.cached_name(sec)
                 )
                 for sec in unique_members
@@ -455,7 +453,7 @@ def _collect_item_inputs(
                     continue
                 v = getattr(raw_q, spec.quote_field, None)
                 if v is not None:
-                    snapshot[f"{prefix}{spec.label}"] = float(v / 100) if spec.quote_field == "change_pct" else float(v)
+                    snapshot[f"{prefix}{spec.label}"] = float(v)
     for cv in member.computed_fields:
         snapshot[cv.name] = cv.value
     if param_values:
@@ -473,8 +471,6 @@ def run_batch_trial(
     *,
     uow: UnitOfWork | None = None,
     mode: Literal["security", "holding", "collection"],
-    security: Security | None = None,
-    position: PositionKey | None = None,
     securities: tuple[Security, ...] = (),
     positions: tuple[PositionKey, ...] = (),
     graph: Graph | None = None,
@@ -508,8 +504,6 @@ def run_batch_trial(
             return _run_batch_trial_pinned(
                 eval_env,
                 mode=mode,
-                security=security,
-                position=position,
                 securities=securities,
                 positions=positions,
                 graph=graph,
@@ -532,8 +526,6 @@ def _run_batch_trial_pinned(
     env: _TrialEvalEnv,
     *,
     mode: Literal["security", "holding", "collection"],
-    security: Security | None = None,
-    position: PositionKey | None = None,
     securities: tuple[Security, ...] = (),
     positions: tuple[PositionKey, ...] = (),
     graph: Graph | None = None,
@@ -550,19 +542,18 @@ def _run_batch_trial_pinned(
     cache = RoundCache()
 
     if mode == "security":
-        if security is None:
-            raise Rejected(Problem("invalid", "单股试算须指定证券或参考指数", field="security"))
-        if not is_market_reference(security):
-            raise Rejected(Problem("unsupported", "不支持该证券市场或品种。", subject=security))
+        if len(securities) != 1:
+            raise Rejected(Problem("invalid", "单股试算须指定一只证券或参考指数", field="securities"))
+        sec = securities[0]
+        if not is_market_reference(sec):
+            raise Rejected(Problem("unsupported", "不支持该证券市场或品种。", subject=sec))
         members: tuple[Member, ...] = (
-            Member(security, (), {}, (), None, None, None, None).with_name(
-                security.name or env.market.cached_name(security)
-            ),
+            Member(sec, (), (), None, None, None, None).with_name(sec.name or env.market.cached_name(sec)),
         )
     elif mode == "holding":
-        if position is None:
-            raise Rejected(Problem("invalid", "单份持仓试算须指定交易单元与证券", field="position"))
-        members = (_holding_member(env._ledger, env._uow, position),)
+        if len(positions) != 1:
+            raise Rejected(Problem("invalid", "单份持仓试算须指定一份交易单元与证券持仓", field="positions"))
+        members = (_holding_member(env._ledger, env._uow, positions[0]),)
     else:
         if graph is not None and node_id is not None:
             members = _resolve_draft_input_members(
@@ -578,7 +569,7 @@ def _run_batch_trial_pinned(
                 if not is_market_reference(sec):
                     raise Rejected(Problem("unsupported", "不支持该证券市场或品种。", subject=sec))
             sec_members = tuple(
-                Member(sec, (), {}, (), None, None, None, None).with_name(sec.name or env.market.cached_name(sec))
+                Member(sec, (), (), None, None, None, None).with_name(sec.name or env.market.cached_name(sec))
                 for sec in securities
             )
             pos_members = tuple(_holding_member(env._ledger, env._uow, pos) for pos in positions)

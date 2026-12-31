@@ -165,7 +165,6 @@ def test_strategy_hits_round_counts_distinct_complete_sources(workflow_setup, se
         CompareCondition,
         Comparison,
         ConditionGroup,
-        ConstantOperand,
         RouteNode,
         RouteRule,
         SetNode,
@@ -177,7 +176,7 @@ def test_strategy_hits_round_counts_distinct_complete_sources(workflow_setup, se
         plugin,
         strategy,
         day,
-        "ready",
+        "complete",
         (stock, stock) if strategy == "a" or second else (),
         clock.now(),
         snapshot_id=strategy,
@@ -202,7 +201,7 @@ def test_strategy_hits_round_counts_distinct_complete_sources(workflow_setup, se
                         "all",
                         (
                             CompareCondition(
-                                FieldRefValue("source", "strategy_hit_count"), Comparison("ge", ConstantOperand(2))
+                                FieldRefValue("source", "strategy_hit_count"), Comparison("ge", ConstantValue(2))
                             ),
                         ),
                     ),
@@ -236,7 +235,6 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
         CompareCondition,
         Comparison,
         ConditionGroup,
-        ConstantOperand,
         Edge,
         Pricing,
         RouteNode,
@@ -254,7 +252,7 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
     now = clock.now()
     stocks = [Security("SZ", f"{i:06}") for i in (3, 1, 2)]
     sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
-        p, s, d, "ready", tuple(stocks if s == "a" else stocks[1:]), now, snapshot_id="source-snapshot"
+        p, s, d, "complete", tuple(stocks if s == "a" else stocks[1:]), now, snapshot_id="source-snapshot"
     )
     use = FormulaUse("f", ("n",), {}, InputSpec("day", "none", False, 1))
     const = FormulaUse("c", ("n",), {}, use.inputs)
@@ -285,7 +283,7 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
                     "满足",
                     ConditionGroup(
                         "all",
-                        (CompareCondition(FieldRefValue("sort", "rank"), Comparison("eq", ConstantOperand(2), None)),),
+                        (CompareCondition(FieldRefValue("sort", "rank"), Comparison("eq", ConstantValue(2), None)),),
                     ),
                 ),
             ),
@@ -297,7 +295,7 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
             "fixed",
             ("unit",),
             TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
-            TradeRule(0, Pricing("ask", rank=1)),
+            TradeRule(0, Pricing("counterparty", rank=1)),
         ),
     ]
     graph = Graph(
@@ -339,7 +337,7 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
         75,
         "not_matched",
     )
-    assert other_members.items[0].outputs and service.members(routed.result_id, 1, 1, port_id="other").items == ()
+    assert service.members(routed.result_id, 1, 1, port_id="other").items == ()
     assert service.members(routed.result_id, port_id="rule-1").items == (member,)
     assert result.submission_problem is None
     assert execution.plan_batch.call_count == 1
@@ -362,7 +360,8 @@ def test_management_routes_use_contract(workflow_setup):
     data = client.post(url, json={"name": "测试图"}).json()
     assert data["paused"] and not data["live_authorized"] and not data["simulated_authorized"]
     assert client.get(url).json()["items"] == [data]
-    palette = client.get("/api/workbench/node-types").json()
+    assert client.get("/api/workbench/node-types").status_code == 404
+    palette = client.get("/api/workbench/field-catalog").json()["node_types"]
     assert len(palette) == 15
     assert len({item["kind"] for item in palette}) == 15
 
@@ -430,7 +429,6 @@ def test_inspect_enforces_signal_comparisons_and_discrete_diagnostics(workflow_s
         CompareCondition,
         Comparison,
         ConditionGroup,
-        ConstantOperand,
         RouteNode,
         RouteRule,
     )
@@ -460,7 +458,7 @@ def test_inspect_enforces_signal_comparisons_and_discrete_diagnostics(workflow_s
                 "r1",
                 "涨停",
                 ConditionGroup(
-                    "all", (CompareCondition(FormulaOutputValue(use, "涨停"), Comparison("gt", ConstantOperand(0.0))),)
+                    "all", (CompareCondition(FormulaOutputValue(use, "涨停"), Comparison("gt", ConstantValue(0.0))),)
                 ),
             ),
         )
@@ -468,8 +466,8 @@ def test_inspect_enforces_signal_comparisons_and_discrete_diagnostics(workflow_s
     issues, _ = service.inspect(workflow.workflow_id, bad_graph)
     assert any((p.code, p.node_id, p.field) == ("invalid", "rt", "comparisons") for p in issues)
 
-    yes_cond = CompareCondition(FormulaOutputValue(use, "涨停"), Comparison("eq", ConstantOperand(1.0)))
-    no_cond = CompareCondition(FormulaOutputValue(use, "涨停"), Comparison("eq", ConstantOperand(0.0)))
+    yes_cond = CompareCondition(FormulaOutputValue(use, "涨停"), Comparison("eq", ConstantValue(1.0)))
+    no_cond = CompareCondition(FormulaOutputValue(use, "涨停"), Comparison("eq", ConstantValue(0.0)))
     shadow_graph = build(
         (
             RouteRule("r1", "全部", ConditionGroup("any", (yes_cond, no_cond))),

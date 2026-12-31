@@ -79,7 +79,7 @@ class _MatchingMarketCapability(OfflineMarketCapability):
                 last=last,
                 open=Decimal("10.00"),
                 previous_close=Decimal("10.00"),
-                change_pct=(last / Decimal("10.00") - 1) * 100,
+                change_rate=last / Decimal("10.00") - 1,
                 bids=scene_ref.bids.get(security, (BookLevel(1, Decimal("9.99"), Decimal(1000)),)) if want_book else (),
                 asks=scene_ref.asks.get(security, (BookLevel(1, Decimal("10.05"), Decimal(1000)),))
                 if want_book
@@ -294,7 +294,7 @@ def _buy_node(
         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": shares, "unit": "shares"}},
         "rule": {
             "priority": priority,
-            "pricing": {"mode": "fixed", "price": price},
+            "pricing": {"mode": "value", "value": {"kind": "constant", "value": float(price), "unit": "yuan"}},
             "confirmation": confirmation,
             "opening_auction": False,
             "closing_auction": False,

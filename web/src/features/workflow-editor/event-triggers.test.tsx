@@ -290,7 +290,6 @@ describe("Event-driven TriggerNode (watchlist_event & order_event)", () => {
     vi.spyOn(api, "entries").mockResolvedValue({ items: [entryOverview], total: 1, refreshed_at: now });
     vi.spyOn(api, "workflowRuns").mockResolvedValue({ items: [], total: 0, refreshed_at: now });
     vi.spyOn(api, "entryEvents").mockResolvedValue({ items: [blockedEvent], total: 1, refreshed_at: now });
-    vi.spyOn(api, "nodeTypes").mockResolvedValue([]);
     vi.spyOn(api, "strategies").mockResolvedValue([]);
     vi.spyOn(api, "units").mockResolvedValue({ items: UNITS, total: 1, refreshed_at: now });
     vi.spyOn(api, "formulas").mockResolvedValue({ items: [], total: 0, refreshed_at: now });

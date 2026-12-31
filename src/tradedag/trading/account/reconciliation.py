@@ -37,11 +37,11 @@ from tradedag.trading.models import (
     CashSync,
     ExternalFill,
     Order,
-    OrderEvidence,
     Plan,
     ReconciliationCheck,
     ReconciliationChecks,
     TerminalCheckView,
+    TerminalOrderEvidence,
     TerminalSessionStatus,
 )
 from tradedag.trading.venues import TerminalDispatchHooks
@@ -893,7 +893,7 @@ class AccountCollection:
     def _observe_order_step(
         self,
         order_id: str,
-        evidence: OrderEvidence,
+        evidence: TerminalOrderEvidence,
         expected_revision: int | None,
         *,
         generation: int,

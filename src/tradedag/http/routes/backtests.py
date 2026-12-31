@@ -81,7 +81,6 @@ def preview_backtest_config(
     预检多工作流历史回测配置，提取关联回测单元默认参数与手动触发入口。
     """
     return service.preview_config(
-        workflow_ids=body.workflow_ids,
         workflows=body.workflows,
     )
 
@@ -111,7 +110,6 @@ def create_backtest(
     return service.create_backtest(
         name=body.name,
         notes=body.notes,
-        workflow_ids=body.workflow_ids,
         workflows=body.workflows,
         start_date=body.start_date,
         end_date=body.end_date,

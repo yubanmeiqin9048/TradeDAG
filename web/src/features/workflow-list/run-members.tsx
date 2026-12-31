@@ -58,17 +58,15 @@ import {
   ROUTE_INCOMPUTABLE_PORT_ID,
   type Comparison,
   type ConditionNode,
-  type NumericOperand,
+  type ValueSpec,
 } from "@/features/workflow-editor/lib/graph";
 import { strategyLabel, unitLabelWithType } from "@/features/workflow-editor/lib/node-summary";
-import { comparisonText, conditionSummary, operandText } from "@/features/workflow-editor/lib/route-rules";
+import { comparisonText, conditionSummary } from "@/features/workflow-editor/lib/route-rules";
 import {
   collectLeafConditions,
   EVAL_STATUS_LABEL,
-  evaluationLeaves,
   evaluationMeasurementText,
   nodeConfigDetails,
-  sameUse,
   snapshotDefinitions,
   subjectKey,
   type NodeCatalog,
@@ -107,24 +105,6 @@ export function memberTabLabel(
     cancel: "撤单",
   };
   return `${nodeKind ? noun[nodeKind] : "保留"} ${result.total}`;
-}
-
-function mergeSnapshotIds(
-  nodeSnapshotIds: readonly string[] | undefined,
-  memberSnapshotIds: readonly string[],
-): string[] {
-  return Array.from(new Set([...(nodeSnapshotIds ?? []), ...memberSnapshotIds]));
-}
-
-function orderSnapshotIdsNodeFirst(
-  nodeSnapshotIds: readonly string[] | undefined,
-  memberSnapshotIds: readonly string[],
-): string[] {
-  const nodeIds = nodeSnapshotIds ?? [];
-  return [
-    ...nodeIds.filter((id) => memberSnapshotIds.includes(id)),
-    ...memberSnapshotIds.filter((id) => !nodeIds.includes(id)),
-  ];
 }
 
 const MEMBER_TABLE_SCROLL_CLASS = "min-h-[180px] flex-1 overflow-auto";
@@ -247,10 +227,7 @@ export function Members({
     routeConfig?.rules.find((r) => r.port_id === resolvedPortId) ??
     (routeConfig?.rules.length === 1 ? routeConfig.rules[0] : undefined);
   const sortConfig = node?.config.kind === "sort" ? node.config : undefined;
-  const memberSnapshotIds = Array.from(
-    new Set(list.flatMap((m) => Object.keys(m.outputs ?? {}))),
-  );
-  const snapshotIds = mergeSnapshotIds(result.snapshot_ids, memberSnapshotIds);
+  const snapshotIds = result.snapshot_ids ?? [];
   const snaps = useQuery(
     workbenchQueryOptions({
       queryKey: ["snapshots", "node", snapshotIds],
@@ -266,55 +243,11 @@ export function Members({
     return [...byId.values()];
   }, [runSnapshots, snaps.data]);
   const resolvedDefs = useMemo(() => snapshotDefinitions(resolvedSnaps), [resolvedSnaps]);
-  const orderedSnapshotIds = orderSnapshotIdsNodeFirst(result.snapshot_ids, memberSnapshotIds);
-  const outputs = orderedSnapshotIds.flatMap((id) => {
-    const names = Array.from(new Set(list.flatMap((m) => Object.keys(m.outputs[id] ?? {}))));
-    return names.map((name) => ({ id, name }));
-  });
-  const colName = (id: string, output: string) => {
-    const sn = resolvedSnaps.find((x) => x?.snapshot_id === id);
-    if (!sn) return shortId(id, "#");
-    const d = sn.definition;
-    const name = d.name.split(" · ").pop() || d.name;
-    const args = d.parameters.map((p) => {
-      const val = sn.use.parameters[p.name];
-      return val != null ? operandText(val as NumericOperand, resolvedDefs) : String(p.default);
-    });
-    const out = d.outputs.length > 1 ? `.${output}` : "";
-    return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}`;
-  };
-  const isSignalOutput = (id: string, output: string) => {
-    const sn = resolvedSnaps.find((x) => x?.snapshot_id === id);
-    return sn?.definition.outputs.find((o) => o.name === output)?.kind === "signal";
-  };
   const activeLeafConditions = activeRouteRule ? collectLeafConditions(activeRouteRule.condition) : [];
-  const outputComparison = (id: string, output: string) => {
-    if (!activeRouteRule) return undefined;
-    const sn = resolvedSnaps.find((x) => x?.snapshot_id === id);
-    if (!sn) return undefined;
-    for (const [index, cond] of activeLeafConditions.entries()) {
-      if (cond.left.kind === "formula" && cond.left.output === output && sameUse(cond.left.use, sn.use)) {
-        return { comparison: cond.comparison, index };
-      }
-    }
-    return undefined;
-  };
-  const outputSortMeta = (id: string, output: string): string | undefined => {
-    if (!sortConfig) return undefined;
-    const sn = resolvedSnaps.find((x) => x?.snapshot_id === id);
-    if (!sn) return undefined;
-    const term = sortConfig.terms.find((t) => {
-      const use = t.value.kind === "formula" ? t.value.use : null;
-      return Boolean(use && use.outputs.includes(output) && sameUse(use, sn.use));
-    });
-    if (!term) return undefined;
-    const dir = term.direction === "descending" ? "↓" : "↑";
-    return sortConfig.method === "weighted" ? `${dir} 权${term.weight}` : dir;
-  };
   const scalarHint = (field: "rank" | "score"): string | undefined => {
     if (!activeRouteRule) return undefined;
     const rules = activeLeafConditions
-      .filter((c) => isScalarFieldRef(c.left as NumericOperand) === field)
+      .filter((c) => isScalarFieldRef(c.left as ValueSpec) === field)
       .map((c) => comparisonText(c.comparison as Comparison, resolvedDefs));
     return rules.length ? rules.join(" · ") : undefined;
   };
@@ -347,7 +280,9 @@ export function Members({
   const memberColumns = {
     conditions: isRoute && list.some((m) => m.evaluations.length > 0),
     rank: list.some((m) => m.rank !== null),
-    score: sortConfig?.method !== "lexicographic" && list.some((m) => m.score !== null),
+    score:
+      (sortConfig?.method !== "lexicographic" || sortConfig.terms.length === 1) &&
+      list.some((m) => m.score !== null),
     hitCount: list.some((m) => m.strategy_hit_count != null),
     holdings: list.some((m) => (m.holdings?.length ?? 0) > 0),
     openOrders: list.some((m) => (m.open_orders?.length ?? 0) > 0),
@@ -392,7 +327,7 @@ export function Members({
   const scoreHeading =
     sortConfig?.method === "weighted"
       ? "综合分"
-      : sortConfig?.method === "single"
+      : sortConfig?.method === "lexicographic" && sortConfig.terms.length === 1
         ? "排序值"
         : "得分";
 
@@ -656,27 +591,6 @@ export function Members({
                     </Tip>
                   </th>
                 )}
-                {outputs.map((o) => {
-                  const cmp = outputComparison(o.id, o.name)?.comparison;
-                  const signal = isSignalOutput(o.id, o.name);
-                  const sortMeta = outputSortMeta(o.id, o.name);
-                  const hint = cmp ? comparisonText(cmp as Comparison, resolvedDefs, signal) : sortMeta;
-                  const label = colName(o.id, o.name);
-                  return (
-                    <th key={`${o.id}:${o.name}`} className="max-w-56 truncate">
-                      <Tip content={hint ? `${label} (${hint})` : label}>
-                        <span>
-                          {label}
-                          {hint && (
-                            <span className="ml-1 rounded border border-border-soft bg-card/80 px-1 py-0.5 font-mono text-2xs text-muted-foreground">
-                              {hint}
-                            </span>
-                          )}
-                        </span>
-                      </Tip>
-                    </th>
-                  );
-                })}
                 {computedCols.map((col) => (
                   <th key={col.key} className="max-w-44 truncate">
                     <Tip content={col.label}>
@@ -695,8 +609,6 @@ export function Members({
               {list.map((m, i) => {
                 const mKey = subjectKey(m.subject);
                 const isTraced = selectedSubjectKey === mKey;
-                const ruleEval = m.evaluations.find((evaluation) => evaluation.port_id === activeRouteRule?.port_id);
-                const leaves = ruleEval ? evaluationLeaves(ruleEval.condition) : [];
                 return (
                 <tr
                   key={i}
@@ -817,49 +729,6 @@ export function Members({
                       </Tip>
                     </td>
                   )}
-                  {outputs.map((o) => {
-                    const v = m.outputs[o.id]?.[o.name];
-                    const signal = isSignalOutput(o.id, o.name);
-                    const reference = outputComparison(o.id, o.name);
-                    const leaf = reference && leaves[reference.index];
-                    const status = leaf?.status;
-                    const matched = status === "matched" ? true : status === "not_matched" ? false : undefined;
-                    const isBoolSignal = signal && typeof v === "number";
-                    const text = isBoolSignal ? (v !== 0 ? "是" : "否") : num(v);
-                    const tipValue = isBoolSignal ? text : String(v);
-                    const tip =
-                      v == null
-                        ? undefined
-                        : reference && status
-                          ? `${tipValue}（${comparisonText(reference.comparison as Comparison, resolvedDefs, signal)}：${EVAL_STATUS_LABEL[status]}）`
-                          : tipValue;
-                    return (
-                      <td
-                        key={`${o.id}:${o.name}`}
-                        className={cn(
-                          "font-mono text-foreground",
-                          matched === true && "font-medium",
-                          matched === false && "font-medium text-fail-fg",
-                        )}
-                      >
-                        <Tip content={tip}>
-                          {isBoolSignal ? (
-                            <Badge
-                              tone={matched === false ? "fail" : reference && !matched ? "mute" : v !== 0 ? "ok" : "mute"}
-                              className={cn(
-                                "font-sans",
-                                matched !== false && v === 0 && "border-border-soft/60 bg-transparent font-normal text-faint",
-                              )}
-                            >
-                              {text}
-                            </Badge>
-                          ) : (
-                            <span>{text}</span>
-                          )}
-                        </Tip>
-                      </td>
-                    );
-                  })}
                   {computedCols.map((col) => {
                     const cf = (m.computed_fields ?? []).find(
                       (item) => item.source_node_id === col.source_node_id && item.name === col.name,

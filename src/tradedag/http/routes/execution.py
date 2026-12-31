@@ -19,7 +19,6 @@ from tradedag.trading.models import (
     BookedFill,
     FillRecord,
     Order,
-    OrderEvidence,
     OrderReconciliation,
     OrderSummary,
     Plan,
@@ -28,6 +27,7 @@ from tradedag.trading.models import (
     PlanResources,
     PlanStatus,
     SimulatedMatch,
+    TerminalOrderEvidence,
     TradingEnvironment,
 )
 
@@ -44,7 +44,7 @@ class ExecutionCommands(Protocol):
     def confirm_plan(self, plan_id: str) -> Order: ...
     def query_order(self, order_id: str, key: str | None = None, *, deadline: datetime | None = None) -> Order: ...
     def cancel_order(self, order_id: str, key: str) -> Order: ...
-    def reconcile_order(self, order_id: str, evidence: OrderEvidence, key: str | None = None) -> Order: ...
+    def reconcile_order(self, order_id: str, evidence: TerminalOrderEvidence, key: str | None = None) -> Order: ...
 
 
 async def _execution(request: Request) -> WorkbenchExecution:
@@ -52,7 +52,7 @@ async def _execution(request: Request) -> WorkbenchExecution:
 
 
 async def _commands(request: Request) -> ExecutionCommands:
-    coordinator = getattr(request.app.state, "coordinator", None) or getattr(request.app.state, "orchestrator", None)
+    coordinator = getattr(request.app.state, "coordinator", None)
     return coordinator if coordinator is not None else request.app.state.execution
 
 
@@ -314,7 +314,7 @@ def order_evidence(
     order: SortOrder = "asc",
     offset: Offset = 0,
     limit: Limit = 50,
-) -> Page[OrderEvidence]:
+) -> Page[TerminalOrderEvidence]:
     """
     分页查询指定原单的历史核对证据。
     """
@@ -325,7 +325,7 @@ def order_evidence(
 
 @router.post("/orders/{order_id}/evidence", operation_id="reconcile_order")
 def reconcile_order(
-    execution: ExecutionDep, commands: ExecutionCommandsDep, order_id: str, key: Key, evidence: OrderEvidence
+    execution: ExecutionDep, commands: ExecutionCommandsDep, order_id: str, key: Key, evidence: TerminalOrderEvidence
 ) -> Order:
     """
     向指定原单提交人工核对或补充证据并重新投影状态。

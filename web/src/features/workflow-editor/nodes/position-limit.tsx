@@ -12,7 +12,6 @@ import { Button } from "@/shared/ui/button";
 import {
   constantOperand,
   SET_STAT_LABELS,
-  type NumericOperand,
   type ValueSpec,
 } from "../lib/graph";
 import { unitLabel, unitLabelWithType } from "../lib/node-summary-helpers";
@@ -31,7 +30,7 @@ function shortLimitValueLabel(spec: ValueSpec | ValueSpecOutput | null | undefin
   if (!spec) return "未填";
   if (spec.kind === "constant") return formatPctRatio(spec.value);
   if (spec.kind === "field") {
-    return operandText(spec as NumericOperand);
+    return operandText(spec as ValueSpec);
   }
   if (spec.kind === "expression") {
     const trimmed = spec.text.trim();

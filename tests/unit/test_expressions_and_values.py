@@ -46,14 +46,14 @@ def _bars(closes: list[float | None]) -> History:
 
 
 def _quote(last: float = 10.0, prev: float = 10.0, *, problems: tuple[Problem, ...] = ()) -> Quote:
-    pct = (D(str(last)) / D(str(prev)) - 1) * 100
+    rate = D(str(last)) / D(str(prev)) - 1
     return Quote(
         SEC,
         STAMP,
         D(str(last)),
         D(str(prev)),
         D(str(prev)),
-        pct,
+        rate,
         (),
         (),
         None,
@@ -101,13 +101,13 @@ def test_auto_tail_mixes_history_and_snapshot_without_const_and_never_backfills_
 
 
 def test_coalesce_falls_back_on_missing_input_only_and_never_masks_read_failed_or_warmup() -> None:
-    sel = compile_expression("COALESCE(竞价最终价, DYNAINFO(3))", SPEC)
-    q_missing_auction = replace(_quote(10.5, 10.0), auction_price=None)
+    sel = compile_expression("COALESCE(竞价未匹配额, DYNAINFO(3))", SPEC)
+    q_missing_auction = replace(_quote(10.5, 10.0), auction_unmatched_amount=None)
     assert evaluate_expression(sel, SPEC, FormulaInputs(SEC, None, q_missing_auction, None)) == pytest.approx(10.0)
 
     q_read_failed = replace(
         q_missing_auction,
-        problems=(Problem("read_failed", "竞价来源失败", subject=SEC, field="auction_price"),),
+        problems=(Problem("read_failed", "竞价来源失败", subject=SEC, field="auction_unmatched_amount"),),
     )
     with pytest.raises(Rejected) as failed:
         evaluate_expression(sel, SPEC, FormulaInputs(SEC, None, q_read_failed, None))

@@ -83,7 +83,7 @@ def test_trading_facts_split_fill_distinct_count_missing_vs_zero_and_reopen_day_
                     "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 300, "unit": "shares"}},
                     "rule": {
                         "priority": 0,
-                        "pricing": {"mode": "fixed", "price": "10.50"},
+                        "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.5, "unit": "yuan"}},
                         "confirmation": "manual",
                     },
                 },
@@ -96,7 +96,7 @@ def test_trading_facts_split_fill_distinct_count_missing_vs_zero_and_reopen_day_
                     "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 200, "unit": "shares"}},
                     "rule": {
                         "priority": 0,
-                        "pricing": {"mode": "fixed", "price": "10.00"},
+                        "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
                         "confirmation": "manual",
                     },
                 },
@@ -427,7 +427,7 @@ def test_open_orders_node_cancel_scope_permission_preview_and_cancel_pending_blo
     with scene.open() as s:
         live_unit, _sim_unit = _setup_live_and_sim_units(s)
 
-        nt_by_kind = {item["kind"]: item for item in s.call("GET", "node-types")}
+        nt_by_kind = {item["kind"]: item for item in s.call("GET", "field-catalog")["node_types"]}
         assert nt_by_kind["open_orders"]["category"] == "fetch"
         assert nt_by_kind["cancel"]["category"] == "action"
 
@@ -465,7 +465,7 @@ def test_open_orders_node_cancel_scope_permission_preview_and_cancel_pending_blo
                         },
                         "rule": {
                             "priority": 0,
-                            "pricing": {"mode": "fixed", "price": "10.00"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
                             "confirmation": "manual",
                         },
                     },
@@ -549,7 +549,7 @@ def test_open_orders_node_cancel_scope_permission_preview_and_cancel_pending_blo
                     "config": {
                         "kind": "open_orders",
                         "unit_ids": [live_unit],
-                        "scope": "unit_managed",
+                        "scope": "units",
                     },
                 },
                 {
@@ -560,7 +560,7 @@ def test_open_orders_node_cancel_scope_permission_preview_and_cancel_pending_blo
                     "config": {
                         "kind": "cancel",
                         "unit_scope": "inherit",
-                        "scope": "unit_managed",
+                        "scope": "units",
                     },
                 },
             ],
@@ -655,7 +655,7 @@ def test_open_orders_node_cancel_scope_permission_preview_and_cancel_pending_blo
                     "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100, "unit": "shares"}},
                     "rule": {
                         "priority": 0,
-                        "pricing": {"mode": "fixed", "price": "10.50"},
+                        "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.5, "unit": "yuan"}},
                         "confirmation": "manual",
                     },
                 },
@@ -906,7 +906,7 @@ def test_simulated_cancel_preview_vs_confirm_and_route_sort_using_trading_facts(
                         },
                         "rule": {
                             "priority": 0,
-                            "pricing": {"mode": "fixed", "price": "9.50"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 9.5, "unit": "yuan"}},
                             "confirmation": "manual",
                         },
                     },
@@ -937,7 +937,7 @@ def test_simulated_cancel_preview_vs_confirm_and_route_sort_using_trading_facts(
                     "enabled": True,
                     "config": {
                         "kind": "sort",
-                        "method": "single",
+                        "method": "lexicographic",
                         "terms": [
                             {
                                 "value": {"kind": "field", "namespace": "open_order", "field": "wait_seconds"},

@@ -27,9 +27,9 @@ from tradedag.trading.models import (
     Order,
     OrderEventFacts,
     OrderEventKind,
-    OrderEventScope,
     OrderFillNotification,
     OrderLifecycleNotification,
+    OrderScope,
     OrderTerminalNotification,
     Plan,
     RunTradeEvidence,
@@ -49,7 +49,7 @@ from .environments.dry_run import (
     list_event_samples as _list_event_samples,
 )
 from .environments.live import LiveRound, LiveRoundEnv, pin_providers
-from .fields import WatchlistFieldMeta, collect_available_fields
+from .fields import WatchlistFieldMeta, available_fields
 from .graph import Step, analyze, dump, entry_scopes, inspect_graph, revision_impact, unit_ids, uses, watchlist_ids
 from .models import (
     DryRunResetResult,
@@ -572,7 +572,7 @@ class WorkflowService:
                                 WatchlistFieldMeta(cleaned, "number", f"入池快照命名字段「{cleaned}」"),
                             )
                 else:
-                    upstream = collect_available_fields(scan_graph, node.node_id)
+                    upstream = available_fields(scan_graph, node.node_id)
                     for item in upstream:
                         if item.namespace == "computed":
                             by_wl[cfg.watchlist_id].setdefault(
@@ -1056,7 +1056,7 @@ class WorkflowService:
         watchlist_id: str | None = None,
         change: WatchlistEventChange | None = None,
         event_kind: OrderEventKind | None = None,
-        scope: OrderEventScope | None = None,
+        scope: OrderScope | None = None,
         side: Side | None = None,
         unit_ids: tuple[str, ...] | None = None,
         node_ids: tuple[str, ...] | None = None,
@@ -2265,7 +2265,6 @@ class WorkflowService:
                         matched_port_id=member.matched_port_id,
                         stop_reason=member.stop_reason,
                         evaluations=member.evaluations,
-                        outputs=member.outputs,
                         snapshot_ids=res.snapshot_ids,
                         rank=member.rank,
                         score=member.score,

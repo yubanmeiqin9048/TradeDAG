@@ -140,8 +140,9 @@ def test_trace_run_stock_search_by_code_and_name_frozen_after_edits_and_reopen(t
                                 "unit": "yuan",
                             },
                             {
-                                "kind": "formula_outputs",
-                                "use": formula_use,
+                                "kind": "field",
+                                "name": "价",
+                                "value": {"kind": "formula", "use": formula_use, "output": "价"},
                             },
                         ],
                     },
@@ -151,7 +152,7 @@ def test_trace_run_stock_search_by_code_and_name_frozen_after_edits_and_reopen(t
                     "sort",
                     {
                         "kind": "sort",
-                        "method": "single",
+                        "method": "lexicographic",
                         "terms": [
                             {
                                 "value": {"kind": "field", "namespace": "market", "field": "last"},
@@ -218,7 +219,7 @@ def test_trace_run_stock_search_by_code_and_name_frozen_after_edits_and_reopen(t
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100}},
                         "rule": {
                             "priority": 10,
-                            "pricing": {"mode": "fixed", "price": "10.0"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
                             "confirmation": "auto",
                             "shortage_policy": "best_effort",
                         },
@@ -369,7 +370,7 @@ def test_retention_pruning_protects_trade_evidence_unfilled_orders_and_distingui
                     "sort",
                     {
                         "kind": "sort",
-                        "method": "single",
+                        "method": "lexicographic",
                         "terms": [
                             {
                                 "value": {"kind": "field", "namespace": "market", "field": "last"},
@@ -418,7 +419,7 @@ def test_retention_pruning_protects_trade_evidence_unfilled_orders_and_distingui
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100}},
                         "rule": {
                             "priority": 10,
-                            "pricing": {"mode": "fixed", "price": "9.10"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 9.1, "unit": "yuan"}},
                             "confirmation": "auto",
                             "shortage_policy": "best_effort",
                         },

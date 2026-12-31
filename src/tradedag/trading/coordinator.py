@@ -24,7 +24,7 @@ from tradedag.trading.execution.service import (
     WorkbenchExecution,
 )
 from tradedag.trading.ledger.service import WorkbenchLedger
-from tradedag.trading.models import AccountReconciliation, AllocationView, Order, OrderEvidence, Unit
+from tradedag.trading.models import AccountReconciliation, AllocationView, Order, TerminalOrderEvidence, Unit
 from tradedag.trading.planning.planner import EXPIRED_REASON
 from tradedag.trading.venues import TerminalDispatchHooks
 
@@ -178,7 +178,7 @@ class TradingCoordinator:
             hooks=self.dispatch_hooks(),
         )
 
-    def reconcile_order(self, order_id: str, evidence: OrderEvidence, key: str | None = None) -> Order:
+    def reconcile_order(self, order_id: str, evidence: TerminalOrderEvidence, key: str | None = None) -> Order:
         """
         在单次短写事务内应用原单证据与拒单阻断，提交或回执丢失恢复后在事务与采集锁之外处理终端资源拒单核对需求。
         """
@@ -200,7 +200,7 @@ class TradingCoordinator:
         return result
 
     def observe_terminal(
-        self, order_id: str, evidence: OrderEvidence, query_key: str | None = None
+        self, order_id: str, evidence: TerminalOrderEvidence, query_key: str | None = None
     ) -> tuple[Order, bool]:
         """
         在短写事务内保存直接查询取得的终端观察、潜在拒单阻断与待核对拒单；不同步触发完整账户采集。

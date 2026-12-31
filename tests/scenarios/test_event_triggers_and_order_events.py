@@ -97,7 +97,7 @@ class MemoryMarketCapability(MarketCapability):
             last=price,
             open=prev,
             previous_close=prev,
-            change_pct=Decimal("2.04"),
+            change_rate=Decimal("0.0204"),
             bids=(BookLevel(1, price, Decimal(10000)),),
             asks=self.custom_asks.get(security, (BookLevel(1, price, Decimal(10000)),)),
             book_stamp=stamp,
@@ -1356,7 +1356,7 @@ def test_live_order_events_all_kinds_dedup_unknown_and_zero_fill_avg_price(tmp_p
                         },
                         "rule": {
                             "priority": 0,
-                            "pricing": {"mode": "fixed", "price": "10.00"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
                             "confirmation": "manual",
                         },
                     },
@@ -2000,7 +2000,7 @@ def test_simulated_order_events_partial_fill_and_cancel(tmp_path) -> None:
                         },
                         "rule": {
                             "priority": 0,
-                            "pricing": {"mode": "fixed", "price": "10.00"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
                             "confirmation": "manual",
                         },
                     },

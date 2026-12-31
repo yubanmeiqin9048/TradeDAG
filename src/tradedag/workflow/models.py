@@ -16,10 +16,7 @@ from tradedag.formula.models import (
     ConditionGroup,
     ConditionNode,
     ConstantValue,
-    FieldRefValue,
-    FormulaOutputValue,
     FormulaSnapshot,
-    FormulaUse,
     SetStatKind,
     SetStatSummary,
     SetStatValue,
@@ -41,7 +38,7 @@ from tradedag.trading.models import (
     Order,
     OrderEventFacts,
     OrderEventKind,
-    OrderEventScope,
+    OrderScope,
     Plan,
     Pricing,
     PricingMode,
@@ -59,7 +56,6 @@ from tradedag.trading.models import (
     TradeSizingMode,
     TradeUnitScope,
     TradingEnvironment,
-    WorkflowGate,
     default_pricing_for_mode,
     default_trade_pricing,
     default_trade_sizing,
@@ -70,11 +66,8 @@ type BeijingTime = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-
 type PortDirection = Literal["in", "out"]
 type PortDataType = Literal["stocks"]
 type WatchlistEventChange = Literal["joined", "removed"]
-type OrderScope = Literal["current_workflow", "unit_managed"]
-type UnitScope = Literal["current", "fixed"]
 type ConfirmationMode = Literal["immediate", "consecutive_count", "duration_seconds"]
 type PassMode = Literal["every_match", "first_match", "rising_edge"]
-type CancelUnitScope = Literal["inherit", "fixed"]
 type PositionLimitDuration = Literal["today", "persistent"]
 type PositionLimitOperation = Literal["set", "lower_only"]
 type PositionLimitOutcome = Literal["applied", "unchanged", "preview"]
@@ -105,11 +98,6 @@ type CancelActionOutcome = Literal["preview", "requested", "confirmed", "already
 type TraceDetailState = Literal["available", "pruned", "empty"]
 type DryRunSourceKind = Literal["draft", "revision"]
 type DryRunStatus = Literal["succeeded", "partial", "failed"]
-
-ConstantOperand = ConstantValue
-FormulaOperand = FormulaOutputValue
-FieldOperand = FieldRefValue
-NumericOperand = ValueSpec
 
 ROUTE_OTHER_PORT_ID = "other"
 ROUTE_INCOMPUTABLE_PORT_ID = "incomputable"
@@ -209,7 +197,7 @@ class OrderEventSchedule:
         ),
     ]
     scope: Annotated[
-        OrderEventScope,
+        OrderScope,
         Field(description="监听范围：current_workflow 本工作流，units 指定交易单元"),
     ] = "current_workflow"
     node_ids: Annotated[tuple[str, ...], Field(description="可选来源交易节点标识筛选；空表示不限节点")] = ()
@@ -280,7 +268,7 @@ class OpenOrdersNode:
     scope: Annotated[
         OrderScope,
         Field(
-            description="委托归属范围：current_workflow（仅本工作流，默认）或 unit_managed（指定单元内工作台管理的全部委托）"
+            description="委托归属范围：current_workflow（仅本工作流，默认）或 units（指定单元内工作台管理的全部委托）"
         ),
     ] = "current_workflow"
 
@@ -395,40 +383,15 @@ class ComputedField:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
-class ComputedFormulaOutputs:
-    """
-    在计算节点中一次绑定公式并导出其多个命名输出；共享同一组参数、行情口径与计算时点。
-    """
-
-    use: Annotated[FormulaUse, Field(description="公式引用（含选定的多个输出、参数绑定、行情口径与可选基准证券）")]
-    aliases: Annotated[
-        dict[str, str],
-        Field(description="可选的输出重命名映射（原输出名 -> 自定义字段名）；未指定时沿用原输出名"),
-    ] = field(default_factory=dict)
-    fallback: Annotated[
-        ValueSpec | None,
-        Field(description="单股输入缺失时的显式替代值；不得掩盖公共行情故障"),
-    ] = None
-    kind: Annotated[Literal["formula_outputs"], Field(description="多输出公式计算项类型标记")] = "formula_outputs"
-
-
-type ComputeFieldSpec = Annotated[
-    ComputedField | ComputedFormulaOutputs,
-    Field(discriminator="kind"),
-]
-
-
-@with_config(ConfigDict(extra="forbid"))
-@dataclass(frozen=True)
 class ComputeNode:
     """
-    顺序计算节点；依次定义多个命名字段或绑定多输出公式，固定计算时点与输入范围并随成员向下游传递。
+    顺序计算节点；依次定义多个命名字段，固定计算时点与输入范围并随成员向下游传递。
     """
 
     kind: Annotated[Literal["compute"], Field(description="计算节点类型标记")]
     fields: Annotated[
-        tuple[ComputeFieldSpec, ...],
-        Field(description="按顺序求值的命名字段与多输出公式列表，至少一项"),
+        tuple[ComputedField, ...],
+        Field(description="按顺序求值的命名字段列表，至少一项"),
     ]
 
 
@@ -457,12 +420,12 @@ class SortTerm:
 @dataclass(frozen=True)
 class SortNode:
     """
-    单项、同值再比（逐条件）或当前完整集合归一化加权排序；可选内联截取前 N 只。
+    同值再比（逐条件）或当前完整集合归一化加权排序；可选内联截取前 N 只。
     """
 
     kind: Annotated[Literal["sort"], Field(description="排序节点类型标记")]
-    method: Literal["single", "lexicographic", "weighted"]
-    terms: tuple[SortTerm, ...]
+    method: Literal["lexicographic", "weighted"] = "lexicographic"
+    terms: tuple[SortTerm, ...] = ()
     top_n: Annotated[
         int | None,
         Field(description="可选内联截取前 N 只；为空表示保留全部有序成员，等效于排序后立即接截取节点"),
@@ -487,7 +450,7 @@ def trade_rules_catalog() -> dict[str, list[str]]:
         "buy_sizing_modes": list(BUY_SIZING_MODES),
         "sell_sizing_modes": list(SELL_SIZING_MODES),
         "rebalance_sizing_modes": list(REBALANCE_SIZING_MODES),
-        "book_pricing_modes": ["counterparty", "same_side", "bid", "ask"],
+        "book_pricing_modes": ["counterparty", "same_side"],
         "route_reserved_port_ids": sorted(ROUTE_RESERVED_PORT_IDS),
         "route_reserved_rule_names": list(ROUTE_RESERVED_RULE_NAMES),
     }
@@ -565,7 +528,7 @@ class CancelNode:
 
     kind: Annotated[Literal["cancel"], Field(description="撤单意图节点类型标记")]
     unit_scope: Annotated[
-        CancelUnitScope,
+        TradeUnitScope,
         Field(description="交易单元范围：inherit（沿用输入归属，默认）或 fixed（指定单元）"),
     ] = "inherit"
     unit_ids: Annotated[
@@ -576,7 +539,7 @@ class CancelNode:
     scope: Annotated[
         OrderScope,
         Field(
-            description="撤单归属范围：current_workflow（仅本工作流，默认）或 unit_managed（指定单元内工作台管理的全部委托）"
+            description="撤单归属范围：current_workflow（仅本工作流，默认）或 units（指定单元内工作台管理的全部委托）"
         ),
     ] = "current_workflow"
 
@@ -1275,15 +1238,11 @@ class ComputedValue:
 @dataclass(frozen=True)
 class Member:
     """
-    节点历史成员；按市场和代码确定证券身份，保存来源、各单元持仓、选定快照输出、条件分流求值记录和原名次，不重新抓行情。
+    节点历史成员；按市场和代码确定证券身份，保存来源、各单元持仓、条件分流求值记录和原名次，不重新抓行情。
     """
 
     subject: Subject
     source_ids: tuple[str, ...]
-    outputs: Annotated[
-        dict[str, dict[str, float]],
-        Field(description="按公式快照身份及输出名称保存数值，不按当前公式重算"),
-    ]
     evaluations: Annotated[
         tuple[RuleEvaluation, ...],
         Field(description="条件分流各规则按配置顺序的三值求值记录"),
@@ -1388,10 +1347,6 @@ class MemberTraceHop:
         tuple[RuleEvaluation, ...],
         Field(description="条件分流按原修订规则顺序的三值求值记录"),
     ] = ()
-    outputs: Annotated[
-        dict[str, dict[str, float]],
-        Field(description="该节点持久化的公式快照输出实测值"),
-    ] = field(default_factory=dict)
     snapshot_ids: Annotated[
         tuple[str, ...],
         Field(description="该节点在该轮次冻结的公式快照标识列表"),
@@ -1636,7 +1591,7 @@ class DryRunPreviewCancel:
     """
 
     node_id: Annotated[str, Field(description="来源撤单节点标识")]
-    scope: Annotated[OrderScope, Field(description="撤单作用范围：current_workflow 或 unit_managed")]
+    scope: Annotated[OrderScope, Field(description="撤单作用范围：current_workflow 或 units")]
     order_id: Annotated[str, Field(description="匹配到的正式在途原单标识")]
     unit_id: Annotated[str, Field(description="所属交易单元标识")]
     security: Annotated[Security, Field(description="委托标的证券")]
@@ -1743,15 +1698,12 @@ __all__ = [
     "BuySizingMode",
     "CancelActionOutcome",
     "CancelNode",
-    "CancelUnitScope",
     "CanvasAnnotation",
     "CompareCondition",
     "Comparison",
     "ComparisonMeasurement",
-    "ComputeFieldSpec",
     "ComputeNode",
     "ComputedField",
-    "ComputedFormulaOutputs",
     "ComputedValue",
     "Condition",
     "ConditionEvaluation",
@@ -1762,7 +1714,6 @@ __all__ = [
     "ConditionStatus",
     "ConfirmationMode",
     "ConfirmationRule",
-    "ConstantOperand",
     "DailySchedule",
     "DryRunEntryReport",
     "DryRunEventSample",
@@ -1781,8 +1732,6 @@ __all__ = [
     "EntryOverview",
     "EntrySchedule",
     "EventSamplesResponse",
-    "FieldOperand",
-    "FormulaOperand",
     "Graph",
     "GraphWarning",
     "IntervalSchedule",
@@ -1797,12 +1746,10 @@ __all__ = [
     "Node",
     "NodeConfig",
     "NodeResult",
-    "NumericOperand",
     "OpenOrdersNode",
     "OrderEventFacts",
     "OrderEventKind",
     "OrderEventSchedule",
-    "OrderEventScope",
     "OrderScope",
     "PassMode",
     "PortDataType",
@@ -1858,7 +1805,6 @@ __all__ = [
     "TradeSizingMode",
     "TradeUnitScope",
     "TriggerNode",
-    "UnitScope",
     "UnitTradeTrace",
     "WatchlistEventChange",
     "WatchlistEventFacts",
@@ -1868,7 +1814,6 @@ __all__ = [
     "Workflow",
     "WorkflowDraft",
     "WorkflowDraftState",
-    "WorkflowGate",
     "WorkflowRunState",
     "default_pricing_for_mode",
     "default_schedule_for_mode",

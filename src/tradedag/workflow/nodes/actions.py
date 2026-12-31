@@ -12,7 +12,7 @@ from tradedag_sdk.data import Stamp
 from tradedag_sdk.types import PositionKey, Problem, Rejected, Security, Subject
 
 from tradedag.formula.models import FormulaSnapshot, SetStatSummary
-from tradedag.trading.models import Intent, OpenOrderSnapshot, SubmissionPermissions
+from tradedag.trading.models import Intent, OpenOrderSnapshot, SubmissionPermissions, is_direct_plan_time_price_spec
 from tradedag.watchlist.models import (
     WatchlistDiff,
     WatchlistSkippedMember,
@@ -83,7 +83,7 @@ def calculate_trade_pricing(
     为采用字段或公式定价的交易节点求值基础价格，并区分实时行情定价与已固定的上游字段。
     """
     spec = config.rule.pricing.value
-    if config.rule.pricing.mode not in ("field", "formula") or spec is None or not rows:
+    if config.rule.pricing.mode != "value" or spec is None or is_direct_plan_time_price_spec(spec) or not rows:
         return {}
     computed_names = frozenset(cv.name for m in rows for cv in m.computed_fields)
     is_realtime = value_spec_is_realtime(spec, snapshots, env.formulas, computed_names)
@@ -390,7 +390,13 @@ def evaluate_trade_node(
         if m.problem is None and m.trade_restricted
     )
     skipped = tuple(m for m in members if m.problem is not None) + restricted + missing_units
-    if result and config.rule.pricing.mode in ("field", "formula"):
+    price_spec = config.rule.pricing.value
+    if (
+        result
+        and config.rule.pricing.mode == "value"
+        and price_spec is not None
+        and not is_direct_plan_time_price_spec(price_spec)
+    ):
         evaluated = calculate_trade_pricing(
             env,
             node_id,
@@ -765,7 +771,6 @@ def evaluate_position_limit_node(
         probe = Member(
             PositionKey(uid, probe_security),
             (),
-            {},
             (),
             None,
             None,

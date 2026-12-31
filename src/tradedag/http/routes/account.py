@@ -34,7 +34,7 @@ async def _account(request: Request) -> AccountService:
 
 
 async def _coordinator(request: Request) -> AccountOrchestration:
-    coordinator = getattr(request.app.state, "coordinator", None) or getattr(request.app.state, "orchestrator", None)
+    coordinator = getattr(request.app.state, "coordinator", None)
     if coordinator is None:
         raise Rejected(Problem("unsupported", "工作台未装配完整账户核对"))
     return coordinator

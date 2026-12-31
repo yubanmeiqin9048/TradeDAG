@@ -61,8 +61,6 @@ from .models import (
     CancelNode,
     CompareCondition,
     Comparison,
-    ComputedField,
-    ComputedFormulaOutputs,
     ComputeNode,
     Condition,
     ConditionGroup,
@@ -380,17 +378,7 @@ def uses(config: NodeConfig) -> tuple[FormulaUse, ...]:
             for use in _iter_condition_uses(cond)
         )
     if isinstance(config, ComputeNode):
-        found: list[FormulaUse] = []
-        for item in config.fields:
-            if isinstance(item, ComputedField):
-                found.extend(iter_value_spec_uses(item.value))
-            elif isinstance(item, ComputedFormulaOutputs):
-                found.append(item.use)
-                for param in item.use.parameters.values():
-                    found.extend(iter_value_spec_uses(param))
-                if item.fallback is not None:
-                    found.extend(iter_value_spec_uses(item.fallback))
-        return tuple(found)
+        return tuple(u for item in config.fields for u in iter_value_spec_uses(item.value))
     if isinstance(config, SortNode):
         found = []
         for term in config.terms:
@@ -475,16 +463,7 @@ def unit_ids(config: NodeConfig) -> tuple[str, ...]:
                     found.extend(_iter_value_spec_unit_ids(op))
         return tuple(dict.fromkeys(found))
     if isinstance(config, ComputeNode):
-        found = []
-        for item in config.fields:
-            if isinstance(item, ComputedField):
-                found.extend(_iter_value_spec_unit_ids(item.value))
-            else:
-                for param in item.use.parameters.values():
-                    found.extend(_iter_value_spec_unit_ids(param))
-                if item.fallback is not None:
-                    found.extend(_iter_value_spec_unit_ids(item.fallback))
-        return tuple(dict.fromkeys(found))
+        return tuple(dict.fromkeys(uid for item in config.fields for uid in _iter_value_spec_unit_ids(item.value)))
     if isinstance(config, SortNode):
         found = []
         for term in config.terms:
@@ -665,8 +644,6 @@ def _validate_operand(
                 invalid(f"不支持的行情字段 {op.field}", "field", node_id, port=port_id)
             if op.unit_scope != "current" or op.unit_id is not None:
                 invalid("行情字段不支持指定固定单元", "comparisons", node_id, port=port_id)
-            if op.input_spec is not None and op.input_spec.window < 1:
-                invalid("历史行情字段 K 线窗口至少为 1 根", "inputs", node_id, port=port_id)
         elif op.namespace == "source":
             if op.field not in SOURCE_FIELDS_BY_NAME:
                 invalid(f"不支持的来源字段 {op.field}", "field", node_id, port=port_id)
@@ -1432,98 +1409,38 @@ def _analyze_impl(
                     target_port = next(iter(declared.values()))
                 if isinstance(c, ComputeNode):
                     if not c.fields:
-                        invalid("计算节点至少需要定义一个命名字段或公式输出", "fields", k)
+                        invalid("计算节点至少需要定义一个命名字段", "fields", k)
                     node_display = n.name.strip() or f"计算 {k[:6]}"
                     emitted_names: set[str] = set()
                     progressive_fields: list[ComputedFieldMeta] = list(upstream.computed_fields)
                     for item in c.fields:
-                        if isinstance(item, ComputedField):
-                            field_name = item.name.strip()
-                            if not field_name or not re.fullmatch(IDENT, field_name) or field_name.upper() in RESERVED:
-                                invalid(f"命名字段「{item.name}」不合法或与保留词冲突", "fields", k)
-                            if field_name in emitted_names:
-                                invalid(f"同一计算节点内字段名「{field_name}」不能重复", "fields", k)
-                            _validate_operand(
-                                item.value,
-                                k,
-                                None,
-                                ranked=ranked,
-                                scored=scored,
-                                has_holdings=has_holdings,
-                                has_strategy_hit_count=has_strategy_hit_count,
-                                has_watchlist=has_watchlist,
-                                has_order_event=has_order_event,
-                                computed_fields=tuple(progressive_fields),
-                                local_node_id=k,
-                                signal_outputs=signal_outputs,
-                                allow_signal=True,
-                            )
-                            emitted_names.add(field_name)
-                            is_real = _operand_is_real(
-                                item.value, rank_data_backed, constant_uses, tuple(progressive_fields)
-                            )
-                            progressive_fields.append(
-                                ComputedFieldMeta(k, node_display, field_name, item.unit, data_backed=is_real)
-                            )
-                        else:
-                            if item.use.security is not None and not is_market_reference(item.use.security):
-                                invalid(
-                                    f"参考证券 {item.use.security.market}.{item.use.security.code} 不在受支持的行情或指数范围内",
-                                    "security",
-                                    k,
-                                )
-                            if not item.use.formula_id.strip():
-                                invalid("多输出公式绑定须选择公式", "fields", k)
-                            if not item.use.outputs or len(set(item.use.outputs)) != len(item.use.outputs):
-                                invalid("多输出公式绑定须选择至少一个且不重复的命名输出", "fields", k)
-                            for param_val in item.use.parameters.values():
-                                _validate_operand(
-                                    param_val,
-                                    k,
-                                    None,
-                                    ranked=ranked,
-                                    scored=scored,
-                                    has_holdings=has_holdings,
-                                    has_strategy_hit_count=has_strategy_hit_count,
-                                    has_watchlist=has_watchlist,
-                                    has_order_event=has_order_event,
-                                    computed_fields=tuple(progressive_fields),
-                                    local_node_id=k,
-                                    signal_outputs=signal_outputs,
-                                    allow_signal=False,
-                                )
-                            _validate_fallback(
-                                item.fallback,
-                                k,
-                                None,
-                                ranked=ranked,
-                                scored=scored,
-                                has_holdings=has_holdings,
-                                has_strategy_hit_count=has_strategy_hit_count,
-                                has_watchlist=has_watchlist,
-                                has_order_event=has_order_event,
-                                computed_fields=tuple(progressive_fields),
-                                local_node_id=k,
-                                signal_outputs=signal_outputs,
-                            )
-                            use_key = dump(item.use)
-                            const_outs = constant_outputs.get(use_key, ())
-                            all_const = use_key in constant_uses
-                            for out_name in item.use.outputs:
-                                field_name = item.aliases.get(out_name, out_name).strip()
-                                if (
-                                    not field_name
-                                    or not re.fullmatch(IDENT, field_name)
-                                    or field_name.upper() in RESERVED
-                                ):
-                                    invalid(f"命名字段「{field_name}」不合法或与保留词冲突", "fields", k)
-                                if field_name in emitted_names:
-                                    invalid(f"同一计算节点内字段名「{field_name}」不能重复", "fields", k)
-                                emitted_names.add(field_name)
-                                is_real = not (all_const or out_name in const_outs)
-                                progressive_fields.append(
-                                    ComputedFieldMeta(k, node_display, field_name, "number", data_backed=is_real)
-                                )
+                        field_name = item.name.strip()
+                        if not field_name or not re.fullmatch(IDENT, field_name) or field_name.upper() in RESERVED:
+                            invalid(f"命名字段「{item.name}」不合法或与保留词冲突", "fields", k)
+                        if field_name in emitted_names:
+                            invalid(f"同一计算节点内字段名「{field_name}」不能重复", "fields", k)
+                        _validate_operand(
+                            item.value,
+                            k,
+                            None,
+                            ranked=ranked,
+                            scored=scored,
+                            has_holdings=has_holdings,
+                            has_strategy_hit_count=has_strategy_hit_count,
+                            has_watchlist=has_watchlist,
+                            has_order_event=has_order_event,
+                            computed_fields=tuple(progressive_fields),
+                            local_node_id=k,
+                            signal_outputs=signal_outputs,
+                            allow_signal=True,
+                        )
+                        emitted_names.add(field_name)
+                        is_real = _operand_is_real(
+                            item.value, rank_data_backed, constant_uses, tuple(progressive_fields)
+                        )
+                        progressive_fields.append(
+                            ComputedFieldMeta(k, node_display, field_name, item.unit, data_backed=is_real)
+                        )
                     computed_fields = deduplicate_computed_meta(tuple(progressive_fields))
                 elif isinstance(c, RouteNode):
                     if c.unit_ids and (
@@ -1585,7 +1502,7 @@ def _analyze_impl(
                     prev_ranked, prev_scored = upstream.ranked, upstream.scored
                     if c.top_n is not None and (isinstance(c.top_n, bool) or c.top_n < 0):
                         invalid("截取数量不能为负", "top_n", k)
-                    if not c.terms or (c.method == "single" and len(c.terms) != 1):
+                    if not c.terms:
                         invalid("排序项、方向或权重无效", "terms", k)
                     reject_unscoped = len(holding_unit_ids) > 1
                     for t in c.terms:
@@ -1758,40 +1675,30 @@ def _analyze_impl(
                     elif p.offset_mode == "amount":
                         if not p.offset_value.is_finite():
                             invalid("金额偏移量无效", "pricing", k)
-                    elif not p.offset_value.is_finite() or p.offset_value <= -1:
-                        invalid("比例偏移量须大于 -100%", "pricing", k)
-                    if p.mode in ("bid", "ask"):
-                        if (
-                            p.rank not in (1, 2, 3, 4, 5)
-                            or p.price is not None
-                            or p.value is not None
-                            or c.rule.pre_submit
-                            or c.rule.opening_auction
-                            or c.rule.closing_auction
-                        ):
-                            invalid("盘口定价仅限连续竞价有效档位", "pricing", k)
-                    elif p.mode in ("counterparty", "same_side"):
+                    elif p.offset_mode == "ratio":
+                        if not p.offset_value.is_finite() or p.offset_value <= -1:
+                            invalid("比例偏移量须大于 -100%", "pricing", k)
+                    else:
+                        invalid("不支持的价格偏移模式", "pricing", k)
+                    if p.mode in ("counterparty", "same_side"):
                         if (
                             (p.rank is not None and p.rank not in (1, 2, 3, 4, 5))
-                            or p.price is not None
                             or p.value is not None
                             or c.rule.pre_submit
                             or c.rule.opening_auction
                             or c.rule.closing_auction
                         ):
                             invalid("对手方或同侧盘口定价仅限连续竞价 1 至 5 档", "pricing", k)
-                    elif p.mode == "fixed":
-                        if (
-                            p.rank is not None
-                            or p.value is not None
-                            or p.price is None
-                            or not p.price.is_finite()
-                            or p.price <= 0
+                    else:
+                        if p.rank is not None or p.value is None:
+                            invalid("数值定价须指定有效价格来源且不能填写盘口档位", "pricing", k)
+                        if isinstance(p.value, ConstantValue) and (
+                            isinstance(p.value.value, bool)
+                            or not isfinite(p.value.value)
+                            or p.value.value <= 0
+                            or p.value.unit not in ("number", "yuan")
                         ):
                             invalid("固定价格须为正数", "pricing", k)
-                    elif p.mode == "field":
-                        if p.rank is not None or p.price is not None or not isinstance(p.value, FieldRefValue):
-                            invalid("字段定价须选择有效字段引用", "pricing", k)
                         _validate_operand(
                             p.value,
                             k,
@@ -1801,34 +1708,12 @@ def _analyze_impl(
                             has_holdings=has_holdings,
                             has_strategy_hit_count=has_strategy_hit_count,
                             has_watchlist=has_watchlist,
+                            has_order_event=has_order_event,
                             computed_fields=computed_fields,
                             has_unit_scope=trade_has_unit_scope,
                             signal_outputs=signal_outputs,
                             allow_signal=False,
                         )
-                    elif p.mode == "formula":
-                        if (
-                            p.rank is not None
-                            or p.price is not None
-                            or not isinstance(p.value, (FormulaOutputValue, ExpressionValue))
-                        ):
-                            invalid("公式定价须选择有效公式输出或表达式", "pricing", k)
-                        _validate_operand(
-                            p.value,
-                            k,
-                            None,
-                            ranked=ranked,
-                            scored=scored,
-                            has_holdings=has_holdings,
-                            has_strategy_hit_count=has_strategy_hit_count,
-                            has_watchlist=has_watchlist,
-                            computed_fields=computed_fields,
-                            has_unit_scope=trade_has_unit_scope,
-                            signal_outputs=signal_outputs,
-                            allow_signal=False,
-                        )
-                    elif p.rank is not None or p.price is not None or p.value is not None:
-                        invalid("参考价定价不能同时填写档位、固定价或动态来源", "pricing", k)
                 elif isinstance(c, CancelNode):
                     if prev_binding is not None and trade_eligibility == "restricted":
                         invalid(

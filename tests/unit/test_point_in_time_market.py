@@ -68,7 +68,6 @@ from tradedag.workflow.models import (
     CompareCondition,
     Comparison,
     ComputedField,
-    ComputedFormulaOutputs,
     ComputeNode,
     ConditionGroup,
     Member,
@@ -551,11 +550,11 @@ def test_cross_sectional_quote_pre_auction_auction_intraday_and_no_lookahead(
             and q_pre.high is None
             and q_pre.low is None
             and q_pre.last is None
-            and q_pre.change_pct is None
+            and q_pre.change_rate is None
             and q_pre.volume_shares is None
             and q_pre.amount is None
-            and q_pre.auction_price is None
             and q_pre.auction_amount is None
+            and q_pre.auction_unmatched_amount is None
             and q_pre.bids == ()
             and q_pre.asks == ()
             and q_pre.book_stamp is None
@@ -571,11 +570,10 @@ def test_cross_sectional_quote_pre_auction_auction_intraday_and_no_lookahead(
         assert q_auc.last == Decimal("10.40")
         assert q_auc.high == Decimal("10.40")
         assert q_auc.low == Decimal("10.40")
-        assert q_auc.auction_price == Decimal("10.40")
         assert q_auc.auction_amount == Decimal("52000.00")
-        assert q_auc.auction_unmatched_shares == Decimal(500)
+        assert q_auc.auction_unmatched_amount == Decimal("5200.00")
         assert q_auc.auction_unmatched_ratio == Decimal("0.1")
-        assert q_auc.change_pct == Decimal("4.00")
+        assert q_auc.change_rate == Decimal("0.04")
         assert q_auc.main_net_inflow is None and q_auc.flow_stamp is None
 
         t_1030 = datetime.combine(D3, time(10, 30), BEIJING)
@@ -631,7 +629,7 @@ def test_opening_fallback_is_confined_to_matching(
             checkpoint = at.replace(minute=minute)
             pit.set_as_of(checkpoint)
             quote = pit.quote(ident, deadline)
-            assert quote.open is None and quote.last is None and quote.auction_price is None
+            assert quote.open is None and quote.last is None
             assert quote.volume_shares is None and quote.auction_amount is None
             history = pit.history(ident, InputSpec("day", "none", True, 1), checkpoint, deadline)
             assert [bar.start.date() for bar in history.bars] == [D2]
@@ -743,7 +741,7 @@ def test_historical_price_limits_rules_for_boards_ipo_st_and_etf(
         last=Decimal("1.000"),
         open=Decimal("1.000"),
         previous_close=Decimal("1.000"),
-        change_pct=Decimal(0),
+        change_rate=Decimal(0),
         bids=(),
         asks=(),
         book_stamp=None,
@@ -787,7 +785,7 @@ def test_historical_price_limits_rules_for_boards_ipo_st_and_etf(
         assert (
             price_at(
                 STOCK_ST,
-                TradeRule(0, Pricing("last")),
+                TradeRule(0, Pricing("value", value=FieldRefValue("market", "last"))),
                 unknown,
                 st_facts,
                 pit_off.as_of,
@@ -799,7 +797,7 @@ def test_historical_price_limits_rules_for_boards_ipo_st_and_etf(
             with pytest.raises(Rejected, match="无有效的当日价格依据"):
                 price_at(
                     STOCK_ST,
-                    TradeRule(0, Pricing(limit_mode)),
+                    TradeRule(0, Pricing("value", value=FieldRefValue("market", limit_mode))),
                     unknown,
                     st_facts,
                     pit_off.as_of,
@@ -808,7 +806,7 @@ def test_historical_price_limits_rules_for_boards_ipo_st_and_etf(
         with pytest.raises(Rejected, match="ST"):
             price_at(
                 STOCK_ST,
-                TradeRule(0, Pricing("last")),
+                TradeRule(0, Pricing("value", value=FieldRefValue("market", "last"))),
                 unknown,
                 st_facts,
                 pit_off.as_of,
@@ -904,7 +902,7 @@ def test_ex_right_previous_close_overrides_unadjusted_1m_prev_close_and_zero_auc
         f_auc = pit.facts(STOCK_SH, datetime.combine(D3, time(9, 27), BEIJING))
         assert q_auc.previous_close == Decimal("10.00")
         assert (f_auc.upper_limit, f_auc.lower_limit) == (Decimal("11.00"), Decimal("9.00"))
-        assert q_auc.open is None and q_auc.last is None and q_auc.auction_price is None
+        assert q_auc.open is None and q_auc.last is None
 
         pit.set_as_of(datetime.combine(D3, time(9, 31), BEIJING))
         q_931 = pit.quote(STOCK_SH, datetime.combine(D3, time(9, 32), BEIJING))
@@ -1120,11 +1118,11 @@ def test_closed_day_events_flow_alignment_and_static_facts_gating_with_execution
     )
     cap.closing_limits_data[(ident_stock, D2)] = (
         LimitEvent(ident_stock, D2, "sealed", seal_amount=None, broken_count=None),
-        LimitBasis(ident_stock, D2, D1, Decimal("10.00"), 10, Decimal("11.00"), Decimal("11.00"), False),
+        LimitBasis(ident_stock, D2, D1, Decimal("10.00"), Decimal("0.10"), Decimal("11.00"), Decimal("11.00"), False),
     )
     cap.closing_limits_data[(ident_stock, D3)] = (
         LimitEvent(ident_stock, D3, "sealed", seal_amount=None, broken_count=None),
-        LimitBasis(ident_stock, D3, D2, Decimal("10.00"), 10, Decimal("11.00"), Decimal("11.00"), False),
+        LimitBasis(ident_stock, D3, D2, Decimal("10.00"), Decimal("0.10"), Decimal("11.00"), Decimal("11.00"), False),
     )
 
     cap.day_facts[(ident_stock, D2)] = HistoricalDayFacts(
@@ -1209,7 +1207,9 @@ def test_closed_day_events_flow_alignment_and_static_facts_gating_with_execution
         assert f_stock.circulating_shares == Decimal(100000000)
         assert f_stock.total_shares == Decimal(120000000)
         q_stock = pit_off.quote(STOCK_SH, dl)
-        res_px = price_at(STOCK_SH, TradeRule(0, Pricing("last")), q_stock, f_stock, t_1030)
+        res_px = price_at(
+            STOCK_SH, TradeRule(0, Pricing("value", value=FieldRefValue("market", "last"))), q_stock, f_stock, t_1030
+        )
         assert res_px.price == q_stock.last
 
         f_etf = pit_off.facts(ETF_SH, dl)
@@ -1374,12 +1374,12 @@ def test_point_in_time_sources_with_real_sources_router_gates_non_pit_and_isolat
         t_1030 = datetime.combine(D3, time(10, 30), BEIJING)
         pit_mkt.set_as_of(t_1030)
         r_1030 = pit_sources_off.candidates("src_pit", "half_past_ten", D3, t_1030 + timedelta(minutes=1))
-        assert r_1030.status == "ready" and r_1030.members == (STOCK_SH,)
+        assert r_1030.status == "complete" and r_1030.members == (STOCK_SH,)
         assert r_1030.snapshot_id is not None
         assert len(pit_reader.calls) == 2
 
         r_empty = pit_sources_off.candidates("src_pit", "empty_closed", D3, t_1030 + timedelta(minutes=1))
-        assert r_empty.status == "ready" and r_empty.members == () and r_empty.snapshot_id is not None
+        assert r_empty.status == "complete" and r_empty.members == () and r_empty.snapshot_id is not None
 
         assert source_store.get_snapshot("src_pit", "half_past_ten", D3) is not None
         assert source_store.get_progress("src_pit", "half_past_ten", D3) is None
@@ -1399,7 +1399,7 @@ def test_point_in_time_sources_with_real_sources_router_gates_non_pit_and_isolat
             usage=usage_on,
         )
         r_dir = pit_sources_on.candidates("src_dir", "all_a_shares", D3, t_1030 + timedelta(minutes=1))
-        assert r_dir.status == "ready"
+        assert r_dir.status == "complete"
         assert r_dir.members == (ETF_SH, STOCK_SH)
         assert stock_future not in r_dir.members
         assert usage_on.non_pit_sources_used
@@ -1512,7 +1512,7 @@ def test_workflow_calculation_routing_and_formula_engine_integration_no_lookahea
     cap.limits[D2] = (False, ())
     cap.closing_limits_data[(ident_star, D2)] = (
         LimitEvent(ident_star, D2, "sealed", seal_amount=None, broken_count=None),
-        LimitBasis(ident_star, D2, D1, Decimal("40.00"), 20, Decimal("48.00"), Decimal("48.00"), False),
+        LimitBasis(ident_star, D2, D1, Decimal("40.00"), Decimal("0.20"), Decimal("48.00"), Decimal("48.00"), False),
     )
 
     cap.day_facts[(ident_sh, D3)] = HistoricalDayFacts(
@@ -1592,7 +1592,6 @@ def test_workflow_calculation_routing_and_formula_engine_integration_no_lookahea
         holding_member = Member(
             STOCK_SH,
             (),
-            {},
             (),
             None,
             None,
@@ -1601,14 +1600,14 @@ def test_workflow_calculation_routing_and_formula_engine_integration_no_lookahea
             holdings=(MemberHolding("u1", 2000, 2000, Decimal("10.00")),),
             unit_ids=("u1",),
         )
-        star_member = Member(STOCK_STAR, (), {}, (), None, None, None, None)
-        etf_member = Member(ETF_SH, (), {}, (), None, None, None, None)
+        star_member = Member(STOCK_STAR, (), (), None, None, None, None)
+        etf_member = Member(ETF_SH, (), (), None, None, None, None)
 
         comp_node = ComputeNode(
             "compute",
             (
                 ComputedField("ma2_val", FormulaOutputValue(ma_use, "均线")),
-                ComputedFormulaOutputs(dd_use, {"自买入回撤": "buy_dd"}),
+                ComputedField("buy_dd", FormulaOutputValue(dd_use, "自买入回撤")),
             ),
         )
         comp_res = calculate_compute_detailed(

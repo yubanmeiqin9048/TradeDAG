@@ -679,7 +679,7 @@ def _run_plans(
                 if v is None or not math.isfinite(v):
                     values = _Constant(replace(where, field=field), width)
                 else:
-                    value = float(v / 100) if node.op in {"DYNAINFO(8)", "DYNAINFO(14)"} else float(v)
+                    value = float(v / 100) if node.op == "DYNAINFO(8)" else float(v)
                     values = _Constant(value, width)
         elif node.value is not None:
             values = _Constant(float(node.value), width)

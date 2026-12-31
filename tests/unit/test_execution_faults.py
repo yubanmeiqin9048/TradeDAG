@@ -10,9 +10,10 @@ from threading import Barrier, Event
 import pytest
 
 from tests.unit.test_execution import Clock, Market, Scene
+from tradedag.formula.models import ConstantValue, FieldRefValue
 from tradedag.kernel.types import Rejected, Security
 from tradedag.trading.execution.service import WorkbenchExecution
-from tradedag.trading.models import Batch, Fill, OrderEvidence, PlanCancellationConflict
+from tradedag.trading.models import Batch, Fill, PlanCancellationConflict, TerminalOrderEvidence
 from tradedag.trading.rules import phase_end, price_at
 from tradedag.workflow.models import Pricing, TradeRule
 
@@ -79,7 +80,7 @@ def test_unconfirmed_fill_commit_rereads_stable_evidence(tmp_path: Path, mode):
     )
     now = s.clock.at
     f = Fill("f", o.order_id, "007", now.date(), 100, D(990))
-    e = OrderEvidence("e", o.order_id, "007", now, now.date(), "原始券商明细", "accepted", 100, None, (f,))
+    e = TerminalOrderEvidence("e", o.order_id, "007", now, now.date(), "原始券商明细", "accepted", 100, None, (f,))
     if mode == "before":
         with pytest.raises(Rejected) as err:
             ex.reconcile_order(o.order_id, e)
@@ -93,18 +94,29 @@ def test_unconfirmed_fill_commit_rereads_stable_evidence(tmp_path: Path, mode):
 @pytest.mark.parametrize(
     ("pricing", "hour", "minute", "flags", "expected"),
     [
-        (Pricing("bid", 5), 10, 30, {}, D(14)),
-        (Pricing("ask", 2), 10, 30, {}, D(11)),
-        (Pricing("ask", 6), 10, 30, {}, None),
-        (Pricing("ask", 1), 9, 27, {"pre_submit": True}, None),
-        (Pricing("fixed", price=D(10)), 9, 27, {}, None),
-        (Pricing("open"), 9, 27, {"pre_submit": True}, None),
-        (Pricing("previous_close", offset_mode="pct", offset_value=D("0.01")), 9, 27, {"pre_submit": True}, D("10.10")),
-        (Pricing("upper_limit"), 9, 15, {"opening_auction": True}, D(15)),
-        (Pricing("lower_limit"), 14, 57, {"closing_auction": True}, D(8)),
-        (Pricing("lower_limit"), 15, 0, {"closing_auction": True}, None),
-        (Pricing("fixed", price=D("10.001")), 10, 0, {}, None),
-        (Pricing("fixed", price=D(16)), 10, 0, {}, None),
+        (Pricing("same_side", 5), 10, 30, {}, D(14)),
+        (Pricing("counterparty", 2), 10, 30, {}, D(11)),
+        (Pricing("counterparty", 6), 10, 30, {}, None),
+        (Pricing("counterparty", 1), 9, 27, {"pre_submit": True}, None),
+        (Pricing("value", value=ConstantValue(10.0, "yuan")), 9, 27, {}, None),
+        (Pricing("value", value=FieldRefValue("market", "open")), 9, 27, {"pre_submit": True}, None),
+        (
+            Pricing(
+                "value",
+                value=FieldRefValue("market", "previous_close"),
+                offset_mode="ratio",
+                offset_value=D("0.01"),
+            ),
+            9,
+            27,
+            {"pre_submit": True},
+            D("10.10"),
+        ),
+        (Pricing("value", value=FieldRefValue("market", "upper_limit")), 9, 15, {"opening_auction": True}, D(15)),
+        (Pricing("value", value=FieldRefValue("market", "lower_limit")), 14, 57, {"closing_auction": True}, D(8)),
+        (Pricing("value", value=FieldRefValue("market", "lower_limit")), 15, 0, {"closing_auction": True}, None),
+        (Pricing("value", value=ConstantValue(10.001, "yuan")), 10, 0, {}, None),
+        (Pricing("value", value=ConstantValue(16.0, "yuan")), 10, 0, {}, None),
     ],
 )
 def test_price_and_phase_contract(
@@ -138,7 +150,7 @@ def test_price_and_phase_contract(
 
 def test_auto_plan_applies_price_phase_and_original_lifetime(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "db")
-    rule = TradeRule(1, Pricing("ask", 2), "auto")
+    rule = TradeRule(1, Pricing("counterparty", 2), "auto")
     (plan,) = scene.execution.plan_batch(Batch("b", "w", "r", (scene.intent("600001", "n", 1, rule),), 17))
     assert plan.limit_price == 11 and plan.status == "authorized" and not scene.terminal.sent
     scene.execution.retry_authorized_plans()
@@ -228,7 +240,7 @@ def test_cancel_races_authorized_plan_retry_at_terminal_boundary(tmp_path: Path,
 def test_failed_first_target_does_not_consume_holding_slot(tmp_path: Path):
     s = Scene(tmp_path / "db")
     s.books.config = replace(s.books.config, max_holdings=2)
-    a = s.intent("600001", "a", 0, TradeRule(0, Pricing("open")), shares=2900)
+    a = s.intent("600001", "a", 0, TradeRule(0, Pricing("value", value=FieldRefValue("market", "open"))), shares=2900)
     b = s.intent("600002", "b", 1, shares=2900)
     c = s.intent("600003", "c", 2, shares=2900)
     p1, p2 = s.execution.plan_batch(Batch("b", "w", "r", (a, b, c)))
@@ -255,7 +267,7 @@ def test_price_at_reports_specific_rejection_reasons(case: str, expected_code: s
     market = Market(clock)
     security = Security("SZ", "003032")
     other = Security("SH", "600001")
-    rule = TradeRule(1, Pricing("fixed", price=D(10)), "auto")
+    rule = TradeRule(1, Pricing("value", value=ConstantValue(10.0, "yuan")), "auto")
     quote = market.quote(security, clock.now())
     facts = market.facts(security, clock.now())
     now = clock.now()

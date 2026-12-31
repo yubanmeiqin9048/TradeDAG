@@ -59,7 +59,8 @@ def test_field_registry_covers_all_static_namespaces_and_evaluators() -> None:
         *EVENT_FIELD_SPECS,
     )
     assert len(FIELD_REGISTRY) == len(all_specs)
-    assert len(FIELD_REGISTRY) >= 70
+    assert len(MARKET_FIELD_SPECS) == 17
+    assert len(FIELD_REGISTRY) >= 60
     for spec in all_specs:
         registered = FIELD_REGISTRY[(spec.namespace, spec.field)]
         assert registered is spec
@@ -73,8 +74,8 @@ def test_extract_field_prefetch_classifies_market_facts_and_ledger_dependencies(
     assert "last" in quote_prefetch.quote_fields
     assert quote_prefetch.live_quote is True
 
-    fact_prefetch = extract_field_prefetch(FieldRefValue("market", "circulating_shares"))
-    assert "circulating_shares" in fact_prefetch.fact_fields
+    fact_prefetch = extract_field_prefetch(FieldRefValue("market", "upper_limit"))
+    assert "upper_limit" in fact_prefetch.fact_fields
 
     unit_prefetch = extract_field_prefetch(FieldRefValue("unit", "available_cash"))
     assert unit_prefetch.needs_unit is True
@@ -96,7 +97,6 @@ def test_evaluate_field_ref_dispatches_static_and_dynamic_fields_in_memory() -> 
     member = Member(
         SEC_A,
         (),
-        {},
         (),
         88.5,
         3,

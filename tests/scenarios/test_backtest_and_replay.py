@@ -77,7 +77,7 @@ def _historical_quote(
         last=last,
         open=last,
         previous_close=previous_close,
-        change_pct=None,
+        change_rate=None,
         bids=(),
         asks=(),
         book_stamp=None,
@@ -153,8 +153,8 @@ def test_book_pricing_approximation_handles_sides_ticks_offsets_clamping_and_tog
         ("buy", Pricing("same_side", rank=2), Decimal("9.99")),
         ("sell", Pricing("counterparty", rank=4), Decimal("9.97")),
         ("sell", Pricing("same_side", rank=5), Decimal("10.04")),
-        ("buy", Pricing("ask", rank=2), Decimal("10.01")),
-        ("sell", Pricing("bid", rank=2), Decimal("9.99")),
+        ("buy", Pricing("counterparty", rank=2), Decimal("10.01")),
+        ("sell", Pricing("counterparty", rank=2), Decimal("9.99")),
     ]
     for side, pricing, expected in cases:
         res = price_at(
@@ -174,7 +174,7 @@ def test_book_pricing_approximation_handles_sides_ticks_offsets_clamping_and_tog
     near_high = _historical_quote(STOCK_SH, at_1030, last=Decimal("10.99"))
     clamped_hi = price_at(
         STOCK_SH,
-        TradeRule(0, Pricing("ask", rank=5, offset_mode="amount", offset_value=Decimal("0.05"))),
+        TradeRule(0, Pricing("counterparty", rank=5, offset_mode="amount", offset_value=Decimal("0.05"))),
         near_high,
         facts,
         at_1030,
@@ -187,7 +187,7 @@ def test_book_pricing_approximation_handles_sides_ticks_offsets_clamping_and_tog
     near_low = _historical_quote(STOCK_SH, at_1030, last=Decimal("9.01"))
     clamped_lo = price_at(
         STOCK_SH,
-        TradeRule(0, Pricing("bid", rank=5)),
+        TradeRule(0, Pricing("counterparty", rank=5)),
         near_low,
         facts,
         at_1030,
@@ -298,7 +298,7 @@ class _ReplayMarketCap(MarketCapability):
                 last=px,
                 open=px,
                 previous_close=px,
-                change_pct=Decimal(0),
+                change_rate=Decimal(0),
                 bids=(),
                 asks=(),
                 book_stamp=None,
@@ -1090,7 +1090,13 @@ def test_replay_trigger_alignment_subminute_coalescing_condition_history_and_man
                             "mode": "fixed_shares",
                             "value": {"kind": "constant", "value": 100, "unit": "shares"},
                         },
-                        "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
+                        },
                     },
                 },
                 {
@@ -1560,7 +1566,13 @@ def test_replay_watchlists_causal_ordering_loop_protection_book_pricing_toggle_a
                             "mode": "fixed_shares",
                             "value": {"kind": "constant", "value": 100, "unit": "shares"},
                         },
-                        "rule": {"priority": 0, "pricing": {"mode": "lower_limit"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "lower_limit"},
+                            },
+                        },
                     },
                 },
                 {
@@ -2077,7 +2089,13 @@ def test_replay_watchlists_causal_ordering_loop_protection_book_pricing_toggle_a
                                 "mode": "fixed_shares",
                                 "value": {"kind": "constant", "value": 100, "unit": "shares"},
                             },
-                            "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                            "rule": {
+                                "priority": 0,
+                                "pricing": {
+                                    "mode": "value",
+                                    "value": {"kind": "field", "namespace": "market", "field": "last"},
+                                },
+                            },
                         },
                     },
                     {
@@ -2112,7 +2130,13 @@ def test_replay_watchlists_causal_ordering_loop_protection_book_pricing_toggle_a
                                 "mode": "fixed_shares",
                                 "value": {"kind": "constant", "value": 100, "unit": "shares"},
                             },
-                            "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                            "rule": {
+                                "priority": 0,
+                                "pricing": {
+                                    "mode": "value",
+                                    "value": {"kind": "field", "namespace": "market", "field": "last"},
+                                },
+                            },
                         },
                     },
                     {
@@ -2136,7 +2160,13 @@ def test_replay_watchlists_causal_ordering_loop_protection_book_pricing_toggle_a
                                 "mode": "fixed_shares",
                                 "value": {"kind": "constant", "value": 100, "unit": "shares"},
                             },
-                            "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                            "rule": {
+                                "priority": 0,
+                                "pricing": {
+                                    "mode": "value",
+                                    "value": {"kind": "field", "namespace": "market", "field": "last"},
+                                },
+                            },
                         },
                     },
                 ],
@@ -2333,7 +2363,13 @@ def test_multi_workflow_sandbox_coordinates_shared_units_and_cross_workflow_watc
                             "mode": "fixed_shares",
                             "value": {"kind": "constant", "value": 200, "unit": "shares"},
                         },
-                        "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
+                        },
                     },
                 },
             ],
@@ -2558,7 +2594,7 @@ def test_end_date_live_today_pre_market_rejection_and_intraday_1030_ceiling_no_l
                         },
                         "rule": {
                             "priority": 0,
-                            "pricing": {"mode": "fixed", "price": "10.00"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
                         },
                     },
                 },
@@ -2617,7 +2653,7 @@ def test_end_date_live_today_pre_market_rejection_and_intraday_1030_ceiling_no_l
                         },
                         "rule": {
                             "priority": 0,
-                            "pricing": {"mode": "fixed", "price": "10.00"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
                         },
                     },
                 },
@@ -2686,7 +2722,7 @@ def test_end_date_live_today_pre_market_rejection_and_intraday_1030_ceiling_no_l
         pre_open_bt = http.post(
             "backtests",
             json={
-                "workflow_ids": [wid],
+                "workflows": [{"workflow_id": wid}],
                 "start_date": D1.isoformat(),
                 "end_date": D2.isoformat(),
             },
@@ -2730,7 +2766,7 @@ def test_end_date_live_today_pre_market_rejection_and_intraday_1030_ceiling_no_l
         bt_resp = http.post(
             "backtests",
             json={
-                "workflow_ids": [wid],
+                "workflows": [{"workflow_id": wid}],
                 "start_date": D1.isoformat(),
                 "end_date": D2.isoformat(),
                 "benchmark": "SH000300",
@@ -3126,9 +3162,10 @@ def test_next_intraday_checkpoint_advances_subminute_active_orders_to_whole_minu
 
 def test_backtest_source_suspends_across_virtual_time_with_entry_mutex_and_timeout(tmp_path: Path) -> None:
     from tradedag.backtest.clock import compile_workflow_schedules
-    from tradedag.backtest.models import BacktestApproximations, BacktestUnitConfig
+    from tradedag.backtest.models import BacktestUnitConfig
     from tradedag.backtest.runner import PreparedBacktestConfig
     from tradedag.formula.models import Formulas
+    from tradedag.kernel.types import HistoricalApproximations
     from tradedag.market.historical_cache import HistoricalMarketCache
     from tradedag.trading.models import DEFAULT_SIMULATION_FEE
     from tradedag.workflow.graph import analyze, entry_scopes
@@ -3248,7 +3285,7 @@ def test_backtest_source_suspends_across_virtual_time_with_entry_mutex_and_timeo
                 plugin_id,
                 strategy_id,
                 trading_date,
-                "ready",
+                "complete",
                 obs.members,
                 received_at,
                 None,
@@ -3308,7 +3345,7 @@ def test_backtest_source_suspends_across_virtual_time_with_entry_mutex_and_timeo
             trading_days=trading_days,
             schedule_plan=compile_workflow_schedules([("wf-susp", graph)]),
             matching=BacktestMatchingConfig(),
-            approximations=BacktestApproximations(),
+            approximations=HistoricalApproximations(),
             virtual_ceiling=virtual_ceiling,
         )
         from tradedag.market import MarketHistoryCacheStore

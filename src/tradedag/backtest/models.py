@@ -13,6 +13,7 @@ from pydantic import ConfigDict, Field, with_config
 from tradedag_sdk.types import Problem, Security, Side
 
 from tradedag.formula.models import FormulaSnapshot
+from tradedag.kernel.types import HistoricalApproximations
 from tradedag.trading.models import (
     BacktestFineFallback,
     BacktestMatchingConfig,
@@ -47,28 +48,6 @@ type BacktestReportSortKey = Literal[
     "sharpe_ratio",
     "ending_equity",
 ]
-
-
-@with_config(ConfigDict(extra="forbid"))
-@dataclass(frozen=True)
-class BacktestApproximations:
-    """
-    历史回测与画布回放的三项显式历史近似开关。
-    `book_pricing` 默认开启；`static_facts` 与 `non_pit_sources` 默认关闭。
-    """
-
-    book_pricing: Annotated[
-        bool,
-        Field(description="盘口档位定价近似：无历史五档盘口时按最新价结合档位最小报价单位折算限价"),
-    ] = True
-    static_facts: Annotated[
-        bool,
-        Field(description="静态板块/行业与场内 ETF 属性近似：缺失历史当日快照时借用当前静态快照"),
-    ] = False
-    non_pit_sources: Annotated[
-        bool,
-        Field(description="非时点选股目录近似：允许使用非历史时点选股目录并按上市日期不晚于交易日过滤"),
-    ] = False
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -178,9 +157,6 @@ class UnsettledHoldingWarning:
     reason: Annotated[str, Field(description="停牌、退市或无后续历史行情警示说明")]
 
 
-UnresolvedHoldingWarning = UnsettledHoldingWarning
-
-
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class BacktestDiagnosticCount:
@@ -199,7 +175,7 @@ class BacktestAssumptionsSummary:
     回测与画布回放假设及数据质量汇总：披露近似开关使用计数、亚分钟合并、远期分时包络、分钟级分笔插值日、分笔降级、停牌退市警示及跳过/数据异常统计。
     """
 
-    approximations: Annotated[BacktestApproximations, Field(description="本次运行锁定的历史近似开关配置")]
+    approximations: Annotated[HistoricalApproximations, Field(description="本次运行锁定的历史近似开关配置")]
     used_approximations: Annotated[
         tuple[ApproximationKey, ...],
         Field(description="运行期间实际触发过的历史近似标识列表"),
@@ -268,7 +244,7 @@ class BacktestDailySnapshot:
     total_equity: Annotated[Decimal, Field(description="日终总资产（现金加持仓市值，元）")]
     nav: Annotated[Decimal, Field(description="以初始资金归一为 1.0 的日终单位净值")]
     daily_pnl: Annotated[Decimal, Field(description="当日总资产变动盈亏（元）")]
-    daily_return_pct: Annotated[Decimal, Field(description="当日收益率百分比（如 1.25 表示 +1.25%）")]
+    daily_return: Annotated[Decimal, Field(description="当日收益率比例（0..1 口径，如 0.0125 表示 +1.25%）")]
     holding_count: Annotated[int, Field(ge=0, description="日终持有证券只数")]
     order_count: Annotated[int, Field(ge=0, description="当日提交委托笔数")]
     fill_count: Annotated[int, Field(ge=0, description="当日成交笔数")]
@@ -310,7 +286,7 @@ class BacktestHoldingSummary:
     valuation_price: Annotated[Decimal, Field(description="期末收盘采用的有效估值价格（元）")]
     market_value: Annotated[Decimal, Field(description="期末持仓市值（元）")]
     unrealized_pnl: Annotated[Decimal, Field(description="期末持仓浮动盈亏（元，未扣尚未发生的卖出费用）")]
-    return_pct: Annotated[Decimal, Field(description="期末持仓收益率百分比")]
+    return_rate: Annotated[Decimal, Field(description="期末持仓收益率比例（0..1 口径）")]
     earliest_buy_date: Annotated[date, Field(description="最早尚有剩余份额的买入批次成交日")]
     held_days: Annotated[int, Field(ge=0, description="截至期末交易日的持有交易日数")]
     valuation_status: Annotated[
@@ -338,7 +314,7 @@ class BacktestUnitSummary:
     ending_market_value: Annotated[Decimal, Field(description="期末持仓市值（元）")]
     ending_equity: Annotated[Decimal, Field(description="期末总资产（元）")]
     ending_nav: Annotated[Decimal, Field(description="期末单位净值（起始为 1.0）")]
-    total_return_pct: Annotated[Decimal, Field(description="区间累计收益率百分比（如 5.20 表示 +5.20%）")]
+    total_return: Annotated[Decimal, Field(description="区间累计收益率比例（0..1 口径，如 0.0520 表示 +5.20%）")]
     order_count: Annotated[int, Field(ge=0, description="区间累计委托笔数")]
     fill_count: Annotated[int, Field(ge=0, description="区间累计成交笔数")]
     cancelled_order_count: Annotated[int, Field(ge=0, description="区间含已撤余量的终结委托笔数")]
@@ -449,7 +425,7 @@ class CanvasReplaySessionSummary:
     ending_equity: Annotated[Decimal, Field(description="区间结束时组合总资产合计（元）")]
     starting_nav: Annotated[Decimal, Field(description="起始组合单位净值（恒为 1.0）")]
     ending_nav: Annotated[Decimal, Field(description="期末组合单位净值")]
-    total_return_pct: Annotated[Decimal, Field(description="组合区间累计收益率百分比")]
+    total_return: Annotated[Decimal, Field(description="组合区间累计收益率比例（0..1 口径）")]
     total_rounds: Annotated[int, Field(ge=0, description="区间累计执行轮次数")]
     trade_action_rounds: Annotated[int, Field(ge=0, description="产生交易或撤单动作的轮次数")]
     order_count: Annotated[int, Field(ge=0, description="区间累计提交委托笔数")]
@@ -634,7 +610,7 @@ class LockedBacktestConfig:
         Field(description="按 workflow_id:entry_id 记录的手动触发入口每日模拟触发时刻"),
     ]
     matching: Annotated[BacktestMatchingConfig, Field(description="锁定的撮合模式、滑点、量比上限与缺分笔策略")]
-    approximations: Annotated[BacktestApproximations, Field(description="锁定的历史近似开关配置")]
+    approximations: Annotated[HistoricalApproximations, Field(description="锁定的历史近似开关配置")]
     benchmark_security: Annotated[Security, Field(description="创建报告时选定的默认对比基准指数或场内 ETF")]
     retain_all_node_traces: Annotated[
         bool,
@@ -652,8 +628,8 @@ class BacktestTaskProgress:
     current_trading_date: Annotated[date | None, Field(description="当前正在推进或最近完成的虚拟交易日")] = None
     completed_days: Annotated[int, Field(ge=0, description="已完成推进的交易日数")] = 0
     total_days: Annotated[int, Field(ge=0, description="回测区间内总交易日数")] = 0
-    progress_pct: Annotated[Decimal, Field(ge=0, description="完成交易日占比百分比（0.00 至 100.00）")] = Decimal(
-        "0.00"
+    progress: Annotated[Decimal, Field(ge=0, le=1, description="完成交易日进度比例（0.0000 至 1.0000）")] = Decimal(
+        "0.0000"
     )
     run_count: Annotated[int, Field(ge=0, description="已执行的工作流触发轮次总数")] = 0
     trade_action_run_count: Annotated[int, Field(ge=0, description="已产生交易计划、委托或撤单动作的轮次数")] = 0
@@ -678,12 +654,8 @@ class BacktestEquityPoint:
         Field(description="以首日有效昨收（缺失取首日开盘或首日收盘）归一为 1.0 的对比基准净值；缺基准行情时为空"),
     ]
     drawdown: Annotated[Decimal, Field(le=0, description="当日水下回撤比例（nav / 历史峰值净值 - 1，<= 0）")]
-    drawdown_pct: Annotated[
-        Decimal,
-        Field(le=0, description="当日水下回撤百分比（(nav / 历史峰值净值 - 1) × 100，<= 0，如 -5.20 表示回撤 5.20%）"),
-    ]
     daily_pnl: Annotated[Decimal, Field(description="当日总资产变动盈亏（元）")]
-    daily_return_pct: Annotated[Decimal, Field(description="当日收益率百分比（如 1.25 表示 +1.25%）")]
+    daily_return: Annotated[Decimal, Field(description="当日收益率比例（0..1 口径，如 0.0125 表示 +1.25%）")]
     holding_count: Annotated[int, Field(ge=0, description="日终持有证券只数")]
     order_count: Annotated[int, Field(ge=0, description="当日提交委托笔数")]
     fill_count: Annotated[int, Field(ge=0, description="当日成交笔数")]
@@ -817,8 +789,8 @@ class BacktestDailyPosition:
     valuation_price: Annotated[Decimal, Field(description="当日收盘采用的有效估值价格（元）")]
     market_value: Annotated[Decimal, Field(description="当日收盘持仓市值（元）")]
     unrealized_pnl: Annotated[Decimal, Field(description="当日收盘持仓浮动盈亏（元）")]
-    return_pct: Annotated[Decimal, Field(description="当日收盘持仓收益率百分比")]
-    weight_pct: Annotated[Decimal, Field(description="占所属回测单元当日日终总资产的仓位百分比")]
+    return_rate: Annotated[Decimal, Field(description="当日收盘持仓收益率比例（0..1 口径）")]
+    weight: Annotated[Decimal, Field(description="占所属回测单元当日日终总资产的仓位比例（0..1）")]
     earliest_buy_date: Annotated[date, Field(description="最早尚有剩余份额的买入批次成交日")]
     held_days: Annotated[int, Field(ge=0, description="截至当日的持有交易日数")]
 
@@ -890,7 +862,7 @@ class BacktestReportSummary:
     trading_days_count: Annotated[int, Field(ge=0, description="区间内实际交易日总数")]
     benchmark_security: Annotated[Security, Field(description="默认对比基准指数或场内 ETF")]
     matching: Annotated[BacktestMatchingConfig, Field(description="锁定的回测撮合配置")]
-    approximations: Annotated[BacktestApproximations, Field(description="锁定的历史近似开关")]
+    approximations: Annotated[HistoricalApproximations, Field(description="锁定的历史近似开关")]
     retain_all_node_traces: Annotated[bool, Field(description="是否保留全量无交易轮次节点逐股明细")]
     progress: Annotated[BacktestTaskProgress, Field(description="任务推进进度摘要")]
     initial_capital: Annotated[Decimal, Field(description="组合起始总本金（元）")]
@@ -1101,7 +1073,6 @@ class BacktestComparisonResponse:
 __all__ = [
     "ApproximationKey",
     "BacktestAlignedComparisonPoint",
-    "BacktestApproximations",
     "BacktestAssumptionsSummary",
     "BacktestComparisonResponse",
     "BacktestConfigDiffRow",
@@ -1139,6 +1110,7 @@ __all__ = [
     "CoalescedTriggerNotice",
     "ComparedBacktestReport",
     "FineDegradationRecord",
+    "HistoricalApproximations",
     "HoldingValuationStatus",
     "LockedBacktestConfig",
     "LockedBacktestWorkflowMeta",
@@ -1149,7 +1121,6 @@ __all__ = [
     "ReplayRoundSummary",
     "ReplayRunStatus",
     "ReplayTriggerKind",
-    "UnresolvedHoldingWarning",
     "UnsettledHoldingStatus",
     "UnsettledHoldingWarning",
 ]

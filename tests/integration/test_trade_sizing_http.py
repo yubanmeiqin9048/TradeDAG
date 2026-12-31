@@ -42,7 +42,7 @@ class _SizingMarket(OfflineMarketCapability):
                 last=px,
                 open=px,
                 previous_close=px,
-                change_pct=Decimal(0),
+                change_rate=Decimal(0),
                 asks=levels,
                 bids=levels,
                 amount=px * Decimal(100_000),
@@ -151,7 +151,11 @@ def test_http_source_filter_equal_batch_and_validation(tmp_path: Path) -> None:
                 "unit_scope": "fixed",
                 "unit_ids": [sim],
                 "sizing": {"mode": "equal_budget", "value": {"kind": "constant", "value": 0.8, "unit": "percent"}},
-                "rule": {"priority": 0, "confirmation": "manual", "pricing": {"mode": "fixed", "price": "10"}},
+                "rule": {
+                    "priority": 0,
+                    "confirmation": "manual",
+                    "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
+                },
             },
         }
         wid, rev = s.graph(nodes, [("src", "flt"), ("flt", "buy", "ok")], entries={"entry": ["src"]})
@@ -192,7 +196,11 @@ def test_http_source_filter_equal_batch_and_validation(tmp_path: Path) -> None:
                         "unit_ids": [sim],
                         "sizing": {"mode": "all"},
                         "max_buy_count": 2,
-                        "rule": {"priority": 0, "confirmation": "manual", "pricing": {"mode": "fixed", "price": "10"}},
+                        "rule": {
+                            "priority": 0,
+                            "confirmation": "manual",
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
+                        },
                     },
                 },
             ],
@@ -287,7 +295,7 @@ def test_http_fixed_per_stock_budget_immutable_on_suspension_and_formula_sizing(
                     "mode": "fixed_amount",
                     "value": {"kind": "field", "namespace": "computed", "field": "budget"},
                 },
-                "rule": {"priority": 0, "confirmation": "manual", "pricing": {"mode": "ask", "rank": 1}},
+                "rule": {"priority": 0, "confirmation": "manual", "pricing": {"mode": "counterparty", "rank": 1}},
             },
         }
         wid, rev = s.graph(nodes, [("sec", "comp"), ("comp", "buy")], entries={"entry": ["sec"]})
@@ -331,7 +339,7 @@ def test_http_fixed_per_stock_budget_immutable_on_suspension_and_formula_sizing(
                         "output": "BUDGET",
                     },
                 },
-                "rule": {"priority": 0, "confirmation": "manual", "pricing": {"mode": "ask", "rank": 1}},
+                "rule": {"priority": 0, "confirmation": "manual", "pricing": {"mode": "counterparty", "rank": 1}},
             },
         }
         wid2, rev2 = s.graph(nodes_direct, [("sec", "buy")], entries={"entry": ["sec"]})
@@ -416,7 +424,11 @@ def test_http_equal_weight_rebalance_scale_down_and_min_delta_and_shortage_skip(
                     "value": {"kind": "constant", "value": 0.8, "unit": "percent"},
                     "direction": "both",
                 },
-                "rule": {"priority": 0, "confirmation": "manual", "pricing": {"mode": "fixed", "price": "10"}},
+                "rule": {
+                    "priority": 0,
+                    "confirmation": "manual",
+                    "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
+                },
             },
         }
         wid, rev = s.graph(nodes, [("sec", "reb")], entries={"entry": ["sec"]})
@@ -454,7 +466,7 @@ def test_http_equal_weight_rebalance_scale_down_and_min_delta_and_shortage_skip(
                     "priority": 0,
                     "confirmation": "manual",
                     "shortage_policy": "skip",
-                    "pricing": {"mode": "fixed", "price": "10"},
+                    "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
                 },
             },
         }
@@ -483,7 +495,11 @@ def test_http_equal_weight_rebalance_scale_down_and_min_delta_and_shortage_skip(
                     "min_delta": {"kind": "constant", "value": 0.015, "unit": "percent"},
                     "min_delta_unit": "weight_pct",
                 },
-                "rule": {"priority": 0, "confirmation": "manual", "pricing": {"mode": "fixed", "price": "10"}},
+                "rule": {
+                    "priority": 0,
+                    "confirmation": "manual",
+                    "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
+                },
             },
         }
         wid3, rev3 = s.graph(nodes3, [("sec", "reb")], entries={"entry": ["sec"]})
@@ -530,7 +546,11 @@ def test_http_max_buy_count_backfill_vs_take_three(tmp_path: Path) -> None:
                 "unit_scope": "fixed",
                 "unit_ids": [sim_take],
                 "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 200.0, "unit": "shares"}},
-                "rule": {"priority": 0, "confirmation": "manual", "pricing": {"mode": "fixed", "price": "10"}},
+                "rule": {
+                    "priority": 0,
+                    "confirmation": "manual",
+                    "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
+                },
             },
             "buy_limit": {
                 "kind": "trade",
@@ -539,7 +559,11 @@ def test_http_max_buy_count_backfill_vs_take_three(tmp_path: Path) -> None:
                 "unit_ids": [sim_limit],
                 "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 200.0, "unit": "shares"}},
                 "max_buy_count": 3,
-                "rule": {"priority": 0, "confirmation": "manual", "pricing": {"mode": "fixed", "price": "10"}},
+                "rule": {
+                    "priority": 0,
+                    "confirmation": "manual",
+                    "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
+                },
             },
         }
         wid, rev = s.graph(

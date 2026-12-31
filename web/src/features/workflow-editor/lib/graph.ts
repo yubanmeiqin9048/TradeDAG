@@ -34,14 +34,8 @@ export type SetStatValue = S["SetStatValue-Input"];
 export type SetStatSummary = S["SetStatSummary"];
 export type SortNode = Extract<NodeConfig, { kind: "sort" }>;
 export type TakeNode = Extract<NodeConfig, { kind: "take" }>;
-export type ComputeFieldSpec = S["ComputeFieldSpec-Input"];
 export type ComputedField = S["ComputedField-Input"];
-export type ComputedFormulaOutputs = S["ComputedFormulaOutputs-Input"];
 export type ComputeNode = S["ComputeNode-Input"];
-export type ConstantOperand = ConstantValue;
-export type FormulaOperand = FormulaOutputValue;
-export type FieldOperand = FieldRefValue;
-export type NumericOperand = ValueSpec;
 export type ConfirmationRule = S["ConfirmationRule"];
 export type PassMode = S["PassMode"];
 export type Comparison = S["Comparison-Input"];
@@ -200,7 +194,7 @@ export function setStatOperand(
       items: [
         {
           kind: "compare",
-          left: fieldRefOperand("market", "change_pct"),
+          left: fieldRefOperand("market", "change_rate"),
           comparison: { operator: "gt", threshold: constantOperand(0, "percent"), upper: null },
         },
       ],
@@ -225,14 +219,6 @@ export function defaultComputedField(name = "指标1"): ComputedField {
   };
 }
 
-export function defaultComputedFormulaOutputs(): ComputedFormulaOutputs {
-  return {
-    kind: "formula_outputs",
-    use: emptyUse(),
-    aliases: {},
-  };
-}
-
 export function isScalarFieldRef(
   op: ValueSpec | null | undefined,
 ): "rank" | "score" | "strategy_hit_count" | null {
@@ -240,15 +226,6 @@ export function isScalarFieldRef(
   if (op.namespace === "source" && op.field === "strategy_hit_count") return "strategy_hit_count";
   if (op.namespace === "sort" && (op.field === "rank" || op.field === "score")) return op.field;
   return null;
-}
-
-export function fieldOperand(
-  namespace: FieldOperand["namespace"],
-  field: string,
-  unitScope: FieldOperand["unit_scope"] = "current",
-  unitId: string | null = null,
-): FieldOperand {
-  return { kind: "field", namespace, field, unit_scope: unitScope, unit_id: unitId };
 }
 
 export function defaultConfirmation(): ConfirmationRule {
@@ -351,7 +328,7 @@ export function isSignalFormulaOutput(
 }
 
 export function isSignalOperand(
-  op: NumericOperand,
+  op: ValueSpec,
   formulas:
     | readonly Pick<Definition, "formula_id" | "outputs">[]
     | ReadonlyMap<string, Pick<Definition, "outputs">>,
@@ -365,7 +342,7 @@ export function isSignalOperand(
   return def !== undefined && def.outputs.length === 0;
 }
 
-export function emptyCompareCondition(left: NumericOperand = formulaOperand()): CompareCondition {
+export function emptyCompareCondition(left: ValueSpec = formulaOperand()): CompareCondition {
   return { kind: "compare", left, comparison: defaultComparison() };
 }
 
@@ -398,12 +375,12 @@ export function defaultSchedule(mode: ScheduleMode): ScheduleConfig {
   return structuredClone(getNodeTemplates().schedules[mode]) as ScheduleConfig;
 }
 
-export function defaultPricingForMode(mode: TradeRule["pricing"]["mode"]): TradeRule["pricing"] {
-  return structuredClone(getNodeTemplates().pricings[mode]) as TradeRule["pricing"];
+export function defaultPricingForMode(mode: NonNullable<TradeRule["pricing"]>["mode"]): NonNullable<TradeRule["pricing"]> {
+  return structuredClone(getNodeTemplates().pricings[mode]) as NonNullable<TradeRule["pricing"]>;
 }
 
-export function defaultPricing(action?: TradeAction): TradeRule["pricing"] {
-  return structuredClone(getNodeTemplates().action_default_pricings[action ?? "buy"]) as TradeRule["pricing"];
+export function defaultPricing(action?: TradeAction): NonNullable<TradeRule["pricing"]> {
+  return structuredClone(getNodeTemplates().action_default_pricings[action ?? "buy"]) as NonNullable<TradeRule["pricing"]>;
 }
 
 export function defaultRule(action?: TradeAction): TradeRule {

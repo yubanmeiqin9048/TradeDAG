@@ -9,6 +9,7 @@ from weakref import WeakKeyDictionary
 import pytest
 
 from tests.support.memory_uow import MemoryUnitOfWork
+from tradedag.formula.models import ConstantValue
 from tradedag.kernel.tx import ReadTx, UnitOfWork
 from tradedag.kernel.types import PositionKey, Problem, Rejected, Security, Side
 from tradedag.market.models import MarketData
@@ -31,11 +32,11 @@ from tradedag.trading.models import (
     FeeRule,
     Fill,
     Order,
-    OrderEvidence,
     Plan,
     ReconciliationCheck,
     ReconciliationChecks,
     Reservation,
+    TerminalOrderEvidence,
     UnitConfig,
 )
 from tradedag.workflow.models import Pricing, TradeRule
@@ -69,10 +70,10 @@ class Evidence:
         assert deadline > NOW
         return self.snapshot
 
-    def query(self, order: Order, deadline: datetime) -> OrderEvidence:
+    def query(self, order: Order, deadline: datetime) -> TerminalOrderEvidence:
         assert deadline > NOW
         fill = Fill("identified", order.order_id, "ext", NOW.date(), 100, D(1000))
-        return OrderEvidence(
+        return TerminalOrderEvidence(
             "ev", order.order_id, "ext", NOW, NOW.date(), "离线原单回报", "remainder_cancelled", 100, 200, (fill,)
         )
 
@@ -270,7 +271,7 @@ def plan(uid: str, side: Side = "buy", *, shares: int = 300, fee: str = "6", sto
         shares,
         D(fee),
         RULE,
-        TradeRule(1, Pricing("fixed", price=D(10))),
+        TradeRule(1, Pricing("value", value=ConstantValue(10.0, "yuan"))),
         (),
         NOW,
         NOW + timedelta(minutes=1),
@@ -514,7 +515,7 @@ def test_management_router_serves_p05_contract_and_paginates_after_filter(desk):
     app = FastAPI()
     app.state.ledger = ledger
     app.state.account = account
-    app.state.orchestrator = fixture_orchestrator(account)
+    app.state.coordinator = fixture_orchestrator(account)
     app.include_router(router)
     app.include_router(account_router)
     with TestClient(app) as client:
@@ -590,7 +591,7 @@ def test_selected_holding_outputs_do_not_require_calendar(desk, monkeypatch):
             ledger,
             facts,
             mode="holding",
-            position=PositionKey(uid, STOCK),
+            positions=(PositionKey(uid, STOCK),),
             definition=definition,
             use=use,
         )

@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 
 from tests.support.scenes import Scene
-from tradedag.formula.models import ConstantValue
+from tradedag.formula.models import ConstantValue, FieldRefValue
 from tradedag.kernel.tx import UnitOfWork
 from tradedag.kernel.types import Rejected
 from tradedag.platform.db.cluster import DATABASE_NAME, SCHEMA_VERSION, FormatError, WorkbenchDatabase
@@ -63,7 +63,7 @@ def _incomplete_graph(*, node_name: str = "草稿买入") -> Graph:
                     "fixed",
                     (),
                     TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
-                    TradeRule(1, Pricing("previous_close")),
+                    TradeRule(1, Pricing("value", value=FieldRefValue("market", "previous_close"))),
                 ),
                 name=node_name,
             ),
@@ -326,7 +326,10 @@ def _incomplete_graph_payload(node_name: str) -> dict[str, object]:
                     "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100, "unit": "shares"}},
                     "rule": {
                         "priority": 1,
-                        "pricing": {"mode": "previous_close"},
+                        "pricing": {
+                            "mode": "value",
+                            "value": {"kind": "field", "namespace": "market", "field": "previous_close"},
+                        },
                         "confirmation": "manual",
                         "opening_auction": False,
                         "closing_auction": False,
@@ -356,9 +359,10 @@ def test_http_node_types_categories_and_draft_lifecycle_across_reopen(tmp_path: 
     scene = Scene(tmp_path / "wb")
     with scene.open():
         http = scene.http
-        types_resp = http.get("node-types")
+        assert http.get("node-types").status_code == 404
+        types_resp = http.get("field-catalog")
         assert types_resp.status_code == 200
-        items = types_resp.json()
+        items = types_resp.json()["node_types"]
         assert len(items) == 15
         assert len({item["kind"] for item in items}) == 15
         assert all("preset" not in item for item in items)

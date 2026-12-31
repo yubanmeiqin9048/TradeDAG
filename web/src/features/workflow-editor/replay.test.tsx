@@ -98,7 +98,7 @@ const REV: Revision = {
                 items: [
                   {
                     kind: "compare",
-                    left: { kind: "field", namespace: "market", field: "change_pct", unit_scope: "current" },
+                    left: { kind: "field", namespace: "market", field: "change_rate", unit_scope: "current" },
                     comparison: {
                       operator: "gt",
                       threshold: { kind: "constant", value: 0, unit: "percent" },
@@ -245,7 +245,7 @@ function makeMinimalSummary(overrides: Partial<CanvasReplaySessionSummary> = {})
     ending_equity: "271250.00",
     starting_nav: "1.000000",
     ending_nav: "1.085000",
-    total_return_pct: "8.5000",
+    total_return: "0.0850",
     total_rounds: 1,
     trade_action_rounds: 1,
     order_count: 1,
@@ -936,7 +936,6 @@ describe("GraphEditor 画布回放交互", () => {
             {
               subject: { market: "SH", code: "510300", name: "沪深300ETF" },
               source_ids: [],
-              outputs: {},
               evaluations: [
                 {
                   port_id: "r1",
@@ -1121,7 +1120,6 @@ describe("GraphEditor 画布回放交互", () => {
         {
           subject: { market: "SZ", code: "000001", name: "平安银行" },
           source_ids: [],
-          outputs: {},
           evaluations: [],
           score: null,
           rank: 2,

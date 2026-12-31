@@ -2,7 +2,7 @@ import { ArrowLeftRight, CircleEqual, CircleMinus, CirclePlus, UserCheck, Zap } 
 import { useState } from "react";
 
 import type { GraphNode, Pricing as ResourcePricing, TradeSizing as TradeSizingOutput, ValueSpecOutput } from "@/shared/api/resources";
-import { getTradeRules, useFieldCatalog } from "@/shared/lib/field-catalog";
+import { fieldLabel, getTradeRules, useFieldCatalog } from "@/shared/lib/field-catalog";
 import {
   fromUnitDisplayValue,
   PRICING_MODE_LABEL,
@@ -26,10 +26,7 @@ import {
   defaultRule,
   defaultSizingForMode,
   defaultTradeSizing,
-  emptyUse,
-  expressionOperand,
   fieldRefOperand,
-  formulaOperand,
   SET_STAT_LABELS,
   type TradeRule,
   type TradeSizing,
@@ -43,19 +40,59 @@ import { useAvailableFields, ValueSpecEditor, type EditorContext } from "../valu
 import { CompactSizingValue, UnitPickerList } from "./shared";
 import type { Catalog, NodeConfigOf, NodeDescriptor, NodeInspectorProps, NodeVisual } from "./types";
 
-type Pricing = TradeRule["pricing"];
+type Pricing = NonNullable<TradeRule["pricing"]>;
 type Mode = Pricing["mode"];
 type AnyTradeRule = TradeRule | Extract<GraphNode["config"], { kind: "trade" }>["rule"];
 
 const MODES: [Mode, string][] = Object.entries(PRICING_MODE_LABEL) as [Mode, string][];
 
-function pricingModeOptions(action: NodeConfigOf<"trade">["action"], currentMode: Mode): [Mode, string][] {
+const VALUE_PRICE_PRESETS: readonly {
+  key: string;
+  label: string;
+  isActive: (val: ValueSpec | null | undefined) => boolean;
+  make: (current: ValueSpec | null | undefined) => ValueSpec;
+}[] = [
+  {
+    key: "last",
+    label: "最新价",
+    isActive: (v) => v?.kind === "field" && v.namespace === "market" && v.field === "last" && !v.security,
+    make: () => fieldRefOperand("market", "last"),
+  },
+  {
+    key: "upper_limit",
+    label: "涨停价",
+    isActive: (v) => v?.kind === "field" && v.namespace === "market" && v.field === "upper_limit" && !v.security,
+    make: () => fieldRefOperand("market", "upper_limit"),
+  },
+  {
+    key: "lower_limit",
+    label: "跌停价",
+    isActive: (v) => v?.kind === "field" && v.namespace === "market" && v.field === "lower_limit" && !v.security,
+    make: () => fieldRefOperand("market", "lower_limit"),
+  },
+  {
+    key: "open",
+    label: "开盘价",
+    isActive: (v) => v?.kind === "field" && v.namespace === "market" && v.field === "open" && !v.security,
+    make: () => fieldRefOperand("market", "open"),
+  },
+  {
+    key: "previous_close",
+    label: "昨收价",
+    isActive: (v) => v?.kind === "field" && v.namespace === "market" && v.field === "previous_close" && !v.security,
+    make: () => fieldRefOperand("market", "previous_close"),
+  },
+  {
+    key: "fixed",
+    label: "固定价",
+    isActive: (v) => v?.kind === "constant",
+    make: (cur) => constantOperand(cur?.kind === "constant" ? cur.value : 0, "yuan"),
+  },
+];
+
+function pricingModeOptions(action: NodeConfigOf<"trade">["action"]): [Mode, string][] {
   const options: [Mode, string][] = [];
   for (const [mode, label] of MODES) {
-    if (mode === "bid" || mode === "ask") {
-      if (mode === currentMode) options.push([mode, label]);
-      continue;
-    }
     if (mode === "counterparty") {
       options.push([
         mode,
@@ -82,47 +119,44 @@ const BOOK_PRICING_DISABLED_SESSIONS = {
   pre_submit: false,
 } as const;
 
+function valuePricingBaseLabel(val: ValueSpec | ValueSpecOutput | null | undefined, compact = false): string {
+  if (!val) return PRICING_MODE_LABEL.value;
+  if (val.kind === "constant") return compact ? `固定 ${val.value} 元` : `${val.value} 元`;
+  if (val.kind === "field") {
+    const label = fieldLabel(val.namespace, val.field) ?? val.field;
+    return val.namespace === "market" ? label : `字段 ${label}`;
+  }
+  if (val.kind === "formula") {
+    return `公式 ${val.output || val.use.formula_id}`;
+  }
+  if (val.kind === "expression") {
+    return `表达式 ${val.text || "未填"}`;
+  }
+  if (val.kind === "set_stat") {
+    return SET_STAT_LABELS[val.stat] ?? val.stat;
+  }
+  return PRICING_MODE_LABEL.value;
+}
+
 function priceSummary(p: Pricing): string {
   const name = PRICING_MODE_LABEL[p.mode];
   let base: string;
   if (isBookPricingMode(p.mode)) base = `${name} 第 ${p.rank ?? 1} 档`;
-  else if (p.mode === "fixed") base = p.price ? `${p.price} 元` : "未填价格";
-  else if (p.mode === "field") base = p.value?.kind === "field" ? `字段 ${p.value.field}` : "未选字段";
-  else if (p.mode === "formula") {
-    base =
-      p.value?.kind === "formula"
-        ? `公式 ${p.value.output ?? p.value.use.formula_id}`
-        : p.value?.kind === "expression"
-          ? `表达式 ${p.value.text || "未填"}`
-          : "未选公式";
-  } else base = name;
+  else base = valuePricingBaseLabel(p.value, false);
   const offset = pricingOffsetLabel(p);
   const parts = [offset ? `${base} ${offset}` : base];
   if (p.clamp_to_limits) parts.push("超涨跌停截断");
   return parts.join(" · ");
 }
 
-function pricingShortLabel(p: TradeRule["pricing"] | ResourcePricing): string {
+function pricingShortLabel(p: Pricing | ResourcePricing): string {
   let base: string;
   if (p.mode === "counterparty") {
     base = `对手 ${p.rank ?? 1} 档`;
   } else if (p.mode === "same_side") {
     base = `同侧 ${p.rank ?? 1} 档`;
-  } else if (p.mode === "bid" || p.mode === "ask") {
-    base = `${PRICING_MODE_LABEL[p.mode].slice(0, 1)} ${p.rank ?? 1} 档`;
-  } else if (p.mode === "fixed") {
-    base = p.price ? `固定 ${p.price} 元` : "固定未填";
-  } else if (p.mode === "field") {
-    base = p.value?.kind === "field" ? `字段 ${p.value.field}` : PRICING_MODE_LABEL.field;
-  } else if (p.mode === "formula") {
-    base =
-      p.value?.kind === "formula"
-        ? `公式 ${p.value.output ?? p.value.use.formula_id}`
-        : p.value?.kind === "expression"
-          ? `表达式 ${p.value.text || "未填"}`
-          : PRICING_MODE_LABEL.formula;
   } else {
-    base = PRICING_MODE_LABEL[p.mode] ?? p.mode;
+    base = valuePricingBaseLabel(p.value, true);
   }
   const offset = pricingOffsetLabel(p);
   const label = offset ? `${base} ${offset}` : base;
@@ -201,10 +235,9 @@ function tradeRuleSummaryParts(
   const parts: string[] = [
     pricingShortLabel(
       rule.pricing ?? {
-        mode: "previous_close",
+        mode: "value",
         rank: null,
-        price: null,
-        value: null,
+        value: fieldRefOperand("market", "previous_close"),
         offset_mode: "none",
         offset_value: "0",
         clamp_to_limits: false,
@@ -344,28 +377,8 @@ function TradeForm({
       clamp_to_limits: p.clamp_to_limits ?? false,
     };
     if (toBook && p.rank != null) pricing.rank = p.rank;
-    else if (mode === "fixed" && p.price) pricing.price = p.price;
-    else if (mode === "field") {
-      pricing.value = p.value?.kind === "field" ? p.value : base.value ?? fieldRefOperand("market", "last");
-    } else if (mode === "formula") {
-      if (p.value?.kind === "formula" || p.value?.kind === "expression") {
-        pricing.value = p.value;
-      } else {
-        const firstDef = catalog.formulas.find((f) => !f.archived && f.outputs.some((o) => o.kind === "number"));
-        const firstNumOut = firstDef?.outputs.find((o) => o.kind === "number");
-        pricing.value =
-          firstDef && firstNumOut
-            ? formulaOperand(
-                {
-                  ...emptyUse(),
-                  formula_id: firstDef.formula_id,
-                  outputs: [firstNumOut.name],
-                  parameters: Object.fromEntries(firstDef.parameters.map((param) => [param.name, constantOperand(param.default)])),
-                },
-                firstNumOut.name,
-              )
-            : base.value ?? expressionOperand("DYNAINFO(3)");
-      }
+    else if (mode === "value") {
+      pricing.value = p.value ?? base.value ?? fieldRefOperand("market", "previous_close");
     }
     setRule({
       ...rule,
@@ -381,7 +394,7 @@ function TradeForm({
   const minDeltaDefaultUnit: ValueUnit =
     minDeltaUnit === "shares" ? "shares" : minDeltaUnit === "weight_pct" ? "percent" : "yuan";
 
-  const pricingOptions = pricingModeOptions(c.action, p.mode);
+  const pricingOptions = pricingModeOptions(c.action);
   const priorityValue = rule.priority ?? 0;
   const activeTradeNodeCount = editorContext?.graph
     ? editorContext.graph.nodes.filter((n) => n.enabled !== false && n.config.kind === "trade").length
@@ -400,8 +413,8 @@ function TradeForm({
   if (rule.pre_submit) nonDefaultMore.push("提前提交");
   if (priorityValue !== 0) nonDefaultMore.push(`优先级 ${priorityValue}`);
 
-  const pctDisplayValue =
-    offsetMode === "pct"
+  const ratioDisplayValue =
+    offsetMode === "ratio"
       ? (() => {
           const n = Number(p.offset_value ?? "0");
           return Number.isFinite(n) ? String(toUnitDisplayValue(n, "percent")) : String(p.offset_value ?? "0");
@@ -431,7 +444,11 @@ function TradeForm({
         onChange={(nextAction) => {
           setSizingDynamic(false);
           const isDefaultPreviousClose =
-            rule.pricing?.mode === "previous_close" &&
+            rule.pricing?.mode === "value" &&
+            rule.pricing.value?.kind === "field" &&
+            rule.pricing.value.namespace === "market" &&
+            rule.pricing.value.field === "previous_close" &&
+            !rule.pricing.value.security &&
             (rule.pricing.offset_mode ?? "none") === "none" &&
             !rule.pricing.clamp_to_limits;
           const isDefaultRebalanceCounterparty =
@@ -640,33 +657,9 @@ function TradeForm({
         )}
 
         <div className="flex flex-col gap-2.5 border-t border-border-soft pt-2.5">
-          <div className={cn("grid gap-2", p.mode === "fixed" && "grid-cols-2 items-start")}>
-            <Field label="价格基准">
-              <Select ariaLabel="价格基准" value={p.mode} options={pricingOptions} onChange={setPricingMode} />
-            </Field>
-            {p.mode === "fixed" && (
-              <Field label="委托价格">
-                <div className="relative">
-                  <Input
-                    aria-label="委托价格（元）"
-                    className="pr-7 font-mono"
-                    inputMode="decimal"
-                    placeholder="如 12.34"
-                    value={String(p.price ?? "")}
-                    onChange={(e) =>
-                      setRule({
-                        ...rule,
-                        pricing: { ...p, price: e.target.value.trim() },
-                      })
-                    }
-                  />
-                  <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 font-mono text-2xs text-faint">
-                    元
-                  </span>
-                </div>
-              </Field>
-            )}
-          </div>
+          <Field label="价格基准">
+            <Select ariaLabel="价格基准" value={p.mode} options={pricingOptions} onChange={setPricingMode} />
+          </Field>
           {book && (
             <Field label="档位">
               <Segmented
@@ -677,37 +670,46 @@ function TradeForm({
               />
             </Field>
           )}
-          {p.mode === "field" && (
-            <Field label="价格字段">
+          {p.mode === "value" && (
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="常用价格快捷选项">
+                {VALUE_PRICE_PRESETS.map((preset) => {
+                  const active = preset.isActive(p.value);
+                  return (
+                    <button
+                      key={preset.key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() =>
+                        setRule({
+                          ...rule,
+                          pricing: { ...p, value: preset.make(p.value) },
+                        })
+                      }
+                      className={cn(
+                        "cursor-pointer rounded-md border px-2 py-0.5 text-2xs transition-colors",
+                        active
+                          ? "border-primary bg-primary/10 font-medium text-foreground"
+                          : "border-border-soft bg-inset text-body hover:border-primary/40 hover:bg-primary/8",
+                      )}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
               <ValueSpecEditor
-                value={p.value?.kind === "field" ? p.value : fieldRefOperand("market", "last")}
+                value={p.value ?? fieldRefOperand("market", "previous_close")}
                 formulas={catalog.formulas}
                 fields={fields}
-                ariaPrefix="定价字段"
+                ariaPrefix="委托价格"
                 defaultUnit="yuan"
+                lockUnit
                 allowSignal={false}
-                allowedKinds={["field"]}
+                allowedKinds={["constant", "field", "expression", "formula"]}
                 onChange={(nextVal) => setRule({ ...rule, pricing: { ...p, value: nextVal } })}
               />
-            </Field>
-          )}
-          {p.mode === "formula" && (
-            <Field label="价格公式">
-              <ValueSpecEditor
-                value={
-                  p.value?.kind === "formula" || p.value?.kind === "expression"
-                    ? p.value
-                    : expressionOperand("DYNAINFO(3)")
-                }
-                formulas={catalog.formulas}
-                fields={fields}
-                ariaPrefix="定价公式"
-                defaultUnit="yuan"
-                allowSignal={false}
-                allowedKinds={["formula", "expression"]}
-                onChange={(nextVal) => setRule({ ...rule, pricing: { ...p, value: nextVal } })}
-              />
-            </Field>
+            </div>
           )}
         </div>
 
@@ -758,7 +760,7 @@ function TradeForm({
                 options={[
                   ["none", "不偏移"],
                   ["amount", "按金额"],
-                  ["pct", "按比例"],
+                  ["ratio", "按比例"],
                 ]}
                 onChange={(nextMode) =>
                   setRule({
@@ -778,10 +780,10 @@ function TradeForm({
                     className="pr-8 font-mono"
                     inputMode="decimal"
                     placeholder={offsetMode === "amount" ? "如 0.05" : "如 2"}
-                    value={pctDisplayValue}
+                    value={ratioDisplayValue}
                     onChange={(e) => {
                       const raw = e.target.value.trim();
-                      if (offsetMode === "pct") {
+                      if (offsetMode === "ratio") {
                         const parsed = Number(raw);
                         const ratio =
                           raw !== "" && Number.isFinite(parsed)
@@ -789,7 +791,7 @@ function TradeForm({
                             : raw;
                         setRule({
                           ...rule,
-                          pricing: { ...p, offset_mode: "pct", offset_value: ratio },
+                          pricing: { ...p, offset_mode: "ratio", offset_value: ratio },
                         });
                       } else {
                         setRule({

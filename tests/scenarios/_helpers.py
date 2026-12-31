@@ -30,6 +30,7 @@ from tradedag_sdk.types import PositionKey, Side
 
 from tests.support.scenes import BASE, OfflineMarketCapability, Scene
 from tests.support.terminal_fake import offline_descriptor
+from tradedag.formula.models import ConstantValue
 from tradedag.kernel.rules import auction_at
 from tradedag.kernel.tx import ReadTx, UnitOfWork
 from tradedag.platform.db import resource_revision
@@ -43,10 +44,10 @@ from tradedag.trading.models import (
     FeeRule,
     Fill,
     Order,
-    OrderEvidence,
     Plan,
     ReconciliationCheck,
     ReconciliationChecks,
+    TerminalOrderEvidence,
     UnitConfig,
 )
 from tradedag.workflow.models import Pricing, TradeRule
@@ -106,7 +107,7 @@ def buy_node(
         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": shares, "unit": "shares"}},
         "rule": {
             "priority": priority,
-            "pricing": {"mode": "fixed", "price": price},
+            "pricing": {"mode": "value", "value": {"kind": "constant", "value": float(price), "unit": "yuan"}},
             "confirmation": confirmation,
             "opening_auction": False,
             "closing_auction": False,
@@ -124,7 +125,7 @@ def sell_node(*, confirmation: str = "manual", priority: int = 1, price: str = "
         "sizing": {"mode": "all", "value": None},
         "rule": {
             "priority": priority,
-            "pricing": {"mode": "fixed", "price": price},
+            "pricing": {"mode": "value", "value": {"kind": "constant", "value": float(price), "unit": "yuan"}},
             "confirmation": confirmation,
             "opening_auction": False,
             "closing_auction": False,
@@ -198,10 +199,10 @@ class Evidence:
         assert deadline > LEDGER_NOW
         return self.snapshot
 
-    def query(self, order: Order, deadline: datetime) -> OrderEvidence:
+    def query(self, order: Order, deadline: datetime) -> TerminalOrderEvidence:
         assert deadline > LEDGER_NOW
         fill = Fill("identified", order.order_id, "ext", LEDGER_NOW.date(), 100, Decimal(1000))
-        return OrderEvidence(
+        return TerminalOrderEvidence(
             "ev",
             order.order_id,
             "ext",
@@ -317,7 +318,7 @@ def make_plan(
         shares,
         Decimal(fee),
         LEDGER_RULE,
-        TradeRule(1, Pricing("fixed", price=Decimal(10))),
+        TradeRule(1, Pricing("value", value=ConstantValue(10.0, "yuan"))),
         (),
         LEDGER_NOW,
         LEDGER_NOW + timedelta(minutes=1),
@@ -366,7 +367,7 @@ class MatchingMarketCapability(OfflineMarketCapability):
                 last=last,
                 open=Decimal("10.00"),
                 previous_close=Decimal("10.00"),
-                change_pct=(last / Decimal("10.00") - 1) * 100,
+                change_rate=last / Decimal("10.00") - 1,
                 bids=scene_ref.bids.get(security, (BookLevel(1, Decimal("9.99"), Decimal(1000)),)) if want_book else (),
                 asks=scene_ref.asks.get(security, (BookLevel(1, Decimal("10.05"), Decimal(1000)),))
                 if want_book

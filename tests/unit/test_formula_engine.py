@@ -130,7 +130,7 @@ def expression(text, count=3):
 
 @pytest.mark.parametrize(
     ("code", "field", "expected"),
-    [(3, "previous_close", 10), (4, "open", 10.1), (6, "low", 9.8), (7, "last", 10.5), (14, "change_pct", 0.05)],
+    [(3, "previous_close", 10), (4, "open", 10.1), (6, "low", 9.8), (7, "last", 10.5), (14, "change_rate", 0.05)],
 )
 def test_dynainfo_selects_current_quote_without_history(code, field, expected):
     snap, inputs = expression(f"结果:dynainfo({code});")
@@ -150,14 +150,14 @@ def test_dynainfo_selects_current_quote_without_history(code, field, expected):
         low=None,
         problems=(),
     )
-    quote = replace(quote, **{field: Decimal(5) if code == 14 else Decimal(str(expected))})
+    quote = replace(quote, **{field: Decimal(str(expected))})
     deps = dependencies(select(snap.definition, snap.use))
     assert (deps.history_fields, deps.current_fields, deps.position_fields, deps.minimum_bars) == ((), (field,), (), 0)
     assert next(iter(evaluate(snap, replace(inputs, history=None, current=quote)).values())) == expected
 
 
-@pytest.mark.parametrize(("pct", "expected"), [(Decimal(-5), -0.05), (Decimal(0), 0), (Decimal(5), 0.05)])
-def test_dynainfo_change_is_a_ratio(pct, expected):
+@pytest.mark.parametrize(("rate", "expected"), [(Decimal("-0.05"), -0.05), (Decimal(0), 0), (Decimal("0.05"), 0.05)])
+def test_dynainfo_change_is_a_ratio(rate, expected):
     snap, inputs = expression("结果:DYNAINFO(14);")
     quote = Quote(
         SECURITY,
@@ -165,7 +165,7 @@ def test_dynainfo_change_is_a_ratio(pct, expected):
         None,
         None,
         None,
-        pct,
+        rate,
         (),
         (),
         None,

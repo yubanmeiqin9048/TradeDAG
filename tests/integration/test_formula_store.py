@@ -30,7 +30,6 @@ from tradedag.formula.models import (
     Output,
     Parameter,
     PositionContext,
-    Preset,
     Reference,
 )
 from tradedag.formula.service import FormulaService
@@ -238,23 +237,6 @@ def test_referenced_filter_only_formula_cannot_change_to_named_output(
     assert service.get_formula(original.formula_id) == updated
 
 
-def test_preset_edit_and_delete_never_change_copied_use(
-    library: tuple[FormulaService, MemoryUnitOfWork, _ReferencesView],
-) -> None:
-    service, _uow, _refs = library
-    original = Preset(preset_id="p", formula_id="builtin-volume-breakout", name="短线", parameters={"N": 5, "MULT": 2})
-    copied = service.save_preset(original).parameters.copy()
-    edited = original.model_copy(update={"parameters": {"N": 5, "MULT": 3}})
-    assert service.save_preset(edited) == edited
-    assert service.presets("builtin-volume-breakout") == (edited,)
-    assert service.delete_preset("builtin-volume-breakout", "p") == edited
-    with pytest.raises(Rejected) as missing:
-        service.delete_preset("builtin-volume-breakout", "p")
-    assert missing.value.problem.code == "not_found"
-    assert service.presets("builtin-volume-breakout") == ()
-    assert copied == {"N": 5, "MULT": 2}
-
-
 def test_formula_routes_trial_draft_and_archive_keep_saved_use(
     library: tuple[FormulaService, MemoryUnitOfWork, _ReferencesView],
 ) -> None:
@@ -289,7 +271,7 @@ def test_formula_routes_trial_draft_and_archive_keep_saved_use(
     )
     trial = {
         "mode": "security",
-        "security": {"market": "SH", "code": "600000"},
+        "securities": [{"market": "SH", "code": "600000"}],
         "definition": body,
         "use": TypeAdapter(FormulaUse).dump_python(use, mode="json"),
     }
@@ -307,7 +289,7 @@ def test_formula_routes_trial_draft_and_archive_keep_saved_use(
             prefix + "/trial-batch",
             json={
                 "mode": "security",
-                "security": {"market": "SH", "code": code},
+                "securities": [{"market": "SH", "code": code}],
                 "definition": TypeAdapter(Definition).dump_python(board, mode="json"),
                 "use": TypeAdapter(FormulaUse).dump_python(condition_use, mode="json"),
             },
@@ -353,7 +335,7 @@ def test_trial_collects_selected_evidence_and_locates_read_errors(
         Decimal(12),
         Decimal(10),
         Decimal(10),
-        Decimal(20),
+        Decimal("0.2"),
         (),
         (),
         None,
@@ -384,8 +366,8 @@ def test_trial_collects_selected_evidence_and_locates_read_errors(
                 ledger,
                 clock,
                 mode="holding" if output == "持仓值" else "security",
-                security=None if output == "持仓值" else sec,
-                position=key if output == "持仓值" else None,
+                securities=() if output == "持仓值" else (sec,),
+                positions=(key,) if output == "持仓值" else (),
                 definition=definition,
                 use=use,
             )
@@ -398,8 +380,8 @@ def test_trial_collects_selected_evidence_and_locates_read_errors(
             ledger,
             clock,
             mode="holding" if output == "持仓值" else "security",
-            security=None if output == "持仓值" else sec,
-            position=key if output == "持仓值" else None,
+            securities=() if output == "持仓值" else (sec,),
+            positions=(key,) if output == "持仓值" else (),
             definition=definition,
             use=use,
         )
@@ -543,7 +525,7 @@ def test_draft_trial_rejects_pending_source_without_publishing_partial_members(
     with pytest.raises(Rejected, match="尚未完成"):
         trial(SourceNode("source", "sample", "alpha"))
     formal = sources.candidates("sample", "alpha", START.date(), END)
-    assert (formal.status, formal.members) == ("ready", ())
+    assert (formal.status, formal.members) == ("complete", ())
 
 
 def test_draft_trial_shares_confirmed_pit_response_across_channel(
@@ -579,7 +561,7 @@ def test_trial_returns_named_outputs_with_one_dependency_collection(
         Mock(),
         Mock(now=Mock(return_value=ENGINE_NOW)),
         mode="security",
-        security=inputs.subject,
+        securities=(inputs.subject,),
         definition=definition,
         use=use,
     )
@@ -613,8 +595,6 @@ def test_formula_store_typed_crud_and_tx_boundary(kind: str, tmp_path: Path) -> 
         (Output("得分", "number"),),
     )
     updated_definition = replace(definition, name="自定义因子修订", archived=True)
-    preset_b = Preset(preset_id="p-b", formula_id="custom-alpha", name="激进", parameters={"K": 3.0})
-    preset_a = Preset(preset_id="p-a", formula_id="custom-alpha", name="稳健", parameters={"K": 1.0})
     use = FormulaUse("custom-alpha", ("得分",), {"K": ConstantValue(1.0)}, InputSpec("day", "none", False, 5))
     snap = FormulaSnapshot("snap-1", "run-1", definition, use)
 
@@ -622,13 +602,8 @@ def test_formula_store_typed_crud_and_tx_boundary(kind: str, tmp_path: Path) -> 
         with uow.read() as rtx:
             assert store.get_definition(rtx, "custom-alpha") is None
             assert store.get_snapshot(rtx, "snap-1") is None
-            assert store.list_presets(rtx, "custom-alpha") == ()
             with pytest.raises(TransactionError):
                 store.save_definition(cast(WriteTx, rtx), definition)
-            with pytest.raises(TransactionError):
-                store.save_preset(cast(WriteTx, rtx), preset_a)
-            with pytest.raises(TransactionError):
-                store.delete_preset(cast(WriteTx, rtx), "custom-alpha", "p-a")
             with pytest.raises(TransactionError):
                 store.save_snapshot(cast(WriteTx, rtx), snap)
 
@@ -636,48 +611,37 @@ def test_formula_store_typed_crud_and_tx_boundary(kind: str, tmp_path: Path) -> 
             store.get_definition(rtx, "custom-alpha")
         with pytest.raises(TransactionError):
             store.get_snapshot(rtx, "snap-1")
-        with pytest.raises(TransactionError):
-            store.list_presets(rtx, "custom-alpha")
 
         with uow.write() as wtx:
             store.save_definition(wtx, definition)
-            store.save_preset(wtx, preset_b)
-            store.save_preset(wtx, preset_a)
             store.save_snapshot(wtx, snap)
 
         with uow.read() as rtx:
             assert store.get_definition(rtx, "custom-alpha") == definition
-            assert store.list_presets(rtx, "custom-alpha") == (preset_a, preset_b)
             assert store.get_snapshot(rtx, "snap-1") == snap
 
         with uow.write() as wtx:
             store.save_definition(wtx, updated_definition)
-            deleted = store.delete_preset(wtx, "custom-alpha", "p-a")
-            missing = store.delete_preset(wtx, "custom-alpha", "p-a")
-        assert deleted == preset_a
-        assert missing is None
 
         with uow.read() as rtx:
             assert store.get_definition(rtx, "custom-alpha") == updated_definition
-            assert store.list_presets(rtx, "custom-alpha") == (preset_b,)
             assert store.get_snapshot(rtx, "snap-1") == snap
     finally:
         close()
 
 
 @pytest.mark.parametrize("kind", ["memory", "disk"])
-def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications(kind: str, tmp_path: Path) -> None:
-    observed: list[tuple[tuple[ChangeTopic, ...], Definition | None, tuple[Preset, ...]]] = []
+def test_formula_save_and_snapshot_rollback_and_post_commit_notifications(kind: str, tmp_path: Path) -> None:
+    observed: list[tuple[tuple[ChangeTopic, ...], Definition | None]] = []
     service_ref: list[FormulaService] = []
 
     def on_change(topics: tuple[ChangeTopic, ...]) -> None:
         svc = service_ref[0]
         if "formulas" in topics:
             current_def = svc.get_formula("alpha")
-            current_presets = svc.presets("alpha")
-            observed.append((topics, current_def, current_presets))
+            observed.append((topics, current_def))
         else:
-            observed.append((topics, None, ()))
+            observed.append((topics, None))
 
     close: Callable[[], None]
     if kind == "disk":
@@ -709,7 +673,7 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
     clock.now.return_value = datetime(2026, 11, 20, 9, 30, tzinfo=BJ)
     sources.strategies.return_value = (Strategy("niulai", "s1", "策略1"),)
     sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
-        p, s, d, "ready", (), clock.now(), deadline, snapshot_id="src-1"
+        p, s, d, "complete", (), clock.now(), deadline, snapshot_id="src-1"
     )
     market.trading_day.return_value = "open"
     market.cached_name.return_value = None
@@ -730,24 +694,12 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
         assert initial.input_requirement.mode == "kline"
         assert saved.affected_entries == ()
         assert len(observed) == 1
-        assert observed[-1] == (("formulas",), initial, ())
-
-        preset = Preset(preset_id="p1", formula_id="alpha", name="默认档", parameters={"K": 2.0})
-        formulas.save_preset(preset)
-        assert len(observed) == 2
-        assert observed[-1] == (("formulas",), initial, (preset,))
-
-        bad_preset = Preset(preset_id="p-bad", formula_id="alpha", name="越界", parameters={"K": 99.0})
-        with pytest.raises(Rejected) as bad:
-            formulas.save_preset(bad_preset)
-        assert bad.value.problem.code == "invalid"
-        assert len(observed) == 2
-        assert formulas.presets("alpha") == (preset,)
+        assert observed[-1] == (("formulas",), initial)
 
         copied_use = FormulaUse(
             "alpha",
             ("分数",),
-            {k: ConstantValue(v) for k, v in preset.parameters.items()},
+            {"K": ConstantValue(2.0)},
             InputSpec("day", "none", False, 5),
         )
         wf = workflows.create("实盘策略")
@@ -760,7 +712,11 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
                     20.0,
                     0.0,
                     True,
-                    SortNode("sort", "single", (SortTerm(FormulaOutputValue(copied_use, "分数"), "descending", 1.0),)),
+                    SortNode(
+                        "sort",
+                        "lexicographic",
+                        (SortTerm(FormulaOutputValue(copied_use, "分数"), "descending", 1.0),),
+                    ),
                 ),
             ),
             edges=(
@@ -771,21 +727,6 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
         rev = workflows.save(wf.workflow_id, wf.revision_id, graph)
         observed.clear()
         checked_tx_read_only.clear()
-
-        edited_preset = preset.model_copy(update={"parameters": {"K": 5.0}})
-        formulas.save_preset(edited_preset)
-        assert len(observed) == 1
-        assert observed[-1] == (("formulas",), initial, (edited_preset,))
-        formulas.save_preset(edited_preset)
-        assert len(observed) == 1
-
-        assert formulas.delete_preset("alpha", "p1") == edited_preset
-        assert len(observed) == 2
-        assert observed[-1] == (("formulas",), initial, ())
-        with pytest.raises(Rejected) as missing_preset:
-            formulas.delete_preset("alpha", "p1")
-        assert missing_preset.value.problem.code == "not_found"
-        assert len(observed) == 2
 
         sort_node = next(
             n for n in workflows.get_revision(wf.workflow_id, rev.revision_id).graph.nodes if n.node_id == "sort1"
@@ -827,7 +768,7 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
         assert result.affected_entries[0].workflow_id == wf.workflow_id
         assert checked_tx_read_only == [False, False]
         assert len(observed) == 1
-        assert observed[-1] == (("formulas",), updated, ())
+        assert observed[-1] == (("formulas",), updated)
 
         formulas.save_formula(updated)
         assert len(observed) == 1
@@ -867,7 +808,6 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
                 WorkflowReferences(),
             )
             assert reopened.get_formula("alpha") == archived
-            assert reopened.presets("alpha") == ()
             assert reopened.get_snapshot(committed_snap.snapshot_id) == committed_snap
     finally:
         workflows.close()

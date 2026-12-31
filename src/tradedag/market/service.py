@@ -248,10 +248,10 @@ class MarketService(XshgCalendar):
                 or item is None
                 or item.security != security
                 or item.previous_date != previous_dates[day]
-                or not all(value.is_finite() for value in (item.reference, item.upper_limit, item.close))
+                or not all(value.is_finite() for value in (item.reference, item.ratio, item.upper_limit, item.close))
                 or not 0 < item.close <= item.upper_limit
                 or item.reference <= 0
-                or item.ratio_pct <= 0
+                or item.ratio <= 0
                 or event.status != ("sealed" if item.close == item.upper_limit else "unsealed")
                 or event.seal_amount is not None
                 or event.broken_count is not None
@@ -373,15 +373,13 @@ class MarketService(XshgCalendar):
         previous = fixed_prev or raw.previous_close
         prev_changed = previous != raw.previous_close
         if prev_changed and (raw.last is not None or raw.previous_close is not None):
-            change_pct = (
-                (raw.last / previous - 1) * 100
-                if raw.last is not None and previous is not None and previous > 0
-                else None
+            change_rate = (
+                raw.last / previous - 1 if raw.last is not None and previous is not None and previous > 0 else None
             )
         else:
-            change_pct = raw.change_pct
-            if change_pct is None and raw.last is not None and previous is not None and previous > 0:
-                change_pct = (raw.last / previous - 1) * 100
+            change_rate = raw.change_rate
+            if change_rate is None and raw.last is not None and previous is not None and previous > 0:
+                change_rate = raw.last / previous - 1
         return replace(
             raw,
             stamp=evidence,
@@ -389,7 +387,7 @@ class MarketService(XshgCalendar):
             flow_stamp=_retag_stamp(raw.flow_stamp, self._source) if raw.flow_stamp else None,
             open=opening,
             previous_close=previous,
-            change_pct=change_pct,
+            change_rate=change_rate,
         )
 
     def _normalize_facts(self, security: Security, raw: SecurityFacts) -> SecurityFacts:

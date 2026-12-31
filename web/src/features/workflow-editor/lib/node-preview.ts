@@ -19,7 +19,6 @@ import {
   type Edge,
   type Graph,
   type NodeConfig,
-  type NumericOperand,
   type TradeSizing,
   type ValueSpec,
 } from "./graph";
@@ -152,7 +151,7 @@ export function computeNodeLineage(
 }
 
 function collectFormulaIdsFromOperand(
-  op: NumericOperand | ValueSpec | ValueSpecOutput | null | undefined,
+  op: ValueSpec | ValueSpecOutput | null | undefined,
   out: Set<string>,
 ): void {
   if (!op) return;
@@ -193,14 +192,7 @@ export function extractNodeFormulaIds(config: NodeConfig | GraphNode["config"]):
   switch (config.kind) {
     case "compute":
       for (const item of config.fields) {
-        if (item.kind === "formula_outputs") {
-          if (item.use.formula_id.trim()) out.add(item.use.formula_id.trim());
-          for (const paramVal of Object.values(item.use.parameters)) {
-            collectFormulaIdsFromOperand(paramVal, out);
-          }
-        } else {
-          collectFormulaIdsFromOperand(item.value, out);
-        }
+        collectFormulaIdsFromOperand(item.value, out);
       }
       break;
     case "route":
@@ -240,7 +232,7 @@ function formatSpecWithFallbackUnit(
   if (spec.kind === "constant") {
     return operandText({ ...spec, unit }, formulas);
   }
-  return operandText(spec as NumericOperand, formulas);
+  return operandText(spec as ValueSpec, formulas);
 }
 
 /** 生成交易节点数量/仓位配置的完整可读明细（覆盖买入、卖出与调仓全部模式）。 */

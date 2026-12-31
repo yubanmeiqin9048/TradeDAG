@@ -46,7 +46,7 @@ function OpenOrdersInspector({ config: c, onChange, catalog }: NodeInspectorProp
             value={scopeVal}
             options={[
               ["current_workflow", "仅本工作流"],
-              ["unit_managed", "单元内受管委托"],
+              ["units", "单元内受管委托"],
             ]}
             onChange={(scope) => onChange({ ...c, scope })}
           />
@@ -69,7 +69,7 @@ export const openOrdersDescriptor: NodeDescriptor<"open_orders"> = {
       ids.length <= 2 ? ids.map((id) => unitLabel(id, catalog)).join("、") : `${ids.length} 个单元`;
     const parts = [unitText];
     if (c.side) parts.push(c.side === "buy" ? "仅买单" : "仅卖单");
-    if (c.scope === "unit_managed") parts.push("单元内受管委托");
+    if (c.scope === "units") parts.push("单元内受管委托");
     return parts.join(" · ");
   },
   summaryLines(c, catalog) {
@@ -78,7 +78,7 @@ export const openOrdersDescriptor: NodeDescriptor<"open_orders"> = {
     const names = ids.map((id) => unitLabelWithType(id, catalog));
     const parts: string[] = [];
     if (c.side) parts.push(c.side === "buy" ? "仅买单" : "仅卖单");
-    parts.push(c.scope === "unit_managed" ? "单元内受管委托" : "当前工作流委托");
+    parts.push(c.scope === "units" ? "单元内受管委托" : "当前工作流委托");
     return {
       primary: missing ? "未选交易单元" : names.slice(0, 2).join("、") + (names.length > 2 ? ` 等 ${names.length} 个` : ""),
       secondary: missing ? undefined : parts.join(" · "),

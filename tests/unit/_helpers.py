@@ -30,7 +30,7 @@ from tradedag_sdk import (
 from tradedag_sdk.market import MARKET_API_VERSION, MARKET_CAPABILITY_ID, MarketCapability, StopSignal
 
 from tests.support.scenes import BASE, Scene
-from tradedag.formula.models import Reference
+from tradedag.formula.models import ConstantValue, Reference
 from tradedag.kernel.tx import ReadTx
 from tradedag.kernel.types import PositionKey
 from tradedag.platform.db.schema import resource_revision
@@ -57,7 +57,7 @@ def buy_node(
         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": shares, "unit": "shares"}},
         "rule": {
             "priority": priority,
-            "pricing": {"mode": "fixed", "price": price},
+            "pricing": {"mode": "value", "value": {"kind": "constant", "value": float(price), "unit": "yuan"}},
             "confirmation": confirmation,
             "opening_auction": False,
             "closing_auction": False,
@@ -75,7 +75,7 @@ def sell_node(*, confirmation: str = "manual", priority: int = 1, price: str = "
         "sizing": {"mode": "all", "value": None},
         "rule": {
             "priority": priority,
-            "pricing": {"mode": "fixed", "price": price},
+            "pricing": {"mode": "value", "value": {"kind": "constant", "value": float(price), "unit": "yuan"}},
             "confirmation": confirmation,
             "opening_auction": False,
             "closing_auction": False,
@@ -173,7 +173,7 @@ def _seed_sim_holding(
         shares=shares,
         estimated_fee=fee,
         fee_rule=fee_rule,
-        rule=TradeRule(1, Pricing("fixed", price=price)),
+        rule=TradeRule(1, Pricing("value", value=ConstantValue(float(price), "yuan"))),
         input_ids=(),
         generated_at=datetime.combine(bought, datetime.min.time(), BEIJING),
         deadline=datetime.combine(bought, datetime.max.time(), BEIJING),
@@ -280,7 +280,7 @@ def _make_market_capability(
                     last=price,
                     open=price,
                     previous_close=Decimal("10.00"),
-                    change_pct=(price / Decimal("10.00") - 1) * 100,
+                    change_rate=price / Decimal("10.00") - 1,
                     bids=(BookLevel(1, price, Decimal(1000)),) if want_book else (),
                     asks=(BookLevel(1, price, Decimal(1000)),) if want_book else (),
                     book_stamp=evidence if want_book else None,
@@ -450,7 +450,9 @@ def _call(http: TestClient, method: str, path: str, body: dict[str, Any] | None 
 
 def _trial_payload(expression: str, subject: dict[str, Any], *, output_name: str = "结果") -> dict[str, Any]:
     target: dict[str, Any] = (
-        {"mode": "holding", "position": subject} if "unit_id" in subject else {"mode": "security", "security": subject}
+        {"mode": "holding", "positions": [subject]}
+        if "unit_id" in subject
+        else {"mode": "security", "securities": [subject]}
     )
     return {
         **target,

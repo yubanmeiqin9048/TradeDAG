@@ -457,13 +457,6 @@ export function BacktestRoundTracePanel({
     portMembersQuery.data?.total ??
     (knownMemberTotal.scope === memberScope ? knownMemberTotal.total : undefined);
 
-  const formulaSnapById = useMemo(() => {
-    const map = new Map<string, (typeof detail.locked_config.formula_snapshots)[number]>();
-    for (const s of detail.locked_config.formula_snapshots) map.set(s.snapshot_id, s);
-    for (const s of runDetail?.formula_snapshots ?? []) map.set(s.snapshot_id, s);
-    return map;
-  }, [detail.locked_config.formula_snapshots, runDetail?.formula_snapshots]);
-
   const planById = useMemo(
     () => new Map((runDetail?.plans ?? []).map((p) => [p.plan_id, p])),
     [runDetail?.plans],
@@ -1118,20 +1111,6 @@ export function BacktestRoundTracePanel({
                                   {portMembersQuery.data!.items.map((m: Member, idx: number) => {
                                     const s = subjectParts(m.subject);
                                     const computedFields = m.computed_fields ?? [];
-                                    const computedNames = new Set(computedFields.map((cf) => cf.name));
-                                    const extraOutputs = Object.entries(m.outputs ?? {}).flatMap(
-                                      ([snapId, dict]) => {
-                                        const snap = formulaSnapById.get(snapId);
-                                        const formulaLabel = snap?.definition.name ?? snapId;
-                                        return Object.entries(dict ?? {})
-                                          .filter(([k]) => !computedNames.has(k))
-                                          .map(([k, val]) => ({
-                                            key: `${snapId}:${k}`,
-                                            name: k ? `${formulaLabel}.${k}` : formulaLabel,
-                                            val,
-                                          }));
-                                      },
-                                    );
 
                                     return (
                                       <li
@@ -1176,7 +1155,7 @@ export function BacktestRoundTracePanel({
                                           </Button>
                                         </div>
 
-                                        {(computedFields.length > 0 || extraOutputs.length > 0) && (
+                                        {computedFields.length > 0 && (
                                           <div className="flex flex-wrap gap-1">
                                             {computedFields.map((cf) => (
                                               <span
@@ -1196,17 +1175,6 @@ export function BacktestRoundTracePanel({
                                                     ? "不可计算"
                                                     : formatValueWithUnit(cf.value, cf.unit)}
                                                 </span>
-                                              </span>
-                                            ))}
-                                            {extraOutputs.map((out) => (
-                                              <span
-                                                key={out.key}
-                                                className="inline-flex items-center gap-1 rounded bg-card px-1.5 py-0.5 font-mono text-[10.5px] text-body ring-1 ring-border-soft tabular-nums"
-                                              >
-                                                <span className="font-sans text-muted-foreground">
-                                                  {out.name}
-                                                </span>
-                                                <span>{Number(out.val.toFixed(4))}</span>
                                               </span>
                                             ))}
                                           </div>

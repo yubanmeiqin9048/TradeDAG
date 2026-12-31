@@ -58,7 +58,7 @@ _COST_QUANT = Decimal("0.0001")
 _NAV_QUANT = Decimal("0.000001")
 _RATIO_QUANT = Decimal("0.000001")
 _SCORE_QUANT = Decimal("0.0001")
-_PCT_QUANT = Decimal("0.0001")
+_RATE_QUANT = Decimal("0.0001")
 _TEN = Decimal(10)
 _TRADING_DAYS_PER_YEAR = 250
 _MIN_HISTORY_DATE = date(1990, 12, 19)
@@ -350,11 +350,11 @@ def _split_order_fees(
 def _compute_drawdown_episodes(
     daily_snapshots: Sequence[BacktestDailySnapshot],
     initial_capital: Decimal,
-) -> tuple[list[tuple[Decimal, Decimal]], Decimal, date | None, date | None, date | None]:
+) -> tuple[list[Decimal], Decimal, date | None, date | None, date | None]:
     if not daily_snapshots or initial_capital <= Decimal(0):
-        return [(Decimal(0), Decimal(0)) for _ in daily_snapshots], Decimal(0), None, None, None
+        return [Decimal(0) for _ in daily_snapshots], Decimal(0), None, None, None
 
-    point_drawdowns: list[tuple[Decimal, Decimal]] = []
+    point_drawdowns: list[Decimal] = []
     cur_peak_nav = Decimal(1)
     cur_peak_date = daily_snapshots[0].trading_date
     in_drawdown = False
@@ -370,12 +370,7 @@ def _compute_drawdown_episodes(
         running_peak_nav = max(running_peak_nav, raw_nav)
         dd_neg = raw_nav / running_peak_nav - Decimal(1) if running_peak_nav > Decimal(0) else Decimal(0)
         dd_neg = min(dd_neg, Decimal(0))
-        point_drawdowns.append(
-            (
-                dd_neg.quantize(_RATIO_QUANT, rounding=ROUND_HALF_UP),
-                (dd_neg * Decimal(100)).quantize(_PCT_QUANT, rounding=ROUND_HALF_UP),
-            )
-        )
+        point_drawdowns.append(dd_neg.quantize(_RATIO_QUANT, rounding=ROUND_HALF_UP))
 
         if not in_drawdown:
             if raw_nav >= cur_peak_nav:
@@ -450,7 +445,7 @@ def compute_scope_performance(
     equity_sum = Decimal(0)
 
     for idx, snap in enumerate(daily_snapshots):
-        dd_ratio, dd_pct = point_drawdowns[idx]
+        dd_ratio = point_drawdowns[idx]
         bench_nav = benchmark_nav_by_day.get(snap.trading_date) if benchmark_available else None
         raw_nav = (
             (snap.total_equity / initial_capital).quantize(_NAV_QUANT, rounding=ROUND_HALF_UP)
@@ -466,9 +461,8 @@ def compute_scope_performance(
                 nav=raw_nav,
                 benchmark_nav=bench_nav,
                 drawdown=dd_ratio,
-                drawdown_pct=dd_pct,
                 daily_pnl=snap.daily_pnl,
-                daily_return_pct=snap.daily_return_pct,
+                daily_return=snap.daily_return,
                 holding_count=snap.holding_count,
                 order_count=snap.order_count,
                 fill_count=snap.fill_count,
@@ -1261,10 +1255,8 @@ class BacktestValuationTracker:
                     _CENT, rounding=ROUND_HALF_UP
                 )
                 cost_px = pos.cost_price.quantize(_COST_QUANT, rounding=ROUND_HALF_UP)
-                ret_pct = (
-                    ((val_price / pos.cost_price - Decimal(1)) * Decimal(100)).quantize(
-                        _PCT_QUANT, rounding=ROUND_HALF_UP
-                    )
+                ret_rate = (
+                    (val_price / pos.cost_price - Decimal(1)).quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
                     if pos.cost_price > Decimal(0)
                     else Decimal(0)
                 )
@@ -1280,7 +1272,7 @@ class BacktestValuationTracker:
                         valuation_price=val_price,
                         market_value=mv,
                         unrealized_pnl=unrealized_pnl,
-                        return_pct=ret_pct,
+                        return_rate=ret_rate,
                         earliest_buy_date=earliest_buy,
                         held_days=held_cnt,
                         valuation_status=term_status.valuation_status,

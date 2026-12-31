@@ -52,7 +52,7 @@ const CATALOG: Catalog = {
 };
 
 describe("Ticket #276: open_orders, cancel forms & trading-fact namespaces", () => {
-  it("configures OpenOrdersNode units, side, and workflow vs unit_managed scope", async () => {
+  it("configures OpenOrdersNode units, side, and workflow vs units scope", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     const initial = defaultConfig("open_orders");
@@ -89,12 +89,12 @@ describe("Ticket #276: open_orders, cancel forms & trading-fact namespaces", () 
       kind: "open_orders",
       unit_ids: ["u-live"],
       side: null,
-      scope: "unit_managed",
+      scope: "units",
     });
 
     expect(
       nodeSummary(
-        { kind: "open_orders", unit_ids: ["u-live"], side: "buy", scope: "unit_managed" },
+        { kind: "open_orders", unit_ids: ["u-live"], side: "buy", scope: "units" },
         { units: [UNIT_LIVE], strategies: [] },
       ),
     ).toBe("实盘主单元 · 仅买单 · 单元内受管委托");
@@ -136,12 +136,12 @@ describe("Ticket #276: open_orders, cancel forms & trading-fact namespaces", () 
       unit_scope: "fixed",
       unit_ids: ["u-live"],
       side: null,
-      scope: "unit_managed",
+      scope: "units",
     });
 
     expect(
       nodeSummary(
-        { kind: "cancel", unit_scope: "inherit", unit_ids: [], side: "sell", scope: "unit_managed" },
+        { kind: "cancel", unit_scope: "inherit", unit_ids: [], side: "sell", scope: "units" },
         { units: [UNIT_LIVE], strategies: [] },
       ),
     ).toBe("撤单 · 沿用输入归属 · 仅卖单 · 单元内受管委托");

@@ -18,7 +18,6 @@ import {
 import { useEffect, useMemo, useState, type RefObject } from "react";
 
 import {
-  nodeTypesQueryOptions,
   queryKeys,
   strategiesQueryOptions,
   unitsPageQueryOptions,
@@ -37,6 +36,7 @@ import {
   describeEntryState,
   summarizeWorkflowEntries,
 } from "@/shared/lib/entry-summary";
+import { useFieldCatalog } from "@/shared/lib/field-catalog";
 import { shortId } from "@/shared/lib/format";
 import { ENVIRONMENT_LABEL } from "@/shared/lib/labels";
 import { refetchAll, workbenchQueryOptions } from "@/shared/lib/query";
@@ -106,7 +106,7 @@ export function WorkflowStudio({
 }) {
   const go = useWorkflowNavigation();
   const id = wf.workflow_id;
-  const nodeTypes = useQuery(nodeTypesQueryOptions());
+  const { node_types: nodeTypes } = useFieldCatalog();
   const strategies = useQuery({ ...strategiesQueryOptions(), enabled: tab === "runs" });
   const units = useQuery({ ...unitsPageQueryOptions({ limit: 200 }), enabled: tab === "runs" });
   const watchlists = useQuery({ ...watchlistsQueryOptions(), enabled: tab === "runs" });
@@ -156,7 +156,7 @@ export function WorkflowStudio({
   const [skipInspectorEntryId, setSkipInspectorEntryId] = useState<string>();
 
   const kindName = (kind: string) =>
-    nodeTypes.data?.find((t) => t.kind === kind)?.name ??
+    nodeTypes.find((t) => t.kind === kind)?.name ??
     (kind === "trigger" ? "触发入口" : kind === "trade" ? "交易" : kind);
   const catalog: NodeCatalog = {
     strategies: strategies.data ?? [],
@@ -662,7 +662,7 @@ export function WorkflowStudio({
           <OrchestrateView
             wf={wf}
             initialNodeId={initialNodeId}
-            nodeTypes={nodeTypes.data}
+            nodeTypes={nodeTypes}
             onSaved={() => {
               onChanged();
               void entries.refetch();

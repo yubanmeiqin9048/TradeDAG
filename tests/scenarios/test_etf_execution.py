@@ -10,6 +10,7 @@ import pytest
 from tradedag_sdk import BEIJING, BookLevel, Quote, Rejected, Security, SecurityFacts, Stamp
 
 from tests.support.terminal_fake import fill_fact, order_fact, position_fact
+from tradedag.formula.models import ConstantValue
 from tradedag.kernel.rules import quantity_rule
 from tradedag.trading.rules import price_at
 from tradedag.workflow.models import Pricing, TradeRule
@@ -114,11 +115,23 @@ def test_etf_quantity_rules_including_star_etf_and_odd_lot_sell_via_http(tmp_pat
             rev,
             {
                 "s588": securities_node(STAR_ETF_588),
-                "b588": _buy_trade_node([uid], shares=150, pricing={"mode": "fixed", "price": "1.000"}),
+                "b588": _buy_trade_node(
+                    [uid],
+                    shares=150,
+                    pricing={"mode": "value", "value": {"kind": "constant", "value": 1.0, "unit": "yuan"}},
+                ),
                 "s589": securities_node(STAR_ETF_589),
-                "b589": _buy_trade_node([uid], shares=1_000_000, pricing={"mode": "fixed", "price": "1.000"}),
+                "b589": _buy_trade_node(
+                    [uid],
+                    shares=1_000_000,
+                    pricing={"mode": "value", "value": {"kind": "constant", "value": 1.0, "unit": "yuan"}},
+                ),
                 "s688": securities_node(STAR_STOCK),
-                "b688": _buy_trade_node([uid], shares=201, pricing={"mode": "fixed", "price": "10.00"}),
+                "b688": _buy_trade_node(
+                    [uid],
+                    shares=201,
+                    pricing={"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
+                ),
             },
             [("s588", "b588"), ("s589", "b589"), ("s688", "b688")],
             {"entry": ["s588", "s589", "s688"]},
@@ -142,9 +155,17 @@ def test_etf_quantity_rules_including_star_etf_and_odd_lot_sell_via_http(tmp_pat
             orev,
             {
                 "s589": securities_node(STAR_ETF_589),
-                "b589_over": _buy_trade_node([uid], shares=1_000_100, pricing={"mode": "fixed", "price": "1.000"}),
+                "b589_over": _buy_trade_node(
+                    [uid],
+                    shares=1_000_100,
+                    pricing={"mode": "value", "value": {"kind": "constant", "value": 1.0, "unit": "yuan"}},
+                ),
                 "s688": securities_node(STAR_STOCK),
-                "b688_under": _buy_trade_node([uid], shares=150, pricing={"mode": "fixed", "price": "10.00"}),
+                "b688_under": _buy_trade_node(
+                    [uid],
+                    shares=150,
+                    pricing={"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
+                ),
             },
             [("s589", "b589_over"), ("s688", "b688_under")],
             {"entry": ["s589", "s688"]},
@@ -181,7 +202,7 @@ def test_etf_quantity_rules_including_star_etf_and_odd_lot_sell_via_http(tmp_pat
                     "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 20, "unit": "shares"}},
                     "rule": {
                         "priority": 1,
-                        "pricing": {"mode": "fixed", "price": "1.005"},
+                        "pricing": {"mode": "value", "value": {"kind": "constant", "value": 1.005, "unit": "yuan"}},
                         "confirmation": "manual",
                         "opening_auction": False,
                         "closing_auction": False,
@@ -234,7 +255,7 @@ def test_etf_market_status_identity_and_st_exemption() -> None:
             last=p,
             open=p,
             previous_close=p,
-            change_pct=Decimal(0),
+            change_rate=Decimal(0),
             bids=(BookLevel(1, p, Decimal(1000)),),
             asks=(BookLevel(1, p, Decimal(1000)),),
             book_stamp=stamp,
@@ -246,7 +267,7 @@ def test_etf_market_status_identity_and_st_exemption() -> None:
         )
 
     etf_quote = make_quote(SH_ETF, "1.235")
-    etf_rule = TradeRule(1, Pricing("fixed", price=Decimal("1.235")), "auto")
+    etf_rule = TradeRule(1, Pricing("value", value=ConstantValue(1.235, "yuan")), "auto")
 
     valid_etf_facts = SecurityFacts(
         security=SH_ETF,
@@ -288,7 +309,7 @@ def test_etf_market_status_identity_and_st_exemption() -> None:
     assert missing_suspended_etf.value.problem.code == "missing_input"
 
     stock_quote = make_quote(MAIN_STOCK, "10.00")
-    stock_rule = TradeRule(1, Pricing("fixed", price=Decimal("10.00")), "auto")
+    stock_rule = TradeRule(1, Pricing("value", value=ConstantValue(10.0, "yuan")), "auto")
     stock_facts = SecurityFacts(
         security=MAIN_STOCK,
         stamp=stamp,
@@ -349,28 +370,43 @@ def test_etf_and_stock_per_tick_pricing_offsets_and_bounds_via_http(tmp_path: Pa
                 "buy_amt": _buy_trade_node(
                     [u_amt["unit_id"]],
                     shares=100,
-                    pricing={"mode": "last", "offset_mode": "amount", "offset_value": "0.0015"},
+                    pricing={
+                        "mode": "value",
+                        "value": {"kind": "field", "namespace": "market", "field": "last"},
+                        "offset_mode": "amount",
+                        "offset_value": "0.0015",
+                    },
                 ),
                 "buy_pct": _buy_trade_node(
                     [u_pct["unit_id"]],
                     shares=100,
-                    pricing={"mode": "last", "offset_mode": "pct", "offset_value": "0.015"},
+                    pricing={
+                        "mode": "value",
+                        "value": {"kind": "field", "namespace": "market", "field": "last"},
+                        "offset_mode": "ratio",
+                        "offset_value": "0.015",
+                    },
                 ),
                 "buy_bad_etf": _buy_trade_node(
                     [u_bad["unit_id"]],
                     shares=100,
-                    pricing={"mode": "fixed", "price": "1.2355"},
+                    pricing={"mode": "value", "value": {"kind": "constant", "value": 1.2355, "unit": "yuan"}},
                 ),
                 "stk": securities_node(MAIN_STOCK),
                 "buy_stk_pct": _buy_trade_node(
                     [u_pct["unit_id"]],
                     shares=100,
-                    pricing={"mode": "last", "offset_mode": "pct", "offset_value": "0.0015"},
+                    pricing={
+                        "mode": "value",
+                        "value": {"kind": "field", "namespace": "market", "field": "last"},
+                        "offset_mode": "ratio",
+                        "offset_value": "0.0015",
+                    },
                 ),
                 "buy_bad_stk": _buy_trade_node(
                     [u_bad["unit_id"]],
                     shares=100,
-                    pricing={"mode": "fixed", "price": "10.005"},
+                    pricing={"mode": "value", "value": {"kind": "constant", "value": 10.005, "unit": "yuan"}},
                 ),
             },
             [
@@ -438,7 +474,11 @@ def test_simulated_continuous_matching_quantizes_odd_lot_etf_fill_amount_to_cent
             brev,
             {
                 "etf": securities_node(SZ_ETF),
-                "buy": _buy_trade_node([uid], shares=100, pricing={"mode": "fixed", "price": "1.235"}),
+                "buy": _buy_trade_node(
+                    [uid],
+                    shares=100,
+                    pricing={"mode": "value", "value": {"kind": "constant", "value": 1.235, "unit": "yuan"}},
+                ),
             },
             [("etf", "buy")],
             {"entry": ["etf"]},
@@ -529,9 +569,17 @@ def test_simulated_open_and_close_auction_quantize_odd_lot_etf_fill_amount_to_ce
             brev,
             {
                 "sz": securities_node(SZ_ETF),
-                "b_open": _buy_trade_node([uid_open], shares=100, pricing={"mode": "fixed", "price": "1.235"}),
+                "b_open": _buy_trade_node(
+                    [uid_open],
+                    shares=100,
+                    pricing={"mode": "value", "value": {"kind": "constant", "value": 1.235, "unit": "yuan"}},
+                ),
                 "sh": securities_node(SH_ETF),
-                "b_close": _buy_trade_node([uid_close], shares=100, pricing={"mode": "fixed", "price": "1.235"}),
+                "b_close": _buy_trade_node(
+                    [uid_close],
+                    shares=100,
+                    pricing={"mode": "value", "value": {"kind": "constant", "value": 1.235, "unit": "yuan"}},
+                ),
             },
             [("sz", "b_open"), ("sh", "b_close")],
             {"entry": ["sz", "sh"]},
@@ -574,7 +622,7 @@ def test_simulated_open_and_close_auction_quantize_odd_lot_etf_fill_amount_to_ce
                     "sizing": {"mode": "all"},
                     "rule": {
                         "priority": 1,
-                        "pricing": {"mode": "fixed", "price": "1.235"},
+                        "pricing": {"mode": "value", "value": {"kind": "constant", "value": 1.235, "unit": "yuan"}},
                         "confirmation": "manual",
                         "opening_auction": True,
                         "closing_auction": False,
@@ -622,7 +670,7 @@ def test_simulated_open_and_close_auction_quantize_odd_lot_etf_fill_amount_to_ce
                     "sizing": {"mode": "all"},
                     "rule": {
                         "priority": 1,
-                        "pricing": {"mode": "fixed", "price": "1.231"},
+                        "pricing": {"mode": "value", "value": {"kind": "constant", "value": 1.231, "unit": "yuan"}},
                         "confirmation": "manual",
                         "opening_auction": False,
                         "closing_auction": True,
@@ -773,7 +821,11 @@ def test_live_etf_odd_lot_fill_evidence_rounds_limit_amount_to_cent(tmp_path: Pa
             brev,
             {
                 "etf": securities_node(SH_ETF),
-                "buy": _buy_trade_node([uid], shares=100, pricing={"mode": "fixed", "price": "1.235"}),
+                "buy": _buy_trade_node(
+                    [uid],
+                    shares=100,
+                    pricing={"mode": "value", "value": {"kind": "constant", "value": 1.235, "unit": "yuan"}},
+                ),
             },
             [("etf", "buy")],
             {"entry": ["etf"]},

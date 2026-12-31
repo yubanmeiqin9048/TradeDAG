@@ -97,7 +97,7 @@ def _quote(sec: Security, last: Decimal) -> Quote:
         last=last,
         open=last,
         previous_close=Decimal("10.00"),
-        change_pct=(last / Decimal("10.00") - 1) * 100,
+        change_rate=last / Decimal("10.00") - 1,
         bids=(),
         asks=(),
         book_stamp=stamp,
@@ -215,7 +215,7 @@ class _MemRoundEnv:
             snapshot_id="adv-snap-1",
             received_at=self.clock.now(),
             available_at=self.clock.now(),
-            deadline=deadline,
+            cutoff=deadline,
         )
 
     def check_interrupt(self) -> None:
@@ -228,7 +228,9 @@ class _MemRoundEnv:
         return None, None, None
 
     def read_source_candidates(self, plugin_id: str, strategy_id: str, day: date, deadline: datetime) -> SourceResult:
-        return SourceResult(plugin_id, strategy_id, day, "ready", (), self.clock.now(), deadline, snapshot_id="s-empty")
+        return SourceResult(
+            plugin_id, strategy_id, day, "complete", (), self.clock.now(), deadline, snapshot_id="s-empty"
+        )
 
     def read_watchlist_members(self, watchlist_id: str, *, now: datetime) -> tuple[WatchlistMember, ...]:
         del watchlist_id, now
@@ -390,7 +392,7 @@ def test_unit_and_advice_fields_valuation_and_quote_skip() -> None:
     pos = Position(
         PositionKey("u1", SEC_A), shares=2000, sellable_shares=2000, reserved_shares=0, cost_price=Decimal(10)
     )
-    member = Member(PositionKey("u1", SEC_A), (), {}, (), None, None, None, 2000, unit_ids=("u1",))
+    member = Member(PositionKey("u1", SEC_A), (), (), None, None, None, 2000, unit_ids=("u1",))
 
     env_full = _MemRoundEnv(
         units={"u1": _make_unit("u1", cash=Decimal(80000), base_limit=Decimal(1))},
@@ -611,7 +613,7 @@ def test_position_limit_graph_validation_rules() -> None:
                 PositionLimitNode(
                     unit_scope="fixed",
                     unit_ids=("u1",),
-                    value=FieldRefValue("market", "change_pct", security=IDX_300),
+                    value=FieldRefValue("market", "change_rate", security=IDX_300),
                 ),
             ),
         ),
@@ -655,7 +657,7 @@ def test_position_limit_graph_validation_rules() -> None:
                             "all",
                             (
                                 CompareCondition(
-                                    FieldRefValue("market", "change_pct"),
+                                    FieldRefValue("market", "change_rate"),
                                     Comparison("gt", ConstantValue(0.0, "percent")),
                                 ),
                             ),
@@ -727,7 +729,14 @@ def test_trade_node_sizing_validation_migrated() -> None:
                     200,
                     0,
                     True,
-                    TradeNode("trade", "buy", "fixed", ("u1",), sizing, TradeRule(0, Pricing("last"))),
+                    TradeNode(
+                        "trade",
+                        "buy",
+                        "fixed",
+                        ("u1",),
+                        sizing,
+                        TradeRule(0, Pricing("value", value=FieldRefValue("market", "last"))),
+                    ),
                 ),
             ),
             edges=(
@@ -778,7 +787,7 @@ def test_engine_executes_position_limit_before_trade_and_handles_pending_advice(
             "fixed",
             ("u1",),
             TradeSizing("equal_budget", ConstantValue(1.0, "percent")),
-            TradeRule(0, Pricing("fixed", price=Decimal(10))),
+            TradeRule(0, Pricing("value", value=ConstantValue(10.0, "yuan"))),
         ),
     )
     pl = Node(
@@ -814,7 +823,7 @@ def test_engine_executes_position_limit_before_trade_and_handles_pending_advice(
                 snapshot_id=None,
                 received_at=NOW,
                 next_check_at=NOW + timedelta(seconds=30),
-                deadline=NOW + timedelta(minutes=2),
+                cutoff=NOW + timedelta(minutes=2),
             ),
             AdviceResult(
                 status="complete",
@@ -824,7 +833,7 @@ def test_engine_executes_position_limit_before_trade_and_handles_pending_advice(
                 snapshot_id="snap-40",
                 received_at=NOW + timedelta(seconds=30),
                 available_at=NOW + timedelta(seconds=30),
-                deadline=NOW + timedelta(minutes=2),
+                cutoff=NOW + timedelta(minutes=2),
             ),
         ],
     )
@@ -914,7 +923,7 @@ def test_position_limit_skips_when_in_set_empty_and_rejects_oob_runtime_value() 
                 snapshot_id="s80",
                 received_at=NOW,
                 available_at=NOW,
-                deadline=NOW + timedelta(minutes=2),
+                cutoff=NOW + timedelta(minutes=2),
             )
         ],
     )
@@ -972,7 +981,7 @@ def test_position_limit_clears_round_plans_cache_for_downstream_identical_routes
             "fixed",
             ("u1",),
             TradeSizing("equal_budget", ConstantValue(1.0, "percent")),
-            TradeRule(0, Pricing("fixed", price=Decimal(10))),
+            TradeRule(0, Pricing("value", value=ConstantValue(10.0, "yuan"))),
         ),
     )
     graph = Graph(

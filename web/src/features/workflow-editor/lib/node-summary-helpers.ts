@@ -24,8 +24,7 @@ export const SET_LABEL = {
 } as const;
 
 export const SORT_LABEL = {
-  single: "单项",
-  lexicographic: "同值再比",
+  lexicographic: "逐项排序",
   weighted: "加权评分",
 } as const;
 

@@ -65,7 +65,17 @@ import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 import { Tip } from "@/shared/ui/tooltip";
 import { useEnvironmentFilter } from "@/shared/hooks/use-environment-filter";
 import { isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/shared/lib/decimal";
-import { decimal, formatPrice, roundDecimal, shares, shortId, signedPercent, yuan } from "@/shared/lib/format";
+import {
+  decimal,
+  formatPrice,
+  maxDrawdownPercent,
+  ratioToPercentString,
+  shares,
+  shortId,
+  signedRatioPercent,
+  unsignedRatioPercent,
+  yuan,
+} from "@/shared/lib/format";
 import { refetchAll, workbenchQueryOptions } from "@/shared/lib/query";
 import { useOrigin } from "@/shared/lib/return-link";
 import { cn } from "@/shared/lib/utils";
@@ -117,12 +127,12 @@ function pnlToneClass(value: string | null | undefined): string {
 }
 
 function signedPct(value: string): string {
-  return signedPercent(value, 2);
+  return signedRatioPercent(value, 2);
 }
 
 function pctToneClass(value: string | null | undefined): string {
   if (!value) return "text-muted-foreground";
-  const formatted = signedPercent(value, 2);
+  const formatted = signedRatioPercent(value, 2);
   if (formatted.startsWith("+")) return "text-gain-fg";
   if (formatted.startsWith("-")) return "text-loss-fg";
   return "text-muted-foreground";
@@ -353,7 +363,7 @@ export function OverviewPage() {
   const lossRatio =
     summary && summary.sell_count > 0 ? Math.round((summary.loss_count / summary.sell_count) * 100) : 0;
   const posRatioBar =
-    summary?.position_ratio_pct != null ? Math.min(100, Math.max(0, Math.round(Number(summary.position_ratio_pct)))) : 0;
+    summary?.position_ratio != null ? Math.min(100, Math.max(0, Math.round(Number(summary.position_ratio) * 100))) : 0;
 
   const toggleDateFilter = (day: string) => {
     setTradingDate((prev) => (prev === day ? null : day));
@@ -381,12 +391,12 @@ export function OverviewPage() {
           p.sellable_shares,
           p.cost_price,
           p.last_price,
-          p.change_pct,
+          ratioToPercentString(p.change_rate),
           p.market_value,
-          p.position_weight_pct,
+          ratioToPercentString(p.position_weight),
           p.today_pnl,
           p.unrealized_pnl,
-          p.unrealized_pnl_pct,
+          ratioToPercentString(p.unrealized_return),
           p.holding_trading_days ?? p.holding_days,
         ]),
       );
@@ -411,7 +421,7 @@ export function OverviewPage() {
           b.realized_pnl,
           b.unrealized_pnl,
           b.total_pnl,
-          b.return_pct,
+          ratioToPercentString(b.return_rate),
           b.holding_trading_days ?? b.holding_days,
         ]),
       );
@@ -437,7 +447,7 @@ export function OverviewPage() {
           t.proceeds,
           t.fee,
           t.realized_pnl,
-          t.return_pct,
+          ratioToPercentString(t.return_rate),
           t.holding_trading_days ?? t.holding_days,
         ]),
       );
@@ -454,9 +464,9 @@ export function OverviewPage() {
           a.sublabel ?? "",
           a.buy_count,
           a.sell_count,
-          a.win_rate_pct,
+          ratioToPercentString(a.win_rate),
           a.profit_factor,
-          a.avg_return_pct,
+          ratioToPercentString(a.avg_return),
           a.turnover,
           a.total_fees,
           a.realized_pnl,
@@ -645,9 +655,9 @@ export function OverviewPage() {
                   <span>综合净收益</span>
                   {summary.total_pnl == null ? (
                     <Badge tone="warn">浮盈未知</Badge>
-                  ) : summary.cumulative_return_pct ? (
-                    <span className={cn("font-mono text-2xs tabular-nums", pnlToneClass(summary.cumulative_return_pct))}>
-                      {signedPct(summary.cumulative_return_pct)}
+                  ) : summary.total_return ? (
+                    <span className={cn("font-mono text-2xs tabular-nums", pnlToneClass(summary.total_return))}>
+                      {signedPct(summary.total_return)}
                     </span>
                   ) : null}
                 </div>
@@ -721,7 +731,7 @@ export function OverviewPage() {
                 </div>
                 <div className="mt-1.5 flex items-baseline gap-1.5">
                   <span className="font-mono text-xl leading-none font-semibold tracking-tight text-foreground tabular-nums">
-                    {summary.position_ratio_pct != null ? `${decimal(summary.position_ratio_pct, 1)}%` : "—"}
+                    {summary.position_ratio != null ? unsignedRatioPercent(summary.position_ratio) : "—"}
                   </span>
                   <span className="text-2xs text-faint">仓位</span>
                 </div>
@@ -749,7 +759,7 @@ export function OverviewPage() {
                 </div>
                 <div className="mt-1.5 flex items-baseline gap-1.5">
                   <span className="font-mono text-xl leading-none font-semibold tracking-tight text-foreground tabular-nums">
-                    {summary.win_rate_pct != null ? `${decimal(summary.win_rate_pct, 1)}%` : "—"}
+                    {summary.trade_win_rate != null ? unsignedRatioPercent(summary.trade_win_rate) : "—"}
                   </span>
                 </div>
                 <div className="mt-2.5 flex h-1 w-full overflow-hidden rounded-full bg-muted">
@@ -800,9 +810,9 @@ export function OverviewPage() {
                 </div>
                 <KpiSubRows
                   rows={
-                    summary.avg_trade_return_pct != null
+                    summary.avg_trade_return != null
                       ? [
-                          { label: "均收益率", value: signedPct(summary.avg_trade_return_pct) },
+                          { label: "均收益率", value: signedPct(summary.avg_trade_return) },
                           { label: "买 / 平", value: `${summary.buy_count} / ${summary.sell_count}` },
                         ]
                       : [
@@ -818,7 +828,7 @@ export function OverviewPage() {
                   <span>利润因子 / 赔率</span>
                   <Tip content="利润因子 PF = 总盈利 ÷ |总亏损|；赔率 = 单笔均盈 ÷ |单笔均亏|">
                     <span className="font-mono text-2xs text-faint">
-                      赔率 {summary.payoff_ratio != null ? decimal(summary.payoff_ratio, 2) : "—"}
+                      赔率 {summary.profit_loss_ratio != null ? decimal(summary.profit_loss_ratio, 2) : "—"}
                     </span>
                   </Tip>
                 </div>
@@ -944,17 +954,17 @@ export function OverviewPage() {
                 value={
                   <span className="inline-flex items-baseline gap-1.5">
                     <span>
-                      {isNonZeroDecimal(summary.max_drawdown) ? `-${yuan(summary.max_drawdown)} 元` : "0.00 元"}
+                      {isNonZeroDecimal(summary.max_drawdown_amount) ? `-${yuan(summary.max_drawdown_amount)} 元` : "0.00 元"}
                     </span>
-                    {summary.max_drawdown_pct && isNonZeroDecimal(summary.max_drawdown_pct) && (
-                      <span className="text-2xs">(-{roundDecimal(summary.max_drawdown_pct, 2)}%)</span>
+                    {summary.max_drawdown && isNonZeroDecimal(summary.max_drawdown) && (
+                      <span className="text-2xs">({maxDrawdownPercent(summary.max_drawdown, 2)})</span>
                     )}
                     {summary.max_drawdown_days > 0 && (
                       <span className="text-2xs text-faint">{summary.max_drawdown_days}日</span>
                     )}
                   </span>
                 }
-                toneClass={isNonZeroDecimal(summary.max_drawdown) ? "text-loss-fg" : "text-muted-foreground"}
+                toneClass={isNonZeroDecimal(summary.max_drawdown_amount) ? "text-loss-fg" : "text-muted-foreground"}
               />
               <RiskRow
                 label="最大连盈 / 最大连亏"
@@ -986,8 +996,8 @@ export function OverviewPage() {
                   summary.unrealized_pnl != null ? (
                     <span className="inline-flex items-baseline gap-1.5">
                       <span>{signedYuan(summary.unrealized_pnl)} 元</span>
-                      {summary.unrealized_pnl_pct && (
-                        <span className="text-2xs">{signedPct(summary.unrealized_pnl_pct)}</span>
+                      {summary.unrealized_return && (
+                        <span className="text-2xs">{signedPct(summary.unrealized_return)}</span>
                       )}
                     </span>
                   ) : (
@@ -1007,8 +1017,8 @@ export function OverviewPage() {
                         ? `${yuan(summary.open_cost)} / ${yuan(summary.open_market_value)}`
                         : `${yuan(summary.open_cost)} / 未知`}
                     </span>
-                    {summary.top3_concentration_pct && (
-                      <span className="text-2xs text-faint">Top3 {decimal(summary.top3_concentration_pct, 0)}%</span>
+                    {summary.top3_concentration && (
+                      <span className="text-2xs text-faint">Top3 {unsignedRatioPercent(summary.top3_concentration, 0)}</span>
                     )}
                   </span>
                 }
@@ -1018,15 +1028,15 @@ export function OverviewPage() {
                 value={
                   <Tip
                     content={`累计成交额 ${yuan(summary.total_turnover)} 元${
-                      summary.min_commission_ratio_pct != null
-                        ? ` · 触发最低佣金占比 ${decimal(summary.min_commission_ratio_pct, 1)}%`
+                      summary.min_commission_ratio != null
+                        ? ` · 触发最低佣金占比 ${unsignedRatioPercent(summary.min_commission_ratio, 1)}`
                         : ""
                     }`}
                   >
                     <span className="inline-flex items-baseline gap-1.5">
                       <span>{yuan(summary.total_fees)} 元</span>
-                      {summary.fee_drag_pct != null && (
-                        <span className="text-2xs text-faint">侵蚀 {decimal(summary.fee_drag_pct, 1)}%</span>
+                      {summary.fee_drag_ratio != null && (
+                        <span className="text-2xs text-faint">侵蚀 {unsignedRatioPercent(summary.fee_drag_ratio, 1)}</span>
                       )}
                       {summary.fee_turnover_bps != null && (
                         <span className="text-2xs text-faint">{decimal(summary.fee_turnover_bps, 1)}bps</span>
@@ -1110,7 +1120,7 @@ export function OverviewPage() {
                   <ToggleGroupItem value="unrealized_pnl" className="h-6 px-2 text-2xs">
                     按浮盈额
                   </ToggleGroupItem>
-                  <ToggleGroupItem value="unrealized_pct" className="h-6 px-2 text-2xs">
+                  <ToggleGroupItem value="unrealized_return" className="h-6 px-2 text-2xs">
                     按浮盈率
                   </ToggleGroupItem>
                   <ToggleGroupItem value="today_pnl" className="h-6 px-2 text-2xs">
@@ -1153,7 +1163,7 @@ export function OverviewPage() {
                     <ToggleGroupItem value="pnl" className="h-6 px-2 text-2xs">
                       按收益额
                     </ToggleGroupItem>
-                    <ToggleGroupItem value="pct" className="h-6 px-2 text-2xs">
+                    <ToggleGroupItem value="return_rate" className="h-6 px-2 text-2xs">
                       按收益率
                     </ToggleGroupItem>
                   </ToggleGroup>
@@ -1175,7 +1185,7 @@ export function OverviewPage() {
                   <ToggleGroupItem value="realized_pnl" className="h-6 px-2 text-2xs">
                     按盈亏额
                   </ToggleGroupItem>
-                  <ToggleGroupItem value="return_pct" className="h-6 px-2 text-2xs">
+                  <ToggleGroupItem value="return_rate" className="h-6 px-2 text-2xs">
                     按收益率
                   </ToggleGroupItem>
                 </ToggleGroup>
@@ -1474,7 +1484,7 @@ function OpenPositionsTable({
             <SortableHead numeric active={sort === "unrealized_pnl"} order={order} onSort={() => onSort("unrealized_pnl")}>
               浮盈额
             </SortableHead>
-            <SortableHead numeric active={sort === "unrealized_pct"} order={order} onSort={() => onSort("unrealized_pct")}>
+            <SortableHead numeric active={sort === "unrealized_return"} order={order} onSort={() => onSort("unrealized_return")}>
               浮盈率
             </SortableHead>
             <SortableHead numeric active={sort === "holding_days"} order={order} onSort={() => onSort("holding_days")}>
@@ -1488,9 +1498,9 @@ function OpenPositionsTable({
               pos.last_price != null ? (
                 <span className="inline-flex items-baseline gap-1.5">
                   <span className="text-foreground">{formatPrice(pos.last_price, pos.security)}</span>
-                  {pos.change_pct != null ? (
-                    <span className={cn("text-2xs", pctToneClass(pos.change_pct))}>
-                      {signedPct(pos.change_pct)}
+                  {pos.change_rate != null ? (
+                    <span className={cn("text-2xs", pctToneClass(pos.change_rate))}>
+                      {signedPct(pos.change_rate)}
                     </span>
                   ) : (
                     <span className="text-2xs text-faint">—</span>
@@ -1554,8 +1564,8 @@ function OpenPositionsTable({
                   {pos.market_value != null ? (
                     <>
                       <span className="text-foreground">{yuan(pos.market_value)}</span>
-                      {pos.position_weight_pct != null && (
-                        <span className="ml-1 text-2xs text-faint">{decimal(pos.position_weight_pct, 1)}%</span>
+                      {pos.position_weight != null && (
+                        <span className="ml-1 text-2xs text-faint">{unsignedRatioPercent(pos.position_weight, 1)}</span>
                       )}
                     </>
                   ) : (
@@ -1583,9 +1593,9 @@ function OpenPositionsTable({
                   )}
                 </td>
                 <td className="text-right font-mono whitespace-nowrap tabular-nums">
-                  {pos.unrealized_pnl_pct != null ? (
-                    <span className={cn("text-2xs", pnlToneClass(pos.unrealized_pnl_pct))}>
-                      {signedPct(pos.unrealized_pnl_pct)}
+                  {pos.unrealized_return != null ? (
+                    <span className={cn("text-2xs", pnlToneClass(pos.unrealized_return))}>
+                      {signedPct(pos.unrealized_return)}
                     </span>
                   ) : (
                     <span className="text-faint">—</span>
@@ -1641,7 +1651,7 @@ function BuyPerformanceTable({
             <SortableHead numeric active={sort === "pnl"} order={order} onSort={() => onSort("pnl")}>
               总收益
             </SortableHead>
-            <SortableHead numeric active={sort === "pct"} order={order} onSort={() => onSort("pct")}>
+            <SortableHead numeric active={sort === "return_rate"} order={order} onSort={() => onSort("return_rate")}>
               收益率
             </SortableHead>
             <DataTableHead numeric>原单</DataTableHead>
@@ -1730,9 +1740,9 @@ function BuyPerformanceTable({
                   )}
                 </td>
                 <td className="text-right font-mono whitespace-nowrap tabular-nums">
-                  {item.return_pct != null ? (
-                    <span className={cn("text-2xs", pnlToneClass(item.return_pct))}>
-                      {signedPct(item.return_pct)}
+                  {item.return_rate != null ? (
+                    <span className={cn("text-2xs", pnlToneClass(item.return_rate))}>
+                      {signedPct(item.return_rate)}
                     </span>
                   ) : (
                     <span className="text-faint">—</span>
@@ -1794,7 +1804,7 @@ function ClosedTradesTable({
             <SortableHead numeric active={sort === "realized_pnl"} order={order} onSort={() => onSort("realized_pnl")}>
               净收益
             </SortableHead>
-            <SortableHead numeric active={sort === "return_pct"} order={order} onSort={() => onSort("return_pct")}>
+            <SortableHead numeric active={sort === "return_rate"} order={order} onSort={() => onSort("return_rate")}>
               收益率
             </SortableHead>
             <DataTableHead numeric>原单</DataTableHead>
@@ -1862,9 +1872,9 @@ function ClosedTradesTable({
                 </span>
               </td>
               <td className="text-right font-mono whitespace-nowrap tabular-nums">
-                {trade.return_pct != null ? (
-                  <span className={cn("text-2xs", pnlToneClass(trade.return_pct))}>
-                    {signedPct(trade.return_pct)}
+                {trade.return_rate != null ? (
+                  <span className={cn("text-2xs", pnlToneClass(trade.return_rate))}>
+                    {signedPct(trade.return_rate)}
                   </span>
                 ) : (
                   <span className="text-faint">—</span>
@@ -2019,13 +2029,13 @@ function AttributionTable({
                   {row.open_positions > 0 && <span className="ml-1 text-2xs text-faint">({row.open_positions})</span>}
                 </td>
                 <td className="text-right font-mono text-muted-foreground tabular-nums">
-                  {row.win_rate_pct != null ? `${decimal(row.win_rate_pct, 1)}%` : "—"}
+                  {row.win_rate != null ? unsignedRatioPercent(row.win_rate, 1) : "—"}
                 </td>
                 <td className="text-right font-mono text-muted-foreground tabular-nums">
                   {row.profit_factor != null ? decimal(row.profit_factor, 2) : row.win_count > 0 ? "∞" : "—"}
                 </td>
-                <td className={cn("text-right font-mono tabular-nums", pnlToneClass(row.avg_return_pct))}>
-                  {row.avg_return_pct != null ? signedPct(row.avg_return_pct) : "—"}
+                <td className={cn("text-right font-mono tabular-nums", pnlToneClass(row.avg_return))}>
+                  {row.avg_return != null ? signedPct(row.avg_return) : "—"}
                 </td>
                 <td className="text-right font-mono whitespace-nowrap text-muted-foreground tabular-nums">
                   <span>{yuan(row.turnover)}</span>

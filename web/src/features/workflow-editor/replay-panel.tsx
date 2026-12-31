@@ -59,7 +59,7 @@ import {
   formatPrice,
   roundDecimal,
   shares,
-  signedPercent,
+  signedRatioPercent,
   yuan,
 } from "@/shared/lib/format";
 import { ROUTE_INCOMPUTABLE_PORT_ID, type Graph } from "@/features/workflow-editor/lib/graph";
@@ -569,8 +569,8 @@ export function ReplaySummaryStrip({
           </span>
           <span>
             <span className="font-sans text-2xs text-faint">收益 </span>
-            <b className={cn("font-semibold", pnlToneClass(summary.total_return_pct))}>
-              {signedPercent(summary.total_return_pct)}
+            <b className={cn("font-semibold", pnlToneClass(summary.total_return))}>
+              {signedRatioPercent(summary.total_return)}
             </b>
           </span>
           <span className="text-2xs text-muted-foreground">
@@ -852,11 +852,6 @@ export function ReplayWorkspacePanel({
         (activeNodeResult.ports.length > 0 || activeNodeResult.total > 0 || activeNodeResult.skipped_total > 0),
     ),
   });
-
-  const formulaSnapById = useMemo(
-    () => new Map((runDetail?.formula_snapshots ?? []).map((s) => [s.snapshot_id, s])),
-    [runDetail?.formula_snapshots],
-  );
 
   const planById = useMemo(
     () =>
@@ -1200,20 +1195,6 @@ export function ReplayWorkspacePanel({
                           {portMembersQuery.data!.items.map((m: Member, idx: number) => {
                             const s = subjectParts(m.subject);
                             const computedFields = m.computed_fields ?? [];
-                            const computedNames = new Set(computedFields.map((cf) => cf.name));
-                            const extraOutputs = Object.entries(m.outputs ?? {}).flatMap(
-                              ([snapId, dict]) => {
-                                const snap = formulaSnapById.get(snapId);
-                                const formulaLabel = snap?.definition.name ?? snapId;
-                                return Object.entries(dict ?? {})
-                                  .filter(([k]) => !computedNames.has(k))
-                                  .map(([k, val]) => ({
-                                    key: `${snapId}:${k}`,
-                                    name: k ? `${formulaLabel}.${k}` : formulaLabel,
-                                    val,
-                                  }));
-                              },
-                            );
 
                             return (
                               <li key={idx} className="flex flex-col gap-1 px-2.5 py-2 text-2xs">
@@ -1253,7 +1234,7 @@ export function ReplayWorkspacePanel({
                                   )}
                                 </div>
 
-                                {(computedFields.length > 0 || extraOutputs.length > 0) && (
+                                {computedFields.length > 0 && (
                                   <div className="flex flex-wrap gap-1">
                                     {computedFields.map((cf) => (
                                       <span
@@ -1273,17 +1254,6 @@ export function ReplayWorkspacePanel({
                                             ? "不可计算"
                                             : formatValueWithUnit(cf.value, cf.unit)}
                                         </span>
-                                      </span>
-                                    ))}
-                                    {extraOutputs.map((out) => (
-                                      <span
-                                        key={out.key}
-                                        className="inline-flex items-center gap-1 rounded bg-card px-1.5 py-0.5 font-mono text-[10.5px] text-body ring-1 ring-border-soft tabular-nums"
-                                      >
-                                        <span className="font-sans text-muted-foreground">
-                                          {out.name}
-                                        </span>
-                                        <span>{Number(out.val.toFixed(4))}</span>
                                       </span>
                                     ))}
                                   </div>
@@ -1501,8 +1471,8 @@ export function ReplayWorkspacePanel({
                           <EnvironmentPill environment={u.config.source_environment} />
                           <span className="font-mono text-body tabular-nums">
                             净值 {roundDecimal(u.ending_nav, 4)}（
-                            <b className={cn("font-semibold", pnlToneClass(u.total_return_pct))}>
-                              {signedPercent(u.total_return_pct)}
+                            <b className={cn("font-semibold", pnlToneClass(u.total_return))}>
+                              {signedRatioPercent(u.total_return)}
                             </b>
                             ）
                           </span>

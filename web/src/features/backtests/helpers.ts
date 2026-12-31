@@ -13,7 +13,12 @@ import {
   type UnitOverrideDraftState,
 } from "@/shared/lib/backtest-trace";
 import { getSecurityRules } from "@/shared/lib/field-catalog";
-import { UNKNOWN, roundDecimal, signedPercent } from "@/shared/lib/format";
+import {
+  maxDrawdownPercent,
+  ratioToPercentString,
+  signedRatioPercent,
+  unsignedRatioPercent,
+} from "@/shared/lib/format";
 import { etfMarketForCode } from "@/features/workflow-editor/lib/graph";
 import type { Tone } from "@/shared/lib/labels";
 
@@ -109,37 +114,9 @@ export function resolveCustomEtfBenchmark(raw: string):
   };
 }
 
-/**
- * 将 1.0 基准的比例十进制字符串精确乘以 100（如 "0.125" -> "12.5"），不经过二进制浮点乘法。
- */
-export function ratioToPercentString(ratio: string | null | undefined): string | null {
-  if (ratio == null || ratio.trim() === "") return null;
-  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(ratio.trim());
-  if (!match) return ratio;
-  const [, sign, intRaw, fracRaw = ""] = match;
-  const paddedFrac = fracRaw.padEnd(2, "0");
-  const shiftedInt = (intRaw + paddedFrac.slice(0, 2)).replace(/^0+(?=\d)/, "");
-  const remFrac = paddedFrac.slice(2);
-  const signPrefix = sign === "-" && (shiftedInt !== "0" || /[1-9]/.test(remFrac)) ? "-" : "";
-  return remFrac ? `${signPrefix}${shiftedInt}.${remFrac}` : `${signPrefix}${shiftedInt}`;
-}
-
-export function signedRatioPercent(ratio: string | null | undefined, places = 2): string {
-  const pct = ratioToPercentString(ratio);
-  if (pct == null) return UNKNOWN;
-  return signedPercent(pct, places);
-}
-
-export function unsignedRatioPercent(ratio: string | null | undefined, places = 2): string {
-  const pct = ratioToPercentString(ratio);
-  if (pct == null) return UNKNOWN;
-  return `${roundDecimal(pct, places)}%`;
-}
-
-export function maxDrawdownPercent(ratio: string | null | undefined, places = 2): string {
-  const pct = ratioToPercentString(ratio);
-  if (pct == null) return UNKNOWN;
-  const rounded = roundDecimal(pct, places);
-  if (/^0+(?:\.0+)?$/.test(rounded.replace(/,/g, ""))) return `${rounded}%`;
-  return rounded.startsWith("-") ? `${rounded}%` : `-${rounded}%`;
-}
+export {
+  maxDrawdownPercent,
+  ratioToPercentString,
+  signedRatioPercent,
+  unsignedRatioPercent,
+};

@@ -70,7 +70,6 @@ def create_app(
     app.state.execution = execution
     if coordinator is not None:
         app.state.coordinator = coordinator
-        app.state.orchestrator = coordinator
     app.state.sources = sources
     app.state.market = market
     app.state.advice = advice

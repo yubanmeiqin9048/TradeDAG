@@ -789,7 +789,7 @@ export function BacktestReportDetailView({
         {isRunning && (
           <div className="space-y-2 rounded-lg border border-border-soft bg-inset/45 p-3">
             <Progress
-              value={Math.min(100, Math.max(0, Number(summary.progress.progress_pct) || 0))}
+              value={Math.min(100, Math.max(0, (Number(summary.progress.progress) || 0) * 100))}
               max={100}
               aria-label="当前报告回测推进进度"
               className="h-2"
@@ -801,7 +801,7 @@ export function BacktestReportDetailView({
                   {summary.progress.current_trading_date ?? "准备中"}
                 </b>{" "}
                 · 已完成 {summary.progress.completed_days} / {summary.progress.total_days} 日（
-                {roundDecimal(summary.progress.progress_pct, 2)}%）
+                {unsignedRatioPercent(summary.progress.progress, 2)}）
               </span>
               <span>
                 轮次 {summary.progress.run_count} · 委托 {summary.progress.order_count} · 成交{" "}

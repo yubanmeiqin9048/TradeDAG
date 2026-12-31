@@ -19,7 +19,6 @@ from tradedag.http.forms import (
     FieldCatalogResponse,
     GraphInspection,
     Name,
-    NodeType,
     Permission,
     RetentionSettingsInput,
     SaveDraft,
@@ -27,8 +26,8 @@ from tradedag.http.forms import (
     Trigger,
 )
 from tradedag.kernel.types import EntryImpact, Page, SortOrder
-from tradedag.workflow.environments.dry_run import DryRunEventInput
-from tradedag.workflow.fields import collect_available_fields, field_catalog_payload, node_types_catalog
+from tradedag.trading.models import OrderScope
+from tradedag.workflow.fields import available_fields, field_catalog_payload
 from tradedag.workflow.models import (
     DryRunResetResult,
     DryRunResponse,
@@ -43,7 +42,6 @@ from tradedag.workflow.models import (
     MemberTrace,
     NodeResult,
     OrderEventKind,
-    OrderEventScope,
     PortResult,
     RetentionSettings,
     Revision,
@@ -77,14 +75,6 @@ def field_catalog() -> FieldCatalogResponse:
     导出业务字段目录、公式语言、变更主题、基础规则及节点目录和模板负载。
     """
     return FieldCatalogResponse.model_validate(field_catalog_payload())
-
-
-@router.get("/node-types", operation_id="node_types")
-def node_types() -> tuple[NodeType, ...]:
-    """
-    导出工作流画布支持的全部节点类型及其默认端口和配置模板。
-    """
-    return tuple(NodeType.model_validate(item) for item in node_types_catalog())
 
 
 @router.get("/workflows", operation_id="list_workflows")
@@ -163,7 +153,7 @@ def list_available_fields(
     """
     service.get_workflow(workflow_id)
     wl_fields = service.available_watchlist_fields(body.graph)
-    found = collect_available_fields(
+    found = available_fields(
         body.graph,
         body.node_id,
         port_id=body.port_id,
@@ -278,27 +268,6 @@ def dry_run_workflow(service: WorkflowsDep, workflow_id: str, body: DryRunReques
     """
     在隔离会话中对草稿或修订图执行一次实时试运行，不产生任何真实写库或下单副作用。
     """
-    sample_input = (
-        DryRunEventInput(
-            manual=body.event_sample.manual,
-            sample_id=body.event_sample.sample_id,
-            event_time=body.event_sample.event_time,
-            watchlist_event=body.event_sample.watchlist_event,
-            order_event=body.event_sample.order_event,
-        )
-        if body.event_sample is not None
-        else None
-    )
-    samples_map = {
-        eid: DryRunEventInput(
-            manual=s.manual,
-            sample_id=s.sample_id,
-            event_time=s.event_time,
-            watchlist_event=s.watchlist_event,
-            order_event=s.order_event,
-        )
-        for eid, s in body.event_samples.items()
-    }
     return service.dry_run(
         workflow_id,
         body.graph,
@@ -306,8 +275,8 @@ def dry_run_workflow(service: WorkflowsDep, workflow_id: str, body: DryRunReques
         session_id=body.session_id,
         entry_id=body.entry_id,
         target_node_id=body.target_node_id,
-        event_sample=sample_input,
-        event_samples=samples_map,
+        event_sample=body.event_sample,
+        event_samples=body.event_samples,
     )
 
 
@@ -328,7 +297,7 @@ def list_event_samples(
     watchlist_id: str | None = None,
     change: WatchlistEventChange | None = None,
     event_kind: OrderEventKind | None = None,
-    scope: OrderEventScope | None = None,
+    scope: OrderScope | None = None,
     side: Side | None = None,
     unit_ids: Annotated[list[str] | None, Query()] = None,
     node_ids: Annotated[list[str] | None, Query()] = None,
@@ -526,4 +495,4 @@ def port_skipped_members(
     return service.port_members(run_id, node_id, port_id, offset, limit, order=order, skipped=True)
 
 
-__all__ = ["field_catalog", "node_types", "router"]
+__all__ = ["field_catalog", "router"]

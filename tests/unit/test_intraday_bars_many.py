@@ -465,7 +465,7 @@ def test_point_in_time_facts_many_suspended_uses_intraday_batch(tmp_path: Path) 
     store = MarketHistoryCacheStore(tmp_path)
     store.put_daily_bars_range(
         "demo_mkt",
-        7,
+        8,
         HistoricalDailyBars(
             security=sec_daily,
             start_date=day,

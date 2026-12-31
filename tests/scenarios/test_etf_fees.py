@@ -134,7 +134,7 @@ def _buy_node(
         "sizing": {"mode": mode, "value": {"kind": "constant", "value": value, "unit": unit}},
         "rule": {
             "priority": 1,
-            "pricing": {"mode": "last"},
+            "pricing": {"mode": "value", "value": {"kind": "field", "namespace": "market", "field": "last"}},
             "confirmation": confirmation,
             "shortage_policy": "best_effort",
             "opening_auction": False,
@@ -311,7 +311,10 @@ def test_mixed_stock_and_etf_budget_planning_partial_fills_and_overview_fee_rati
                     "sizing": {"mode": "all", "value": None},
                     "rule": {
                         "priority": 1,
-                        "pricing": {"mode": "last"},
+                        "pricing": {
+                            "mode": "value",
+                            "value": {"kind": "field", "namespace": "market", "field": "last"},
+                        },
                         "confirmation": "manual",
                         "shortage_policy": "best_effort",
                         "opening_auction": False,
@@ -386,7 +389,7 @@ def test_mixed_stock_and_etf_budget_planning_partial_fills_and_overview_fee_rati
         s.call("POST", f"plans/{ratio_plan['plan_id']}/confirm")
         tick(SH_ETF, 5)
         overview = s.call("GET", f"overview?unit_id={r_uid}&range=all")
-        assert Decimal(overview["summary"]["min_commission_ratio_pct"]) == Decimal(0)
+        assert Decimal(overview["summary"]["min_commission_ratio"]) == Decimal(0)
 
 
 def test_live_order_and_external_manual_etf_vs_stock_fees(tmp_path: Path) -> None:
@@ -459,7 +462,7 @@ def test_live_order_and_external_manual_etf_vs_stock_fees(tmp_path: Path) -> Non
                     "sizing": {"mode": "all", "value": None},
                     "rule": {
                         "priority": 1,
-                        "pricing": {"mode": "fixed", "price": "2.000"},
+                        "pricing": {"mode": "value", "value": {"kind": "constant", "value": 2.0, "unit": "yuan"}},
                         "confirmation": "manual",
                         "shortage_policy": "best_effort",
                         "opening_auction": False,

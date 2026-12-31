@@ -10,15 +10,12 @@ import {
 import { Badge } from "@/shared/ui/badge";
 import { Banner } from "@/shared/ui/banner";
 import { Button } from "@/shared/ui/button";
-import { Checkbox } from "@/shared/ui/checkbox";
 import { Input } from "@/shared/ui/input";
-import { Label } from "@/shared/ui/label";
 import {
-  constantOperand,
   defaultComputedField,
-  defaultComputedFormulaOutputs,
-  resolveDefinitionInputRequirement,
-  type ComputeFieldSpec,
+  emptyUse,
+  formulaOperand,
+  type ComputedField,
   type ComputeNode,
   type NodeConfig,
 } from "@/features/workflow-editor/lib/graph";
@@ -37,17 +34,12 @@ import {
   AddButtonRow,
   CollapsibleSection,
   Field,
-  FormulaCombobox,
   HelpTip,
   Item,
   Segmented,
   Select,
 } from "./inspector-primitives";
 import {
-  FormulaParameterBindings,
-  KlineInputSpecEditor,
-  MissingFallbackEditor,
-  ReferenceSecurityPicker,
   useAvailableFields,
   ValueSpecEditor,
   type EditorContext,
@@ -72,6 +64,16 @@ function problemLocation(problem: BatchTrialResponse["items"][number]["problem"]
   return parts.length ? parts.join(" · ") : null;
 }
 
+function computedFieldForFormulaOutput(baseItem: ComputedField, output: string): ComputedField {
+  const baseUse = baseItem.value.kind === "formula" ? baseItem.value.use : emptyUse();
+  return {
+    kind: "field",
+    name: output,
+    unit: baseItem.unit,
+    value: formulaOperand({ ...baseUse, outputs: [output] }, output),
+  };
+}
+
 function ComputeItemEditor({
   item,
   index,
@@ -81,44 +83,27 @@ function ComputeItemEditor({
   open,
   onToggle,
   onChange,
+  onAddFormulaOutputs,
   onMoveUp,
   onMoveDown,
   onRemove,
 }: {
-  item: ComputeFieldSpec;
+  item: ComputedField;
   index: number;
   total: number;
   formulas: readonly Definition[];
   editorContext?: EditorContext;
   open: boolean;
   onToggle: () => void;
-  onChange: (next: ComputeFieldSpec) => void;
+  onChange: (next: ComputedField) => void;
+  onAddFormulaOutputs: (outputs: string[]) => void;
   onMoveUp?: () => void;
   onMoveDown?: () => void;
   onRemove?: () => void;
 }) {
   const fields = useAvailableFields(editorContext, index);
-  const title =
-    item.kind === "field"
-      ? item.name.trim() || `命名字段 ${index + 1}`
-      : (() => {
-          const def = formulas.find((f) => f.formula_id === item.use.formula_id);
-          return def ? `多输出公式 · ${def.name}` : `多输出公式 ${index + 1}`;
-        })();
-  const summary =
-    item.kind === "field"
-      ? operandText(item.value, formulas)
-      : item.use.outputs.length
-        ? `输出：${item.use.outputs.map((o) => item.aliases?.[o]?.trim() || o).join("、")}`
-        : "未选公式输出";
-
-  const def = item.kind === "formula_outputs"
-    ? formulas.find((f) => f.formula_id === item.use.formula_id)
-    : undefined;
-  const selectableFormulas =
-    item.kind === "formula_outputs"
-      ? formulas.filter((f) => !f.archived || f.formula_id === item.use.formula_id)
-      : formulas;
+  const title = item.name.trim() || `命名字段 ${index + 1}`;
+  const summary = operandText(item.value, formulas);
 
   return (
     <Item
@@ -134,153 +119,39 @@ function ComputeItemEditor({
       onMoveDown={onMoveDown}
       onRemove={total > 1 ? onRemove : undefined}
     >
-      {item.kind === "field" ? (
-        <>
-          <div className="grid grid-cols-[minmax(0,1fr)_108px] gap-2">
-            <Field label="字段名称">
-              <Input
-                aria-label={`第 ${index + 1} 项字段名称`}
-                value={item.name}
-                placeholder="如 五日均线、超额涨幅"
-                onChange={(e) => onChange({ ...item, name: e.target.value })}
-              />
-            </Field>
-            <Field label="展示单位">
-              <Select
-                ariaLabel={`第 ${index + 1} 项展示单位`}
-                value={item.unit}
-                options={UNIT_OPTIONS}
-                onChange={(unit) => onChange({ ...item, unit })}
-              />
-            </Field>
-          </div>
-          <ValueSpecEditor
-            value={item.value}
-            formulas={formulas}
-            fields={fields}
-            ariaPrefix={item.name.trim() || `第 ${index + 1} 项`}
-            defaultUnit={item.unit}
-            onChange={(value) => onChange({ ...item, value })}
+      <div className="grid grid-cols-[minmax(0,1fr)_108px] gap-2">
+        <Field label="字段名称">
+          <Input
+            aria-label={`第 ${index + 1} 项字段名称`}
+            value={item.name}
+            placeholder="如 五日均线、超额涨幅"
+            onChange={(e) => onChange({ ...item, name: e.target.value })}
           />
-        </>
-      ) : (
-        <div className="flex flex-col gap-2.5">
-          <Field label="公式">
-            <FormulaCombobox
-              ariaLabel={`第 ${index + 1} 项公式`}
-              value={item.use.formula_id}
-              placeholder="选择公式"
-              formulas={selectableFormulas}
-              onChange={(formulaId) => {
-                const picked = selectableFormulas.find((f) => f.formula_id === formulaId);
-                if (!picked) return;
-                onChange({
-                  ...item,
-                  use: {
-                    ...item.use,
-                    formula_id: picked.formula_id,
-                    outputs: picked.outputs.map((o) => o.name),
-                    parameters: Object.fromEntries(
-                      picked.parameters.map((p) => [p.name, constantOperand(p.default)]),
-                    ),
-                  },
-                  aliases: {},
-                });
-              }}
-            />
-          </Field>
-
-          {def && def.outputs.length > 0 && (
-            <div className="flex flex-col gap-2 border-t border-border-soft/80 pt-2.5">
-              <span className="text-2xs font-medium text-muted-foreground">
-                导出输出及可选别名
-              </span>
-              {def.outputs.map((out) => {
-                const checked = item.use.outputs.includes(out.name);
-                const alias = item.aliases?.[out.name] ?? "";
-                return (
-                  <div key={out.name} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-2">
-                    <Label className="flex cursor-pointer items-center gap-2 text-xs font-normal text-foreground">
-                      <Checkbox
-                        aria-label={`导出 ${out.name}`}
-                        className="size-3.5"
-                        checked={checked}
-                        onCheckedChange={(next) => {
-                          const nextOuts = next
-                            ? [...item.use.outputs, out.name]
-                            : item.use.outputs.filter((n) => n !== out.name);
-                          onChange({ ...item, use: { ...item.use, outputs: nextOuts } });
-                        }}
-                      />
-                      <span className="truncate">{out.name}</span>
-                    </Label>
-                    {checked && (
-                      <Input
-                        aria-label={`${out.name} 输出别名`}
-                        value={alias}
-                        placeholder={`默认：${out.name}`}
-                        className="h-7 text-xs"
-                        onChange={(e) => {
-                          const nextAliases = { ...(item.aliases ?? {}) };
-                          if (e.target.value.trim()) nextAliases[out.name] = e.target.value;
-                          else delete nextAliases[out.name];
-                          onChange({ ...item, aliases: nextAliases });
-                        }}
-                      />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {def && (
-            <FormulaParameterBindings
-              def={def}
-              use={item.use}
-              fields={fields}
-              ariaPrefix={`第 ${index + 1} 项`}
-              onChange={(nextUse) => onChange({ ...item, use: nextUse })}
-            />
-          )}
-
-          <ReferenceSecurityPicker
-            security={item.use.security}
-            ariaPrefix={`第 ${index + 1} 项`}
-            onChange={(security) =>
-              onChange({ ...item, use: { ...item.use, security } })
-            }
+        </Field>
+        <Field label="展示单位">
+          <Select
+            ariaLabel={`第 ${index + 1} 项展示单位`}
+            value={item.unit}
+            options={UNIT_OPTIONS}
+            onChange={(unit) => onChange({ ...item, unit })}
           />
-
-          <KlineInputSpecEditor
-            spec={item.use.inputs}
-            inputRequirement={
-              def
-                ? resolveDefinitionInputRequirement(
-                    def,
-                    def.outputs.length > 0 && item.use.outputs.length > 0 ? item.use.outputs : undefined,
-                  )
-                : undefined
-            }
-            ariaPrefix={`第 ${index + 1} 项`}
-            onChange={(inputs) =>
-              onChange({ ...item, use: { ...item.use, inputs } })
-            }
-          />
-
-          <MissingFallbackEditor
-            fallback={item.fallback}
-            ariaPrefix={`第 ${index + 1} 项`}
-            fields={fields}
-            onChange={(fallback) => onChange({ ...item, fallback })}
-          />
-        </div>
-      )}
+        </Field>
+      </div>
+      <ValueSpecEditor
+        value={item.value}
+        formulas={formulas}
+        fields={fields}
+        ariaPrefix={item.name.trim() || `第 ${index + 1} 项`}
+        defaultUnit={item.unit}
+        onAddFormulaOutputs={onAddFormulaOutputs}
+        addFormulaOutputsLabel="计算项"
+        onChange={(value) => onChange({ ...item, value })}
+      />
     </Item>
   );
 }
 
-/** 计算节点属性面板：顺序编辑命名字段与多输出公式，并支持按单股/指数或当前集合即时试算。 */
+/** 计算节点属性面板：顺序编辑命名计算字段，并支持按单股/指数或当前集合即时试算。 */
 export function ComputeForm({
   c,
   formulas,
@@ -306,8 +177,20 @@ export function ComputeForm({
 
   const safeFieldIndex = Math.min(trialFieldIndex, Math.max(0, c.fields.length - 1));
 
-  const put = (idx: number, next: ComputeFieldSpec) =>
+  const put = (idx: number, next: ComputedField) =>
     onChange({ ...c, fields: c.fields.map((item, i) => (i === idx ? next : item)) });
+
+  const addForOutputs = (idx: number, outputs: string[]) => {
+    if (!outputs.length) return;
+    const baseItem = c.fields[idx]!;
+    const added: ComputedField[] = outputs.map((output) =>
+      computedFieldForFormulaOutput(baseItem, output),
+    );
+    onChange({
+      ...c,
+      fields: [...c.fields.slice(0, idx + 1), ...added, ...c.fields.slice(idx + 1)],
+    });
+  };
 
   const move = (from: number, to: number) => {
     if (to < 0 || to >= c.fields.length) return;
@@ -330,25 +213,15 @@ export function ComputeForm({
     setTrialPending(true);
     setTrialError(null);
     try {
-      const valueSpec =
-        target.kind === "field"
-          ? target.value
-          : {
-              kind: "formula" as const,
-              use: target.use,
-              output: target.use.outputs[0] ?? null,
-              fallback: target.fallback ?? null,
-            };
       const res = await api.trialFormulaBatch({
         mode: trialMode,
-        security: trialMode === "security" ? { market: trialMarket, code: trialCode } : null,
-        securities: [],
+        securities: trialMode === "security" ? [{ market: trialMarket, code: trialCode }] : [],
         positions: [],
         workflow_id: editorContext?.workflowId ?? null,
         graph: editorContext?.graph ? { annotations: [], ...editorContext.graph } : null,
         node_id: editorContext?.nodeId ?? null,
         field_index: safeFieldIndex,
-        value_spec: valueSpec,
+        value_spec: target.value,
       });
       setTrialRes(res);
     } catch (err) {
@@ -359,12 +232,11 @@ export function ComputeForm({
     }
   };
 
-  const activeFieldUnit: ValueUnit =
-    c.fields[safeFieldIndex]?.kind === "field" ? c.fields[safeFieldIndex].unit : "number";
+  const activeFieldUnit: ValueUnit = c.fields[safeFieldIndex]?.unit ?? "number";
 
   const trialItemOptions: [string, string][] = c.fields.map((f, idx) => [
     String(idx),
-    `${idx + 1}. ${f.kind === "field" ? f.name || `字段${idx + 1}` : "多输出公式"}`,
+    `${idx + 1}. ${f.name || `字段${idx + 1}`}`,
   ]);
 
   return (
@@ -394,6 +266,7 @@ export function ComputeForm({
             open={openIndex === idx}
             onToggle={() => setOpenIndex(openIndex === idx ? null : idx)}
             onChange={(next) => put(idx, next)}
+            onAddFormulaOutputs={(outputs) => addForOutputs(idx, outputs)}
             onMoveUp={idx > 0 ? () => move(idx, idx - 1) : undefined}
             onMoveDown={idx < c.fields.length - 1 ? () => move(idx, idx + 1) : undefined}
             onRemove={c.fields.length > 1 ? () => remove(idx) : undefined}
@@ -413,18 +286,6 @@ export function ComputeForm({
           }}
         >
           添加命名字段
-        </AddButton>
-        <AddButton
-          onClick={() => {
-            const nextIdx = c.fields.length;
-            onChange({
-              ...c,
-              fields: [...c.fields, defaultComputedFormulaOutputs()],
-            });
-            setOpenIndex(nextIdx);
-          }}
-        >
-          添加多输出公式
         </AddButton>
       </AddButtonRow>
 

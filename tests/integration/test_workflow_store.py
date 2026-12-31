@@ -16,7 +16,7 @@ from tradedag_sdk.types import Clock, Problem, Rejected
 from tests.support.market_fake import configure_batches
 from tests.support.memory_uow import MemoryUnitOfWork
 from tests.support.scenes import Scene, source, trade
-from tradedag.formula.models import CompareCondition, Definition, FormulaOutputValue, FormulaUse, Output
+from tradedag.formula.models import CompareCondition, ConstantValue, Definition, FormulaOutputValue, FormulaUse, Output
 from tradedag.formula.service import FormulaService
 from tradedag.kernel.tx import TransactionError, UnitOfWork, WriteTx
 from tradedag.kernel.types import ChangeTopic
@@ -32,7 +32,6 @@ from tradedag.workflow.models import (
     ConditionEvaluation,
     ConditionGroup,
     ConditionHistoryRecord,
-    ConstantOperand,
     DailySchedule,
     Edge,
     Graph,
@@ -194,7 +193,6 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
         m_ok = Member(
             Security("SH", "600000", "浦发银行"),
             ("niulai/a",),
-            {},
             (
                 RuleEvaluation(
                     "rule-1",
@@ -210,7 +208,6 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
         m_other = Member(
             Security("SZ", "000001", "平安银行"),
             ("niulai/a",),
-            {},
             (
                 RuleEvaluation(
                     "rule-1",
@@ -228,7 +225,6 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
         m_skip = Member(
             Security("SZ", "000002", "万科A"),
             ("niulai/a",),
-            {},
             (),
             None,
             None,
@@ -329,8 +325,8 @@ def test_workflow_store_atomic_multi_port_publish_and_rollback() -> None:
                 PortResult("res-p", "run-p", "route", "unconnected", "waiting", 0, 0),
             ),
         )
-        m1 = Member(Security("SH", "600000", "浦发银行"), ("niulai/a",), {}, (), None, None, None, None)
-        m2 = Member(Security("SZ", "000001", "平安银行"), ("niulai/a",), {}, (), None, None, None, None)
+        m1 = Member(Security("SH", "600000", "浦发银行"), ("niulai/a",), (), None, None, None, None)
+        m2 = Member(Security("SZ", "000001", "平安银行"), ("niulai/a",), (), None, None, None, None)
         with uow.write() as tx:
             store.insert_workflow(tx, wf)
             store.insert_revision(tx, rev)
@@ -488,7 +484,7 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
     clock.now.return_value = start
     sources.strategies.return_value = (Strategy("niulai", "a", "a"),)
     sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
-        p, s, d, "ready", (), clock.now(), deadline, snapshot_id="src-snap"
+        p, s, d, "complete", (), clock.now(), deadline, snapshot_id="src-snap"
     )
     market.trading_day.return_value = "open"
     market.cached_name.return_value = None
@@ -538,11 +534,9 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
                         ConditionGroup(
                             "all",
                             (
+                                CompareCondition(FormulaOutputValue(use_ok, "out"), Comparison("ge", ConstantValue(0))),
                                 CompareCondition(
-                                    FormulaOutputValue(use_ok, "out"), Comparison("ge", ConstantOperand(0))
-                                ),
-                                CompareCondition(
-                                    FormulaOutputValue(use_bad, "out"), Comparison("ge", ConstantOperand(0))
+                                    FormulaOutputValue(use_bad, "out"), Comparison("ge", ConstantValue(0))
                                 ),
                             ),
                         ),
@@ -564,11 +558,7 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
                         "满足",
                         ConditionGroup(
                             "all",
-                            (
-                                CompareCondition(
-                                    FormulaOutputValue(use_ok, "out"), Comparison("ge", ConstantOperand(0))
-                                ),
-                            ),
+                            (CompareCondition(FormulaOutputValue(use_ok, "out"), Comparison("ge", ConstantValue(0))),),
                         ),
                     ),
                 ),
@@ -711,7 +701,7 @@ def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tic
                     "sort_manual",
                     {
                         "kind": "sort",
-                        "method": "single",
+                        "method": "lexicographic",
                         "terms": [
                             {
                                 "value": {"kind": "formula", "use": use_ok, "output": "值"},
@@ -725,7 +715,7 @@ def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tic
                     "sort_bad",
                     {
                         "kind": "sort",
-                        "method": "single",
+                        "method": "lexicographic",
                         "terms": [
                             {
                                 "value": {"kind": "formula", "use": use_bad, "output": "值"},
@@ -739,7 +729,7 @@ def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tic
                     "sort_good",
                     {
                         "kind": "sort",
-                        "method": "single",
+                        "method": "lexicographic",
                         "terms": [
                             {
                                 "value": {"kind": "formula", "use": use_ok, "output": "值"},

@@ -789,7 +789,7 @@ def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_
         _client(app) as http,
     ):
         rows = {row["service"]: row for row in http.get("status").json()}
-        assert set(rows) == {"sources", "market", "terminal", "calendar", "scheduler", "reconciliation"}
+        assert set(rows) == {"sources", "market", "terminal", "advice", "calendar", "scheduler", "reconciliation"}
         for cap_id in ("sources", "market", "terminal"):
             assert rows[cap_id]["state"] == "limited"
             assert rows[cap_id]["plugin_state"] == "unselected"

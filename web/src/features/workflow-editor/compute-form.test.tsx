@@ -302,7 +302,7 @@ describe("Ticket #270 ComputeNode 与批量试算 UI", () => {
       ],
     });
 
-    render(<TrialCard def={DEVIATION_FORMULA} outputIssue={null} presets={[]} />);
+    render(<TrialCard def={DEVIATION_FORMULA} outputIssue={null} />);
 
     // 快捷点击沪深300 填充单股试算代码
     fireEvent.click(screen.getByRole("button", { name: "沪深300" }));

@@ -31,8 +31,6 @@ from .models import (
     ROUTE_OTHER_PORT_ID,
     CompareCondition,
     ComputedField,
-    ComputedFormulaOutputs,
-    ComputeFieldSpec,
     ComputeNode,
     Condition,
     ConditionHistoryRecord,
@@ -163,18 +161,12 @@ def _collect_upstream_compute_basis(
     upstream_computes = _upstream_compute_nodes(steps, node_id)
     if not upstream_computes:
         return {}, ()
-    defs_by_key: dict[tuple[str, str], ComputeFieldSpec] = {}
+    defs_by_key: dict[tuple[str, str], ComputedField] = {}
     nodes_by_field: dict[str, list[str]] = {}
     for cid in sorted(upstream_computes):
         for item in upstream_computes[cid].fields:
-            if isinstance(item, ComputedField):
-                defs_by_key[(cid, item.name)] = item
-                nodes_by_field.setdefault(item.name, []).append(cid)
-            elif isinstance(item, ComputedFormulaOutputs):
-                for out_name in item.use.outputs:
-                    exported = item.aliases.get(out_name, out_name)
-                    defs_by_key[(cid, exported)] = item
-                    nodes_by_field.setdefault(exported, []).append(cid)
+            defs_by_key[(cid, item.name)] = item
+            nodes_by_field.setdefault(item.name, []).append(cid)
     known_names = set(nodes_by_field)
     pending: deque[tuple[str | None, str]] = deque(
         ref for cond in iter_conditions(rule.condition) for ref in _iter_condition_computed_refs(cond, known_names)
@@ -196,17 +188,8 @@ def _collect_upstream_compute_basis(
             cid, resolved_name = key
             item = defs_by_key[key]
             compute_defs[f"{cid}:{resolved_name}"] = to_jsonable_python(item)
-            if isinstance(item, ComputedField):
-                extra_use_keys.extend(dump(u) for u in iter_value_spec_uses(item.value))
-                pending.extend(_iter_value_spec_computed_refs(item.value, known_names))
-            elif isinstance(item, ComputedFormulaOutputs):
-                extra_use_keys.append(dump(item.use))
-                for param in item.use.parameters.values():
-                    extra_use_keys.extend(dump(u) for u in iter_value_spec_uses(param))
-                    pending.extend(_iter_value_spec_computed_refs(param, known_names))
-                if item.fallback is not None:
-                    extra_use_keys.extend(dump(u) for u in iter_value_spec_uses(item.fallback))
-                    pending.extend(_iter_value_spec_computed_refs(item.fallback, known_names))
+            extra_use_keys.extend(dump(u) for u in iter_value_spec_uses(item.value))
+            pending.extend(_iter_value_spec_computed_refs(item.value, known_names))
     return compute_defs, tuple(dict.fromkeys(extra_use_keys))
 
 

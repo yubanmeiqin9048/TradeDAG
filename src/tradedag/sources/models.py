@@ -41,17 +41,17 @@ class StrategyGroup:
 @dataclass(frozen=True)
 class SourceResult:
     """
-    ready 才交付完整快照，零成员是成功空；pending 提供下一检查时刻及截止，不交付部分名单。
+    complete 才交付完整快照，零成员是成功空；pending 提供下一检查时刻及发布截止 cutoff，不交付部分名单。
     received_at 保留来源实际观测或生效时点；可重试错误在 problem 中说明，终止失败抛 Rejected。
     """
 
     plugin_id: str
     strategy_id: str
     trading_date: date
-    status: Literal["ready", "pending"]
+    status: Literal["complete", "pending"]
     members: tuple[Security, ...]
     received_at: datetime
-    deadline: datetime | None = None
+    cutoff: datetime | None = None
     next_check_at: datetime | None = None
     snapshot_id: str | None = None
     problem: Problem | None = None

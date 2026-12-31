@@ -126,7 +126,7 @@ export type SavedRevision = Omit<S["SavedRevision"], "graph"> & { graph: Revisio
 export type DryRunSourceKind = S["DryRunSourceKind"];
 export type DryRunStatus = S["DryRunStatus"];
 export type DryRunEventSample = S["DryRunEventSample"];
-export type DryRunEventSampleInput = S["DryRunEventSampleInput"];
+export type DryRunEventInput = S["DryRunEventInput"];
 export type EventSamplesResponse = S["EventSamplesResponse"];
 export type DryRunPortMembers = S["DryRunPortMembers"];
 export type DryRunPreviewSkip = S["DryRunPreviewSkip"];
@@ -137,7 +137,7 @@ export type DryRunResetResult = S["DryRunResetResult"];
 export type BacktestMatchingMode = S["BacktestMatchingMode"];
 export type BacktestFineFallback = S["BacktestFineFallback"];
 export type BacktestSlippageMode = S["BacktestSlippageMode"];
-export type BacktestApproximations = S["BacktestApproximations"];
+export type HistoricalApproximations = S["HistoricalApproximations"];
 export type BacktestMatchingConfig = S["BacktestMatchingConfig-Output"];
 export type BacktestMatchingConfigInput = S["BacktestMatchingConfig-Input"];
 export type BacktestUnitOverride = S["BacktestUnitOverride"];
@@ -220,7 +220,6 @@ export type Definition = S["Definition"];
 export type DefinitionInput = S["Definition"];
 export type FormulaInputRequirement = S["FormulaInputRequirement"];
 export type FormulaValidation = S["FormulaValidation"];
-export type Preset = S["Preset"];
 export type Reference = S["Reference"];
 export type InputSpec = S["InputSpec"];
 export type InputPeriod = InputSpec["period"];
@@ -286,8 +285,8 @@ export type MemberTrace = S["MemberTrace"];
 export type MemberTraceHop = S["MemberTraceHop"];
 export type RouteStopReason = NonNullable<Member["stop_reason"]>;
 export type FormulaSnapshot = S["FormulaSnapshot"];
-export type Evidence = S["OrderEvidence-Output"];
-export type EvidenceInput = S["OrderEvidence-Input"];
+export type Evidence = S["TerminalOrderEvidence-Output"];
+export type EvidenceInput = S["TerminalOrderEvidence-Input"];
 
 export interface Page<T> {
   items: T[];
@@ -422,20 +421,8 @@ export const api = {
     openapiCall("POST", "/api/workbench/formulas/{formula_id}/archive", { path: { formula_id: id } }),
   references: (id: string, q: OperationQuery<"formula_references">, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/formulas/{formula_id}/references", { path: { formula_id: id }, query: q, signal }),
-  presets: (id: string, q: Paging, signal?: AbortSignal) =>
-    openapiCall("GET", "/api/workbench/formulas/{formula_id}/presets", { path: { formula_id: id }, query: q, signal }),
-  savePreset: (p: Preset) =>
-    openapiCall("PUT", "/api/workbench/formulas/{formula_id}/presets/{preset_id}", {
-      path: { formula_id: p.formula_id, preset_id: p.preset_id },
-      body: p,
-    }),
-  deletePreset: (formulaId: string, presetId: string) =>
-    openapiCall("DELETE", "/api/workbench/formulas/{formula_id}/presets/{preset_id}", {
-      path: { formula_id: formulaId, preset_id: presetId },
-    }),
 
   fieldCatalog: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/field-catalog", { signal }),
-  nodeTypes: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/node-types", { signal }),
   strategies: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/strategies", { signal }),
   todayAdvice: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/advice/today", { signal }),
   createWorkflow: (name: string) => openapiCall("POST", "/api/workbench/workflows", { body: { name } }),
@@ -532,7 +519,6 @@ export const api = {
   previewBacktestConfig: (body: BacktestPreviewRequest, signal?: AbortSignal) =>
     openapiCall("POST", "/api/workbench/backtests/preview", {
       body: {
-        workflow_ids: body.workflow_ids ?? [],
         workflows: body.workflows ?? [],
       },
       signal,
@@ -544,7 +530,6 @@ export const api = {
       body: {
         name: body.name ?? null,
         notes: body.notes ?? "",
-        workflow_ids: body.workflow_ids ?? [],
         workflows: body.workflows ?? [],
         start_date: body.start_date,
         end_date: body.end_date,

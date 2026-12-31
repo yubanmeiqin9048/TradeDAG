@@ -42,7 +42,6 @@ from ..fields import (
     BUILTIN_EXPRESSION_FIELD_MAP,
     DEFAULT_EXPRESSION_INPUT_SPEC,
     LIVE_QUOTE_FIELDS,
-    MARKET_FIELDS_BY_NAME,
     MEMBER_EVAL_ERROR_CODES,
     UNIT_SCOPED_NAMESPACES,
     evaluate_field_ref,
@@ -650,7 +649,6 @@ def collapse_by_security(members: Iterable[Member]) -> tuple[Member, ...]:
                 unit_ids=passing_units,
                 shares=sum(h.shares for h in holdings) if holdings else None,
                 source_ids=tuple(sorted({s for item in items for s in item.source_ids})),
-                outputs={k: v for item in items for k, v in item.outputs.items()},
                 trade_restricted=all(item.trade_restricted for item in items),
                 problem=replace(first.problem, subject=sec) if first.problem is not None else None,
             )
@@ -717,16 +715,8 @@ def value_spec_is_realtime(
     if isinstance(spec, ConstantValue):
         return False
     if isinstance(spec, FieldRefValue):
-        if spec.namespace == "market":
-            if spec.field in LIVE_QUOTE_FIELDS:
-                return True
-            market_spec = MARKET_FIELDS_BY_NAME.get(spec.field)
-            if (
-                market_spec is not None
-                and market_spec.history_field is not None
-                and (spec.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC).include_in_progress
-            ):
-                return True
+        if spec.namespace == "market" and spec.field in LIVE_QUOTE_FIELDS:
+            return True
         if spec.fallback is not None:
             return value_spec_is_realtime(spec.fallback, snapshots, formulas, computed_names)
         return False
@@ -1021,8 +1011,8 @@ class BatchEvaluator:
             raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
         wait_deadline = self.evidence.deadline
         wait_reason = self.evidence.deadline_reason
-        if result.deadline is not None and result.deadline < wait_deadline:
-            wait_deadline = result.deadline
+        if result.cutoff is not None and result.cutoff < wait_deadline:
+            wait_deadline = result.cutoff
             wait_reason = "仓位建议发布截止"
         if self.env.clock.now() >= wait_deadline or result.received_at >= wait_deadline:
             raise Rejected(Problem("timeout", f"仓位建议响应晚于{wait_reason}", node_id=self.node_id))
@@ -1467,11 +1457,7 @@ class BatchEvaluator:
                     assert isinstance(val, bool)
                     outcomes[sub] = LeafResult(resolved, value=val)
                 else:
-                    next_outputs = m.outputs.copy()
-                    snap_outputs = dict(next_outputs.get(snap.snapshot_id, {}))
-                    snap_outputs[output] = float(val)
-                    next_outputs[snap.snapshot_id] = snap_outputs
-                    outcomes[sub] = LeafResult(replace(resolved, outputs=next_outputs), value=float(val))
+                    outcomes[sub] = LeafResult(resolved, value=float(val))
                 continue
             key = self._value_cache_key(eval_snap, output, sub, i)
             try:
@@ -1480,12 +1466,7 @@ class BatchEvaluator:
                     outcomes[sub] = LeafResult(resolved, value=cached_sig)
                 else:
                     out_map = self._cached_outputs(eval_snap, sub, i, ((output, key),))
-                    num = float(out_map[output])
-                    next_outputs = m.outputs.copy()
-                    snap_outputs = dict(next_outputs.get(snap.snapshot_id, {}))
-                    snap_outputs[output] = num
-                    next_outputs[snap.snapshot_id] = snap_outputs
-                    outcomes[sub] = LeafResult(replace(resolved, outputs=next_outputs), value=num)
+                    outcomes[sub] = LeafResult(resolved, value=float(out_map[output]))
             except Rejected as exc:
                 outcomes[sub] = LeafResult(resolved, problem=self._classify_eval_error(snap, sub, exc, output))
         return outcomes
@@ -1583,9 +1564,7 @@ class BatchEvaluator:
             except Rejected as exc:
                 outcomes[sub] = (resolved, None, self._classify_eval_error(snap, sub, exc))
                 continue
-            next_outputs = m.outputs.copy()
-            next_outputs[snap.snapshot_id] = computed_map
-            outcomes[sub] = (replace(resolved, outputs=next_outputs), computed_map, None)
+            outcomes[sub] = (resolved, computed_map, None)
         return outcomes
 
     def finalize_evidence(self, valid_subjects: Iterable[Subject]) -> None:

@@ -34,7 +34,7 @@ def _build_workflow_setup(
         Strategy("niulai", k, k) for k in ["first", "a", "b", "s", "wait", "once", "late", "fast", "slow", "observer"]
     )
     sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
-        p, s, d, "ready", (), clock.now(), deadline, snapshot_id=f"source-{p}-{s}"
+        p, s, d, "complete", (), clock.now(), deadline, snapshot_id=f"source-{p}-{s}"
     )
     market.trading_day.return_value = "open"
     market.cached_name.return_value = None

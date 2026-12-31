@@ -61,6 +61,7 @@ def test_field_catalog_exports_complete_language_rules_and_registry() -> None:
     assert {item["name"] for item in language["functions"]} == set(ARITY)
     assert set(language["series_functions"]) == set(SERIES_FUNCTIONS)
     assert language["keywords"]
+    assert len(language["snippets"]) == 12
     assert tuple(payload["change_topics"]) == CHANGE_TOPICS
     assert payload["security_rules"] == security_rules_catalog()
     assert payload["trade_rules"] == trade_rules_catalog()
@@ -167,7 +168,7 @@ def test_inspect_endpoint_collects_multiple_issues_and_warnings(tmp_path: Path) 
                                             "left": {
                                                 "kind": "field",
                                                 "namespace": "market",
-                                                "field": "change_pct",
+                                                "field": "change_rate",
                                                 "unit_scope": "current",
                                             },
                                             "comparison": {
@@ -192,7 +193,7 @@ def test_inspect_endpoint_collects_multiple_issues_and_warnings(tmp_path: Path) 
                                             "left": {
                                                 "kind": "field",
                                                 "namespace": "market",
-                                                "field": "change_pct",
+                                                "field": "change_rate",
                                                 "unit_scope": "current",
                                             },
                                             "comparison": {

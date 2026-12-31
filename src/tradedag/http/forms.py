@@ -14,7 +14,6 @@ from tradedag_sdk.types import PositionKey, Problem, Security, Subject
 
 from tradedag.advice.models import AdviceCapabilityStatus
 from tradedag.backtest.models import (
-    BacktestApproximations,
     BacktestMatchingConfig,
     BacktestUnitOverride,
     BacktestWorkflowSelection,
@@ -31,12 +30,11 @@ from tradedag.formula.models import (
     ValueSpec,
     ValueUnit,
 )
-from tradedag.kernel.types import ChangeTopic, Form
+from tradedag.kernel.types import ChangeTopic, Form, HistoricalApproximations
 from tradedag.trading.models import (
     BuySizingMode,
     FeeRule,
     Order,
-    OrderEventFacts,
     OverviewDailyPnl,
     OverviewDetailTotals,
     OverviewDistributions,
@@ -55,6 +53,7 @@ from tradedag.trading.models import (
     TradingEnvironment,
     Unit,
 )
+from tradedag.workflow.environments.dry_run import DryRunEventInput
 from tradedag.workflow.models import (
     ConfirmationRule,
     DryRunSourceKind,
@@ -64,7 +63,6 @@ from tradedag.workflow.models import (
     NodeConfig,
     PortDescriptor,
     Run,
-    WatchlistEventFacts,
     Workflow,
 )
 
@@ -105,20 +103,6 @@ class SaveDraft(Form):
     graph: Graph = Field(description="待暂存的工作流草稿，允许未完成或未接全连线")
 
 
-class DryRunEventSampleInput(Form):
-    """
-    试运行事件入口所使用的事件样本输入，支持选用真实事件记录或手填样本并显式标识。
-    """
-
-    manual: StrictBool = Field(default=False, description="是否为手填样本；真实记录为 False，手动样本为 True")
-    sample_id: str | None = Field(default=None, description="选用的真实事件样本标识；手填样本可为空")
-    event_time: datetime | None = Field(
-        default=None, description="原始事件发生时刻；缺省时真实样本取记录时刻、手填样本取当前时刻"
-    )
-    watchlist_event: WatchlistEventFacts | None = Field(default=None, description="股票池变化事件样本载荷")
-    order_event: OrderEventFacts | None = Field(default=None, description="委托成交或终结事件样本载荷")
-
-
 class DryRunRequest(Form):
     """
     工作流试运行请求：支持整图、单入口或局部运行到指定节点，支持草稿或正式修订来源。
@@ -135,11 +119,11 @@ class DryRunRequest(Form):
         default=None,
         description="局部试运行目标节点标识；仅校验目标及其全部上游依赖（含汇合必需输入）",
     )
-    event_sample: DryRunEventSampleInput | None = Field(
+    event_sample: DryRunEventInput | None = Field(
         default=None,
         description="单入口事件试运行样本；省略时默认取最近一条匹配真实记录",
     )
-    event_samples: dict[str, DryRunEventSampleInput] = Field(
+    event_samples: dict[str, DryRunEventInput] = Field(
         default_factory=dict,
         description="全部入口预览时按入口标识提供的事件样本映射",
     )
@@ -188,8 +172,8 @@ class CanvasReplayRequest(Form):
         default_factory=BacktestMatchingConfig,
         description="回测撮合模式、缺分笔策略、滑点与成交量参与比例上限配置",
     )
-    approximations: BacktestApproximations = Field(
-        default_factory=BacktestApproximations,
+    approximations: HistoricalApproximations = Field(
+        default_factory=HistoricalApproximations,
         description="历史近似开关（盘口档位定价近似默认开启，静态属性与非时点选股目录近似默认关闭）",
     )
 
@@ -210,13 +194,9 @@ class BacktestPreviewRequest(Form):
     新建正式回测前提取多工作流关联回测单元与手动触发入口的预览请求。
     """
 
-    workflow_ids: tuple[str, ...] = Field(
-        default=(),
-        description="选定的已保存交易工作流标识列表（默认取各自最新已保存修订）",
-    )
     workflows: tuple[BacktestWorkflowSelection, ...] = Field(
-        default=(),
-        description="可选按工作流显式指定修订版本的选择列表；与 workflow_ids 合并去重",
+        min_length=1,
+        description="选定的 1..N 张已保存交易工作流及其可选固定修订选择列表",
     )
 
 
@@ -227,13 +207,9 @@ class CreateBacktestRequest(Form):
 
     name: str | None = Field(default=None, description="可选回测报告名称；省略时按工作流名称与日期区间自动生成")
     notes: str = Field(default="", description="可选回测报告备注说明")
-    workflow_ids: tuple[str, ...] = Field(
-        default=(),
-        description="选定的 1..N 张已保存交易工作流标识列表",
-    )
     workflows: tuple[BacktestWorkflowSelection, ...] = Field(
-        default=(),
-        description="可选按工作流显式指定修订版本的选择列表；与 workflow_ids 合并去重",
+        min_length=1,
+        description="选定的 1..N 张已保存交易工作流及其可选固定修订选择列表",
     )
     start_date: date = Field(description="回测起始自然日（含）")
     end_date: date = Field(description="回测结束自然日（含，不得晚于当前自然日）")
@@ -253,8 +229,8 @@ class CreateBacktestRequest(Form):
         default_factory=BacktestMatchingConfig,
         description="回测撮合模式、缺分笔降级策略、滑点与成交量参与比例上限配置",
     )
-    approximations: BacktestApproximations = Field(
-        default_factory=BacktestApproximations,
+    approximations: HistoricalApproximations = Field(
+        default_factory=HistoricalApproximations,
         description="三项显式历史近似开关",
     )
     retain_all_node_traces: bool = Field(
@@ -471,6 +447,18 @@ class FormulaKeywordItem(Form):
     summary: str = Field(description="关键字中文说明")
 
 
+class LanguageSnippetSpec(Form):
+    """
+    公式语言即时行情与证券资料编码补全条目（覆盖 DYNAINFO 与 FINANCE 编码）。
+    """
+
+    token: str = Field(description="可直接插入公式编辑器的代码片段，如 DYNAINFO(8)")
+    group: str = Field(description="补全分组名称，如 即时行情 或 证券资料")
+    label: str = Field(description="中文业务名称")
+    description: str = Field(description="字段口径与单位说明")
+    keywords: tuple[str, ...] = Field(default=(), description="用于中文业务补全检索的扩展关键词")
+
+
 class FormulaLanguageCatalog(Form):
     """
     公式语言内置符号、函数签名、序列函数及编码目录。
@@ -490,6 +478,10 @@ class FormulaLanguageCatalog(Form):
     functions: tuple[FormulaFunctionItem, ...] = Field(description="全部内置函数签名与说明")
     fields: tuple[FormulaFieldItem, ...] = Field(description="全部内置字段定义与说明")
     keywords: tuple[FormulaKeywordItem, ...] = Field(description="逻辑关键字列表")
+    snippets: tuple[LanguageSnippetSpec, ...] = Field(
+        default=(),
+        description="公式语言 DYNAINFO 与 FINANCE 编码补全目录",
+    )
 
 
 class ReferenceIndexItem(Form):
@@ -596,10 +588,8 @@ class BatchTrialRequest(Form):
     mode: Literal["security", "holding", "collection"] = Field(
         description="试算范围：security 单股、holding 单份持仓、collection 当前集合"
     )
-    security: Security | None = Field(default=None, description="单股试算目标证券或参考指数")
-    position: PositionKey | None = Field(default=None, description="单份持仓试算目标（交易单元 + 证券）")
-    securities: tuple[Security, ...] = Field(default=(), description="集合试算显式指定的证券列表")
-    positions: tuple[PositionKey, ...] = Field(default=(), description="集合试算显式指定的持仓列表")
+    securities: tuple[Security, ...] = Field(default=(), description="试算指定的证券列表")
+    positions: tuple[PositionKey, ...] = Field(default=(), description="试算指定的持仓列表")
     workflow_id: str | None = Field(default=None, description="可选草稿所属工作流身份")
     graph: Graph | None = Field(default=None, description="可选工作流草稿图，用于按只读方式提取节点当前输入集合")
     node_id: str | None = Field(default=None, description="草稿中待试算的目标节点身份")
@@ -672,7 +662,7 @@ class TodayPositionAdvice(Form):
     available_at: datetime | None = Field(default=None, description="外部建议生效可见时刻")
     received_at: datetime | None = Field(default=None, description="最近一次外部观测完成时刻")
     next_check_at: datetime | None = Field(default=None, description="等待发布时的建议下次检查时刻")
-    deadline: datetime | None = Field(default=None, description="本次或来源声明的读取截止时刻")
+    cutoff: datetime | None = Field(default=None, description="本次或来源声明的读取截止时刻")
     problem: Problem | None = Field(default=None, description="等待重试或失败时的脱敏原因说明")
 
 
@@ -814,7 +804,6 @@ __all__ = [
     "CreateBacktestRequest",
     "CreateUnit",
     "CurrentCycle",
-    "DryRunEventSampleInput",
     "DryRunRequest",
     "DryRunResetRequest",
     "FieldCatalogGroups",
@@ -826,6 +815,7 @@ __all__ = [
     "FormulaLanguageCatalog",
     "FormulaValidation",
     "GraphInspection",
+    "LanguageSnippetSpec",
     "Name",
     "NodeTemplatesCatalog",
     "NodeType",

@@ -224,7 +224,7 @@ def _permit_intent(
         PositionKey(unit_id, Security("SH", code)),
         side,
         sizing,
-        TradeRule(priority, Pricing("ask", 1)),
+        TradeRule(priority, Pricing("counterparty", 1)),
         clock.at + timedelta(minutes=3),
     )
 
@@ -525,7 +525,7 @@ def test_account_service_saved_only_reads_projection_blockers_and_own_reservatio
         300,
         D(6),
         rule,
-        TradeRule(1, Pricing("fixed", price=D(10))),
+        TradeRule(1, Pricing("value", value=ConstantValue(10.0, "yuan"))),
         (),
         NOW,
         NOW + timedelta(minutes=5),
@@ -543,7 +543,7 @@ def test_account_service_saved_only_reads_projection_blockers_and_own_reservatio
         200,
         D(6),
         rule,
-        TradeRule(1, Pricing("fixed", price=D(10))),
+        TradeRule(1, Pricing("value", value=ConstantValue(10.0, "yuan"))),
         (),
         NOW,
         NOW + timedelta(minutes=5),

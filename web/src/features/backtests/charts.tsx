@@ -5,7 +5,7 @@ import type { BacktestEquityPoint } from "@/shared/api/resources";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { pnlToneClass, shortMonthDay } from "@/shared/lib/backtest-trace";
 import { signedYuan } from "@/shared/lib/decimal";
-import { roundDecimal, signedPercent, yuan } from "@/shared/lib/format";
+import { maxDrawdownPercent, roundDecimal, signedRatioPercent, yuan } from "@/shared/lib/format";
 import { cn } from "@/shared/lib/utils";
 
 const NAV_W = 680;
@@ -153,8 +153,8 @@ export function BacktestNavChart({
           <div className="flex flex-wrap items-center gap-3">
             <span>
               日收益{" "}
-              <b className={cn("font-semibold", pnlToneClass(active.daily_return_pct, "text-muted-foreground"))}>
-                {signedPercent(active.daily_return_pct)}
+              <b className={cn("font-semibold", pnlToneClass(active.daily_return, "text-muted-foreground"))}>
+                {signedRatioPercent(active.daily_return)}
               </b>
             </span>
             <span>
@@ -336,7 +336,7 @@ export function BacktestDrawdownChart({
     () =>
       data.map((pt) => ({
         raw: pt,
-        ddPct: Math.min(0, Number(pt.drawdown_pct) || 0),
+        ddPct: Math.min(0, (Number(pt.drawdown) || 0) * 100),
       })),
     [data],
   );
@@ -379,7 +379,7 @@ export function BacktestDrawdownChart({
   const yTicks = [0, minDd / 2, minDd].filter(
     (val, idx, arr) => arr.findIndex((x) => Math.abs(x - val) < ySpan * 0.15) === idx,
   );
-  const activeDdNonZero = Number(active.drawdown_pct) < 0;
+  const activeDdNonZero = Number(active.drawdown) < 0;
 
   return (
     <div className="flex flex-col">
@@ -389,7 +389,7 @@ export function BacktestDrawdownChart({
           <span>
             当日水下回撤{" "}
             <b className={cn("font-semibold", activeDdNonZero ? "text-loss-fg" : "text-foreground")}>
-              {roundDecimal(active.drawdown_pct, 2)}%
+              {maxDrawdownPercent(active.drawdown, 2)}
             </b>
           </span>
         </div>

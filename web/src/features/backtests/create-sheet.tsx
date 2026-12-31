@@ -5,7 +5,6 @@ import { useMemo, useState } from "react";
 import { allWorkflowsQueryOptions, backtestPreviewQueryOptions } from "@/shared/api/queries";
 import {
   api,
-  type BacktestApproximations,
   type BacktestFineFallback,
   type BacktestMatchingMode,
   type BacktestReportSummary,
@@ -13,6 +12,7 @@ import {
   type BacktestUnitConfig,
   type BacktestUnitOverride,
   type CreateBacktestRequest,
+  type HistoricalApproximations,
 } from "@/shared/api/resources";
 import { useBacktestDates } from "@/shared/hooks/use-backtest-dates";
 import { EnvironmentPill } from "@/shared/components/environment-pill";
@@ -101,7 +101,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
   const [slippageDirty, setSlippageDirty] = useState(false);
   const [volCapPct, setVolCapPct] = useState("25");
 
-  const [approximations, setApproximations] = useState<BacktestApproximations>({
+  const [approximations, setApproximations] = useState<HistoricalApproximations>({
     book_pricing: true,
     static_facts: false,
     non_pit_sources: false,
@@ -308,7 +308,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
     const body: CreateBacktestRequest = {
       ...(name.trim() ? { name: name.trim() } : {}),
       notes: notes.trim(),
-      workflow_ids: selectedWorkflowIds,
+      workflows: selectedWorkflowIds.map((workflow_id) => ({ workflow_id })),
       start_date: startDate,
       end_date: endDate,
       benchmark: resolvedBenchmark,

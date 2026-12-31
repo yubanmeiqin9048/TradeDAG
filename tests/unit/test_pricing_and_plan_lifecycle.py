@@ -25,7 +25,7 @@ def _quote(now: datetime, *, last: D | None = D("10.04"), age_seconds: int = 0) 
         last=last,
         open=D("10.02"),
         previous_close=D("10.00"),
-        change_pct=D("0.40"),
+        change_rate=D("0.0040"),
         bids=tuple(BookLevel(i, D("10.00") - D("0.01") * (i - 1), D(1000)) for i in range(1, 6)),
         asks=tuple(BookLevel(i, D("10.05") + D("0.01") * (i - 1), D(1000)) for i in range(1, 6)),
         book_stamp=book_stamp,
@@ -56,17 +56,17 @@ def _facts(
         ("buy", Pricing("counterparty", rank=2), None, None, D("10.06"), "realtime"),
         ("buy", Pricing("same_side"), None, None, D("10.00"), "realtime"),
         ("sell", Pricing("same_side"), None, None, D("10.05"), "realtime"),
-        ("buy", Pricing("bid", rank=3), None, None, D("9.98"), "realtime"),
-        ("sell", Pricing("ask", rank=4), None, None, D("10.08"), "realtime"),
-        ("buy", Pricing("last"), None, None, D("10.04"), "realtime"),
-        ("buy", Pricing("fixed", price=D("10.12")), None, None, D("10.12"), "frozen"),
-        ("buy", Pricing("previous_close"), None, None, D("10.00"), "frozen"),
-        ("buy", Pricing("open"), None, None, D("10.02"), "frozen"),
-        ("buy", Pricing("upper_limit"), None, None, D("11.00"), "frozen"),
-        ("sell", Pricing("lower_limit"), None, None, D("9.00"), "frozen"),
+        ("buy", Pricing("same_side", rank=3), None, None, D("9.98"), "realtime"),
+        ("sell", Pricing("same_side", rank=4), None, None, D("10.08"), "realtime"),
+        ("buy", Pricing("value", value=FieldRefValue("market", "last")), None, None, D("10.04"), "realtime"),
+        ("buy", Pricing("value", value=ConstantValue(10.12, "yuan")), None, None, D("10.12"), "frozen"),
+        ("buy", Pricing("value", value=FieldRefValue("market", "previous_close")), None, None, D("10.00"), "frozen"),
+        ("buy", Pricing("value", value=FieldRefValue("market", "open")), None, None, D("10.02"), "frozen"),
+        ("buy", Pricing("value", value=FieldRefValue("market", "upper_limit")), None, None, D("11.00"), "frozen"),
+        ("sell", Pricing("value", value=FieldRefValue("market", "lower_limit")), None, None, D("9.00"), "frozen"),
         (
             "buy",
-            Pricing("field", value=FieldRefValue("computed", "target_px")),
+            Pricing("value", value=FieldRefValue("computed", "target_px")),
             D("10.1234"),
             False,
             D("10.12"),
@@ -74,7 +74,7 @@ def _facts(
         ),
         (
             "buy",
-            Pricing("formula", value=FieldRefValue("market", "last")),
+            Pricing("value", value=FieldRefValue("market", "last")),
             D("10.126"),
             True,
             D("10.13"),
@@ -113,8 +113,8 @@ def test_price_at_supports_all_modes_and_source_kinds(
         ("none", D(0), D("10.05")),
         ("amount", D("0.03"), D("10.08")),
         ("amount", D("-0.05"), D("10.00")),
-        ("pct", D("0.02"), D("10.25")),
-        ("pct", D("-0.015"), D("9.90")),
+        ("ratio", D("0.02"), D("10.25")),
+        ("ratio", D("-0.015"), D("9.90")),
     ],
 )
 def test_price_at_applies_amount_and_pct_offsets_with_tick_rounding(
@@ -127,10 +127,65 @@ def test_price_at_applies_amount_and_pct_offsets_with_tick_rounding(
     assert res.price == expected
 
 
+def test_price_at_value_constant_exact_tick_and_last_realtime_freshness() -> None:
+    now = datetime(2026, 11, 23, 10, 30, tzinfo=BEIJING)
+    sec = Security("SH", "600001")
+
+    with pytest.raises(Rejected) as bad_tick:
+        price_at(
+            sec,
+            TradeRule(0, Pricing("value", value=ConstantValue(10.005, "yuan"), offset_mode="none")),
+            _quote(now),
+            _facts(now),
+            now,
+            side="buy",
+        )
+    assert bad_tick.value.problem.code == "invalid"
+
+    rounded = price_at(
+        sec,
+        TradeRule(
+            0,
+            Pricing("value", value=ConstantValue(10.005, "yuan"), offset_mode="amount", offset_value=D("0.01")),
+        ),
+        _quote(now),
+        _facts(now),
+        now,
+        side="buy",
+    )
+    assert rounded.price == D("10.02") and rounded.source_kind == "frozen"
+
+    fresh = price_at(
+        sec,
+        TradeRule(0, Pricing("value", value=FieldRefValue("market", "last"))),
+        _quote(now, age_seconds=5),
+        _facts(now),
+        now,
+        side="buy",
+    )
+    assert fresh.price == D("10.04") and fresh.source_kind == "realtime"
+
+    with pytest.raises(Rejected) as stale_last:
+        price_at(
+            sec,
+            TradeRule(0, Pricing("value", value=FieldRefValue("market", "last"))),
+            _quote(now, age_seconds=6),
+            _facts(now),
+            now,
+            side="buy",
+        )
+    assert stale_last.value.problem.code == "expired"
+
+
 def test_price_at_rejects_offset_breaching_limit_bounds() -> None:
     now = datetime(2026, 11, 23, 10, 30, tzinfo=BEIJING)
     sec = Security("SH", "600001")
-    pricing = Pricing("upper_limit", offset_mode="amount", offset_value=D("0.01"))
+    pricing = Pricing(
+        "value",
+        value=FieldRefValue("market", "upper_limit"),
+        offset_mode="amount",
+        offset_value=D("0.01"),
+    )
     with pytest.raises(Rejected) as exc:
         price_at(sec, TradeRule(0, pricing), _quote(now), _facts(now), now, side="buy")
     assert exc.value.problem.code == "invalid"
@@ -141,7 +196,13 @@ def test_price_at_rejects_offset_breaching_limit_bounds() -> None:
     [
         (
             "buy",
-            Pricing("open", offset_mode="pct", offset_value=D("0.025"), clamp_to_limits=True),
+            Pricing(
+                "value",
+                value=FieldRefValue("market", "open"),
+                offset_mode="ratio",
+                offset_value=D("0.025"),
+                clamp_to_limits=True,
+            ),
             {"open": D("10.80")},
             None,
             D("11.00"),
@@ -155,21 +216,33 @@ def test_price_at_rejects_offset_breaching_limit_bounds() -> None:
         ),
         (
             "sell",
-            Pricing("lower_limit", offset_mode="amount", offset_value=D("-0.05"), clamp_to_limits=True),
+            Pricing(
+                "value",
+                value=FieldRefValue("market", "lower_limit"),
+                offset_mode="amount",
+                offset_value=D("-0.05"),
+                clamp_to_limits=True,
+            ),
             {},
             None,
             D("9.00"),
         ),
         (
             "sell",
-            Pricing("previous_close", offset_mode="amount", offset_value=D("-20.00"), clamp_to_limits=True),
+            Pricing(
+                "value",
+                value=FieldRefValue("market", "previous_close"),
+                offset_mode="amount",
+                offset_value=D("-20.00"),
+                clamp_to_limits=True,
+            ),
             {},
             None,
             D("9.00"),
         ),
         (
             "buy",
-            Pricing("formula", value=FieldRefValue("market", "open"), clamp_to_limits=True),
+            Pricing("value", value=FieldRefValue("market", "open"), clamp_to_limits=True),
             {},
             D("11.50"),
             D("11.00"),
@@ -209,7 +282,7 @@ def test_price_at_clamps_etf_with_milli_tick_and_rejects_missing_limits_or_bad_f
         last=D("4.360"),
         open=D("4.350"),
         previous_close=D("4.000"),
-        change_pct=D("9.00"),
+        change_rate=D("0.0900"),
         bids=(),
         asks=(),
         book_stamp=None,
@@ -231,7 +304,16 @@ def test_price_at_clamps_etf_with_milli_tick_and_rejects_missing_limits_or_bad_f
     )
     res = price_at(
         etf,
-        TradeRule(0, Pricing("open", offset_mode="pct", offset_value=D("0.025"), clamp_to_limits=True)),
+        TradeRule(
+            0,
+            Pricing(
+                "value",
+                value=FieldRefValue("market", "open"),
+                offset_mode="ratio",
+                offset_value=D("0.025"),
+                clamp_to_limits=True,
+            ),
+        ),
         etf_quote,
         etf_facts,
         now,
@@ -244,7 +326,16 @@ def test_price_at_clamps_etf_with_milli_tick_and_rejects_missing_limits_or_bad_f
     with pytest.raises(Rejected) as exc_missing:
         price_at(
             sec,
-            TradeRule(0, Pricing("open", offset_mode="pct", offset_value=D("0.025"), clamp_to_limits=True)),
+            TradeRule(
+                0,
+                Pricing(
+                    "value",
+                    value=FieldRefValue("market", "open"),
+                    offset_mode="ratio",
+                    offset_value=D("0.025"),
+                    clamp_to_limits=True,
+                ),
+            ),
             _quote(now),
             no_limit_facts,
             now,
@@ -255,7 +346,7 @@ def test_price_at_clamps_etf_with_milli_tick_and_rejects_missing_limits_or_bad_f
     with pytest.raises(Rejected) as exc_tick:
         price_at(
             sec,
-            TradeRule(0, Pricing("fixed", price=D("10.005"), clamp_to_limits=True)),
+            TradeRule(0, Pricing("value", value=ConstantValue(10.005, "yuan"), clamp_to_limits=True)),
             _quote(now),
             _facts(now),
             now,
@@ -302,8 +393,9 @@ def test_http_workflow_clamp_to_limits_roundtrip_and_plan_generation(tmp_path) -
                     "rule": {
                         "priority": 0,
                         "pricing": {
-                            "mode": "open",
-                            "offset_mode": "pct",
+                            "mode": "value",
+                            "value": {"kind": "field", "namespace": "market", "field": "open"},
+                            "offset_mode": "ratio",
                             "offset_value": "0.025",
                             "clamp_to_limits": True,
                         },
@@ -319,8 +411,9 @@ def test_http_workflow_clamp_to_limits_roundtrip_and_plan_generation(tmp_path) -
                     "rule": {
                         "priority": 0,
                         "pricing": {
-                            "mode": "open",
-                            "offset_mode": "pct",
+                            "mode": "value",
+                            "value": {"kind": "field", "namespace": "market", "field": "open"},
+                            "offset_mode": "ratio",
                             "offset_value": "0.025",
                             "clamp_to_limits": False,
                         },
@@ -393,7 +486,7 @@ def test_verify_plan_submission_price_manual_keeps_fixed_price_when_book_moves_a
     auto_frozen_plan = replace(
         auto_rt_plan,
         plan_id="p-auto-frozen",
-        rule=TradeRule(0, Pricing("field", value=FieldRefValue("computed", "px")), "auto"),
+        rule=TradeRule(0, Pricing("value", value=FieldRefValue("computed", "px")), "auto"),
         pricing_source_kind="frozen",
         pricing_observed_at=None,
     )
@@ -432,7 +525,7 @@ def test_graph_validates_all_pricing_modes_offsets_and_collects_formula_uses() -
         TradeRule(
             0,
             Pricing(
-                "formula",
+                "value",
                 value=FormulaOutputValue(use, "target"),
                 offset_mode="amount",
                 offset_value=D("0.02"),
@@ -466,9 +559,9 @@ def test_graph_validates_all_pricing_modes_offsets_and_collects_formula_uses() -
                     TradeRule(
                         0,
                         Pricing(
-                            "field",
+                            "value",
                             value=FieldRefValue("computed", "base_px"),
-                            offset_mode="pct",
+                            offset_mode="ratio",
                             offset_value=D("-0.01"),
                         ),
                     ),
@@ -524,7 +617,15 @@ def test_graph_validates_all_pricing_modes_offsets_and_collects_formula_uses() -
                     "fixed",
                     ("u-1",),
                     TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
-                    TradeRule(0, Pricing("last", offset_mode="pct", offset_value=D(-1))),
+                    TradeRule(
+                        0,
+                        Pricing(
+                            "value",
+                            value=FieldRefValue("market", "last"),
+                            offset_mode="ratio",
+                            offset_value=D(-1),
+                        ),
+                    ),
                 ),
             ),
         ),
@@ -755,7 +856,7 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
             "rule": {
                 "priority": 0,
                 "pricing": {
-                    "mode": "field",
+                    "mode": "value",
                     "value": {"kind": "field", "namespace": "computed", "field": "base_px"},
                     "offset_mode": "amount",
                     "offset_value": "0.03",
@@ -772,7 +873,7 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
             "rule": {
                 "priority": 0,
                 "pricing": {
-                    "mode": "formula",
+                    "mode": "value",
                     "value": {
                         "kind": "formula",
                         "output": "target",
@@ -788,7 +889,7 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
                             },
                         },
                     },
-                    "offset_mode": "pct",
+                    "offset_mode": "ratio",
                     "offset_value": "0.02",
                 },
                 "confirmation": "manual",
@@ -803,7 +904,8 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
             "rule": {
                 "priority": 0,
                 "pricing": {
-                    "mode": "last",
+                    "mode": "value",
+                    "value": {"kind": "field", "namespace": "market", "field": "last"},
                     "offset_mode": "amount",
                     "offset_value": "0.02",
                 },
@@ -930,7 +1032,7 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
                     "rule": {
                         "priority": 0,
                         "pricing": {
-                            "mode": "field",
+                            "mode": "value",
                             "value": {"kind": "field", "namespace": "computed", "field": "frozen_px"},
                         },
                         "confirmation": "auto",

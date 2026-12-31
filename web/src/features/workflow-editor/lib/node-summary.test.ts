@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { constantOperand, type DraftNode, type NodeConfig } from "./graph";
+import { constantOperand, fieldRefOperand, type DraftNode, type NodeConfig } from "./graph";
 import { nodeDisplayTitle, nodeSummary, nodeSummaryLines, type SummaryCatalog } from "./node-summary";
 
 const CATALOG: SummaryCatalog = {
@@ -83,7 +83,7 @@ describe("nodeSummary", () => {
       },
       rule: {
         priority: 0,
-        pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+        pricing: { mode: "counterparty", rank: 1, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
         confirmation: "manual",
         shortage_policy: "best_effort",
         opening_auction: false,
@@ -95,7 +95,7 @@ describe("nodeSummary", () => {
     expect(basicText).toContain("买入");
     expect(basicText).toContain("主仓");
     expect(basicText).toContain("买 200 股");
-    expect(basicText).toContain("卖 1 档");
+    expect(basicText).toContain("对手 1 档");
     expect(basicText).toContain("人工确认");
     expect(basicText).not.toContain("优先级");
     expect(basicText).not.toContain("开盘竞价");
@@ -115,7 +115,14 @@ describe("nodeSummary", () => {
       },
       rule: {
         priority: 3,
-        pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "pct", offset_value: "0.02", clamp_to_limits: true },
+        pricing: {
+          mode: "value",
+          rank: null,
+          value: fieldRefOperand("market", "previous_close"),
+          offset_mode: "ratio",
+          offset_value: "0.02",
+          clamp_to_limits: true,
+        },
         confirmation: "auto",
         shortage_policy: "skip",
         opening_auction: true,
@@ -125,7 +132,7 @@ describe("nodeSummary", () => {
     };
     const advText = nodeSummary(advancedBuy, CATALOG);
     expect(advText).toContain("主仓");
-    expect(advText).toContain("有效昨收 +2% 截断");
+    expect(advText).toContain("昨收价 +2% 截断");
     expect(advText).toContain("自动提交");
     expect(advText).toContain("优先级 3");
     expect(advText).toContain("不足跳过");
@@ -147,7 +154,14 @@ describe("nodeSummary", () => {
       },
       rule: {
         priority: 2,
-        pricing: { mode: "fixed", rank: null, price: "12.50", value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+        pricing: {
+          mode: "value",
+          rank: null,
+          value: constantOperand(12.5, "yuan"),
+          offset_mode: "none",
+          offset_value: "0",
+          clamp_to_limits: false,
+        },
         confirmation: "auto",
         shortage_policy: "best_effort",
         opening_auction: false,
@@ -158,7 +172,7 @@ describe("nodeSummary", () => {
     const sellText = nodeSummary(advancedSell, CATALOG);
     expect(sellText).toContain("沿用输入归属");
     expect(sellText).toContain("全部卖出");
-    expect(sellText).toContain("固定 12.50");
+    expect(sellText).toContain("固定 12.5 元");
     expect(sellText).toContain("自动提交");
     expect(sellText).toContain("优先级 2");
     expect(sellText).toContain("收盘竞价");
@@ -178,7 +192,7 @@ describe("nodeSummary", () => {
       },
       rule: {
         priority: 0,
-        pricing: { mode: "counterparty", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+        pricing: { mode: "counterparty", rank: 1, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
         confirmation: "manual",
         shortage_policy: "best_effort",
         opening_auction: false,
@@ -214,7 +228,7 @@ describe("nodeSummary", () => {
   it("交易节点摘要展示多种资金分配方式、调仓方向/阈值与折叠买入上限", () => {
     const baseRule = {
       priority: 0,
-      pricing: { mode: "ask" as const, rank: 1, price: null, value: null, offset_mode: "none" as const, offset_value: "0", clamp_to_limits: false },
+      pricing: { mode: "counterparty" as const, rank: 1, value: null, offset_mode: "none" as const, offset_value: "0", clamp_to_limits: false },
       confirmation: "auto" as const,
       shortage_policy: "best_effort" as const,
       opening_auction: false,
@@ -285,7 +299,7 @@ describe("nodeSummary", () => {
     const ewLines = nodeSummaryLines(ewRebalance, CATALOG);
     expect(ewLines.primary).toContain("本批等权 60%");
     expect(ewLines.secondary).toContain("主仓（实盘）");
-    expect(ewLines.secondary).toContain("卖 1 档");
+    expect(ewLines.secondary).toContain("对手 1 档");
     expect(ewLines.secondary).not.toContain("自动提交");
     expect(ewLines.secondary).not.toContain("人工确认");
   });

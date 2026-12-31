@@ -311,7 +311,7 @@ def test_http_advice_today_unit_limits_dry_run_and_live_workflow(tmp_path: Path)
                         "rule": {
                             "priority": 0,
                             "confirmation": "manual",
-                            "pricing": {"mode": "fixed", "price": "10.00"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
                         },
                     },
                 },
@@ -563,7 +563,7 @@ def test_backtest_position_limit_inherits_base_and_wakes_on_pit_advice(tmp_path:
                         "fixed",
                         (uid,),
                         TradeSizing("equal_budget", ConstantValue(1.0, "percent")),
-                        TradeRule(0, Pricing("fixed", price=Decimal("10.00")), confirmation="auto"),
+                        TradeRule(0, Pricing("value", value=ConstantValue(10.0, "yuan")), confirmation="auto"),
                     ),
                 ),
                 Node(

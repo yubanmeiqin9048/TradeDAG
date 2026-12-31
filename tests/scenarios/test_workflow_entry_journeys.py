@@ -22,7 +22,11 @@ def trade(
     *,
     shares: int = 200,
 ) -> dict[str, Any]:
-    rule = {"priority": priority, "confirmation": confirmation, "pricing": {"mode": "fixed", "price": "10"}}
+    rule = {
+        "priority": priority,
+        "confirmation": confirmation,
+        "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
+    }
     if not unit:
         return {
             "kind": "trade",
@@ -280,7 +284,7 @@ def test_formula_save_fixes_all_current_entries_and_preserves_old_run_and_plan(t
         use = s.formula("1")
         sort = {
             "kind": "sort",
-            "method": "single",
+            "method": "lexicographic",
             "terms": [
                 {"value": {"kind": "formula", "use": use, "output": "值"}, "direction": "descending", "weight": 1}
             ],
@@ -795,7 +799,7 @@ def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(t
     scene.auction_codes = ["000002", "600000"]
     scene.window.holdings = (position_fact("000001", "SZ", "200", "200"),)
     with scene.open() as s:
-        raw_node_types = s.call("GET", "node-types")
+        raw_node_types = s.call("GET", "field-catalog")["node_types"]
         node_types = {item["kind"]: item for item in raw_node_types}
         assert len(raw_node_types) == len(node_types)
         assert [p["port_id"] for p in node_types["trigger"]["ports"]] == ["start"]
@@ -829,7 +833,7 @@ def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(t
                     "sort",
                     {
                         "kind": "sort",
-                        "method": "single",
+                        "method": "lexicographic",
                         "terms": [
                             {
                                 "value": {"kind": "formula", "use": use, "output": "值"},
@@ -1068,7 +1072,7 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
                         "sort",
                         {
                             "kind": "sort",
-                            "method": "single",
+                            "method": "lexicographic",
                             "terms": [
                                 {
                                     "value": {"kind": "formula", "use": held_use, "output": "值"},
@@ -1746,7 +1750,12 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                                     "value": {"kind": "formula", "use": last_use, "output": "值"},
                                     "direction": "descending",
                                     "weight": 1,
-                                }
+                                },
+                                {
+                                    "value": {"kind": "field", "namespace": "market", "field": "open"},
+                                    "direction": "ascending",
+                                    "weight": 1,
+                                },
                             ],
                         },
                     ),
@@ -1780,7 +1789,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                         "sort1",
                         {
                             "kind": "sort",
-                            "method": "single",
+                            "method": "lexicographic",
                             "terms": [
                                 {
                                     "value": {"kind": "formula", "use": last_use, "output": "值"},
@@ -1841,7 +1850,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                     "sort1",
                     {
                         "kind": "sort",
-                        "method": "single",
+                        "method": "lexicographic",
                         "terms": [
                             {
                                 "value": {"kind": "formula", "use": sort_use, "output": "值"},
@@ -1896,7 +1905,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                         "sort2",
                         {
                             "kind": "sort",
-                            "method": "single",
+                            "method": "lexicographic",
                             "terms": [
                                 {
                                     "value": {"kind": "formula", "use": sort_use, "output": "值"},

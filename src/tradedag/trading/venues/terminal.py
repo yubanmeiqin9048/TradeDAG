@@ -36,7 +36,7 @@ from tradedag_sdk.terminal import (
     FillEvidence as TerminalFillEvidence,
 )
 from tradedag_sdk.terminal import (
-    OrderEvidence as TerminalOrderEvidence,
+    OrderEvidence as SdkOrderEvidence,
 )
 from tradedag_sdk.types import BEIJING, Clock, Problem, Rejected, Security
 from tradedag_sdk.types import Side as HostSide
@@ -54,9 +54,9 @@ from tradedag.trading.models import (
     ExternalFill,
     Fill,
     Order,
-    OrderEvidence,
     OrderOrigin,
     Plan,
+    TerminalOrderEvidence,
 )
 from tradedag.trading.rules import phase_end
 from tradedag.trading.venues import TerminalDispatchHooks
@@ -98,7 +98,7 @@ class TerminalOriginStore(Protocol):
 
     def get_order_origin(self, tx: ReadTx, order_id: str) -> OrderOrigin: ...
 
-    def list_evidence(self, tx: ReadTx, *, order_id: str | None = None) -> tuple[OrderEvidence, ...]: ...
+    def list_evidence(self, tx: ReadTx, *, order_id: str | None = None) -> tuple[TerminalOrderEvidence, ...]: ...
 
 
 class _PermitDenied(RuntimeError):
@@ -692,7 +692,7 @@ class ReconciliationCapture:
     account_error: Rejected | None = None
 
 
-def _to_captured_order(order: TerminalOrderEvidence) -> CapturedOrder:
+def _to_captured_order(order: SdkOrderEvidence) -> CapturedOrder:
     return CapturedOrder(
         reference=order.reference,
         security=order.security,
@@ -1086,7 +1086,7 @@ class WorkbenchTerminal:
         return not (frozen_cash_exceeds or frozen_shares_exceed)
 
     @staticmethod
-    def _matches(order: TerminalOrderEvidence | CapturedOrder, plan: Plan) -> bool:
+    def _matches(order: SdkOrderEvidence | CapturedOrder, plan: Plan) -> bool:
         return (
             order.security.market,
             order.security.code,
@@ -1101,7 +1101,7 @@ class WorkbenchTerminal:
             record = self._origin_store.get_order_origin(tx, order.order_id)
             return record.plan, record.trading_date
 
-    def _validate_amounts(self, plan: Plan, proof: OrderEvidence, order: Order) -> None:
+    def _validate_amounts(self, plan: Plan, proof: TerminalOrderEvidence, order: Order) -> None:
         history = ()
         if order.filled_shares and proof.cumulative_amount is not None:
             with self.uow.read() as tx:
@@ -1119,10 +1119,10 @@ class WorkbenchTerminal:
             plan.shares,
         )
 
-    def _e(self, oid: str, day: date, ext: str | None, fact: Fact, source: str) -> OrderEvidence:
-        return OrderEvidence(uuid4().hex, oid, ext, self.clock.now(), day, source, fact, None, None, ())
+    def _e(self, oid: str, day: date, ext: str | None, fact: Fact, source: str) -> TerminalOrderEvidence:
+        return TerminalOrderEvidence(uuid4().hex, oid, ext, self.clock.now(), day, source, fact, None, None, ())
 
-    def _send_evidence(self, oid: str, day: date, proof: SendEvidence) -> OrderEvidence:
+    def _send_evidence(self, oid: str, day: date, proof: SendEvidence) -> TerminalOrderEvidence:
         ref = proof.reference
         if ref is not None and (ref.account_id != self._session().account_id or ref.order_date != day):
             return self._e(oid, day, None, "unknown", "插件回报账户或原委托日不一致")
@@ -1139,7 +1139,7 @@ class WorkbenchTerminal:
         deadline: datetime,
         *,
         hooks: TerminalDispatchHooks | None = None,
-    ) -> OrderEvidence:
+    ) -> TerminalOrderEvidence:
         """
         将固定计划转为一次终端请求；发送异常不重试，发送许可与发送点通知通过不可变 hooks 传入。
         """
@@ -1151,7 +1151,7 @@ class WorkbenchTerminal:
         except Rejected:
             return self._e(order_id, day, None, "not_sent", "原账户绑定或发送时段未通过，未发送")
 
-        def send_order() -> OrderEvidence:
+        def send_order() -> TerminalOrderEvidence:
             def permit() -> None:
                 if effective.permit_send is not None:
                     effective.permit_send(order_id, plan)
@@ -1178,7 +1178,7 @@ class WorkbenchTerminal:
         deadline: datetime,
         *,
         hooks: TerminalDispatchHooks | None = None,
-    ) -> OrderEvidence:
+    ) -> TerminalOrderEvidence:
         """
         按本地绑定的原单身份查询；仅返回可关联的终端证据，未能核实则报告原因。
         """
@@ -1291,7 +1291,7 @@ class WorkbenchTerminal:
             fills=tuple(_to_external_fill(f) for f in result.fills),
         )
 
-    def order_evidence_from_activity(self, order: Order, activity: CapturedActivity) -> OrderEvidence:
+    def order_evidence_from_activity(self, order: Order, activity: CapturedActivity) -> TerminalOrderEvidence:
         """
         从已核验的宿主活动切片中提取精确原单证据，不再次读取终端。
         """
@@ -1319,7 +1319,7 @@ class WorkbenchTerminal:
                         occurred_at=fill.occurred_at,
                     )
                 )
-            proof = OrderEvidence(
+            proof = TerminalOrderEvidence(
                 uuid4().hex,
                 order.order_id,
                 ext,
@@ -1362,7 +1362,7 @@ class WorkbenchTerminal:
         late_cancel: SendEvidence,
         *,
         require_match: bool,
-    ) -> OrderEvidence:
+    ) -> TerminalOrderEvidence:
         if ref is None or late_cancel.reference != ref:
             if require_match:
                 raise Rejected(Problem("insufficient_evidence", "迟到撤单回报与原单身份不一致，保留原单与预占"))
@@ -1379,7 +1379,7 @@ class WorkbenchTerminal:
 
     def order_evidence(
         self, order: Order, result: TerminalQueryResult, *, require_match: bool = False
-    ) -> OrderEvidence:
+    ) -> TerminalOrderEvidence:
         """
         将精确匹配的事实转换为原单证据，不再次读取终端；直接查询时报告未匹配或无法核实的原因。
         """
@@ -1438,7 +1438,7 @@ class WorkbenchTerminal:
                     result.late_cancel,
                     terminal_fact=fact in ("filled", "remainder_cancelled", "rejected"),
                 )
-            proof = OrderEvidence(
+            proof = TerminalOrderEvidence(
                 uuid4().hex,
                 order.order_id,
                 ext,
@@ -1468,7 +1468,7 @@ class WorkbenchTerminal:
         deadline: datetime,
         *,
         hooks: TerminalDispatchHooks | None = None,
-    ) -> OrderEvidence:
+    ) -> TerminalOrderEvidence:
         """
         原单与交易时段核验后单次撤单，未知结果保留原委托及预占。
         """

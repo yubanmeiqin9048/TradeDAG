@@ -109,7 +109,7 @@ const GRAPH: Revision["graph"] = {
         },
         rule: {
           priority: 10,
-          pricing: { mode: "fixed", price: "10.00", offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+          pricing: { mode: "value", value: { kind: "constant", value: 10, unit: "yuan" }, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
           confirmation: "manual",
           shortage_policy: "best_effort",
           opening_auction: false,
@@ -244,7 +244,6 @@ it("按代码或简称追踪股票高亮全部多分支路径，并清晰区分�
             matched_port_id: "branch_a",
             stop_reason: null,
             evaluations: [],
-            outputs: {},
             snapshot_ids: ["snap-1"],
             rank: 1,
             score: 95,
@@ -291,7 +290,7 @@ it("按代码或简称追踪股票高亮全部多分支路径，并清晰区分�
                 fee_rule: FEE_RULE,
                 rule: {
                   priority: 10,
-                  pricing: { mode: "fixed", price: "9.70", offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+                  pricing: { mode: "value", value: { kind: "constant", value: 9.7, unit: "yuan" }, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
                   confirmation: "manual",
                   shortage_policy: "best_effort",
                   opening_auction: false,
@@ -467,7 +466,7 @@ it("工作流运行追溯对场内 ETF 入池价、计划限价与在途委托�
     environment: "live",
     rule: {
       priority: 1,
-      pricing: { mode: "fixed", price: "1.23", offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+      pricing: { mode: "value", value: { kind: "constant", value: 1.23, unit: "yuan" }, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
       confirmation: "manual",
       shortage_policy: "best_effort",
       opening_auction: false,
@@ -519,7 +518,6 @@ it("工作流运行追溯对场内 ETF 入池价、计划限价与在途委托�
       {
         subject: etfSecurity,
         source_ids: [],
-        outputs: {},
         evaluations: [],
         score: null,
         rank: null,
@@ -556,7 +554,6 @@ it("工作流运行追溯对场内 ETF 入池价、计划限价与在途委托�
       {
         subject: stockSecurity,
         source_ids: [],
-        outputs: {},
         evaluations: [],
         score: null,
         rank: null,
@@ -628,7 +625,6 @@ it("工作流运行追溯对场内 ETF 入池价、计划限价与在途委托�
             matched_port_id: "out",
             stop_reason: null,
             evaluations: [],
-            outputs: {},
             snapshot_ids: [],
             rank: 1,
             score: null,

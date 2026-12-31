@@ -22,7 +22,7 @@ CENT = Decimal("0.01")
 AUCTION_COLLECT_DELAY = timedelta(seconds=15)
 
 type AuctionSession = Literal["open", "close"]
-type ShortagePolicy = Literal["shrink", "skip"]
+type ShortagePolicy = Literal["best_effort", "skip"]
 type PricingOffsetMode = Literal["none", "amount", "ratio"]
 
 

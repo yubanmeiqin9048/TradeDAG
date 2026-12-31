@@ -11,6 +11,7 @@ from tradedag.formula.models import (
     ConstantValue,
     Definition,
     Dependencies,
+    FieldRefValue,
     FormulaOutputValue,
     FormulaSnapshot,
     FormulaUse,
@@ -24,9 +25,7 @@ from tradedag.workflow.models import (
     Comparison,
     ConditionGroup,
     ConfirmationRule,
-    ConstantOperand,
     Edge,
-    FieldOperand,
     Graph,
     ManualSchedule,
     Node,
@@ -80,7 +79,7 @@ def test_consecutive_count_first_match_rising_edge_and_exclusive_no_fallthrough(
         "r1",
         "连续3次首次",
         ConditionGroup(
-            "all", (CompareCondition(FieldOperand("market", "last"), Comparison("ge", ConstantOperand(10))),)
+            "all", (CompareCondition(FieldRefValue("market", "last"), Comparison("ge", ConstantValue(10))),)
         ),
         confirmation=ConfirmationRule("consecutive_count", count=3),
         pass_mode="first_match",
@@ -88,9 +87,7 @@ def test_consecutive_count_first_match_rising_edge_and_exclusive_no_fallthrough(
     r2_always = RouteRule(
         "r2",
         "兜底高价",
-        ConditionGroup(
-            "all", (CompareCondition(FieldOperand("market", "last"), Comparison("ge", ConstantOperand(5))),)
-        ),
+        ConditionGroup("all", (CompareCondition(FieldRefValue("market", "last"), Comparison("ge", ConstantValue(5))),)),
     )
     g = Graph(
         (
@@ -133,7 +130,7 @@ def test_consecutive_count_first_match_rising_edge_and_exclusive_no_fallthrough(
         "re",
         "严格穿越",
         ConditionGroup(
-            "all", (CompareCondition(FieldOperand("market", "last"), Comparison("ge", ConstantOperand(10))),)
+            "all", (CompareCondition(FieldRefValue("market", "last"), Comparison("ge", ConstantValue(10))),)
         ),
         confirmation=ConfirmationRule("consecutive_count", count=2),
         pass_mode="rising_edge",
@@ -181,14 +178,14 @@ def test_duration_seconds_shared_entries_per_unit_and_interruptions(workflow_set
 
     market.quote_many.side_effect = quote_many
     sources.candidates.side_effect = lambda p, s, day, dl: SourceResult(
-        p, s, day, "ready", tuple(active_list), clock.now(), snapshot_id=f"snap-{clock.now().isoformat()}"
+        p, s, day, "complete", tuple(active_list), clock.now(), snapshot_id=f"snap-{clock.now().isoformat()}"
     )
 
     dur_rule = RouteRule(
         "dur",
         "持续30秒首次",
         ConditionGroup(
-            "all", (CompareCondition(FieldOperand("market", "last"), Comparison("ge", ConstantOperand(10))),)
+            "all", (CompareCondition(FieldRefValue("market", "last"), Comparison("ge", ConstantValue(10))),)
         ),
         confirmation=ConfirmationRule("duration_seconds", seconds=30),
         pass_mode="first_match",
@@ -293,7 +290,7 @@ def test_duration_seconds_shared_entries_per_unit_and_interruptions(workflow_set
         "dur",
         "改阈值",
         ConditionGroup(
-            "all", (CompareCondition(FieldOperand("market", "last"), Comparison("ge", ConstantOperand(11))),)
+            "all", (CompareCondition(FieldRefValue("market", "last"), Comparison("ge", ConstantValue(11))),)
         ),
         confirmation=dur_rule.confirmation,
         pass_mode=dur_rule.pass_mode,
@@ -324,7 +321,7 @@ def test_duration_seconds_shared_entries_per_unit_and_interruptions(workflow_set
         "flat2",
         "连续2次空仓",
         ConditionGroup(
-            "all", (CompareCondition(FieldOperand("position", "shares"), Comparison("eq", ConstantOperand(0))),)
+            "all", (CompareCondition(FieldRefValue("position", "shares"), Comparison("eq", ConstantValue(0))),)
         ),
         confirmation=ConfirmationRule("consecutive_count", count=2),
         pass_mode="first_match",
@@ -366,7 +363,7 @@ def test_duration_seconds_shared_entries_per_unit_and_interruptions(workflow_set
                                     "all",
                                     (
                                         CompareCondition(
-                                            FieldOperand("market", "last"), Comparison("ge", ConstantOperand(10))
+                                            FieldRefValue("market", "last"), Comparison("ge", ConstantValue(10))
                                         ),
                                     ),
                                 ),
@@ -384,7 +381,7 @@ def test_duration_seconds_shared_entries_per_unit_and_interruptions(workflow_set
                         "fixed",
                         ("uA",),
                         TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
-                        TradeRule(0, Pricing("ask", rank=1)),
+                        TradeRule(0, Pricing("counterparty", rank=1)),
                     ),
                 ),
             ),
@@ -425,15 +422,15 @@ def test_late_old_formula_run_does_not_pollute_new_formula_progress(workflow_set
             entered_slow.set()
             if not release_slow.is_set():
                 return SourceResult(p, s, day, "pending", (), clock.now(), next_check_at=clock.now())
-            return SourceResult(p, s, day, "ready", (SEC_A,), clock.now(), snapshot_id="slow-ready")
-        return SourceResult(p, s, day, "ready", (SEC_A,), clock.now(), snapshot_id=f"fast-{clock.now().isoformat()}")
+            return SourceResult(p, s, day, "complete", (SEC_A,), clock.now(), snapshot_id="slow-ready")
+        return SourceResult(p, s, day, "complete", (SEC_A,), clock.now(), snapshot_id=f"fast-{clock.now().isoformat()}")
 
     sources.candidates.side_effect = candidates
 
     rule = RouteRule(
         "hit",
         "连续3次",
-        ConditionGroup("all", (CompareCondition(FormulaOutputValue(use, "v"), Comparison("ge", ConstantOperand(10))),)),
+        ConditionGroup("all", (CompareCondition(FormulaOutputValue(use, "v"), Comparison("ge", ConstantValue(10))),)),
         confirmation=ConfirmationRule("consecutive_count", count=3),
         pass_mode="first_match",
     )
@@ -478,8 +475,8 @@ def test_late_old_formula_run_does_not_pollute_new_formula_progress(workflow_set
             and entered_slow.is_set()
             and clock.now() < datetime(2026, 6, 1, 10, 0, 5, tzinfo=BEIJING)
         ):
-            return SourceResult(p, s, day, "ready", (SEC_A,), clock.now(), snapshot_id=f"fast-{call_idx['n']}")
-        return SourceResult(p, s, day, "ready", (SEC_A,), clock.now(), snapshot_id=f"ready-{call_idx['n']}")
+            return SourceResult(p, s, day, "complete", (SEC_A,), clock.now(), snapshot_id=f"fast-{call_idx['n']}")
+        return SourceResult(p, s, day, "complete", (SEC_A,), clock.now(), snapshot_id=f"ready-{call_idx['n']}")
 
     clock.now.return_value = datetime(2026, 6, 1, 10, 0, 0, tzinfo=BEIJING)
     sources.candidates.side_effect = shared_candidates
@@ -522,14 +519,14 @@ def test_upstream_failure_interrupts_streak_and_busy_retry_consumes_once(workflo
     def candidates(p, s, day, dl):
         if fail_source["fail"]:
             raise Rejected(Problem("read_failed", "来源失败"))
-        return SourceResult(p, s, day, "ready", (SEC_A,), clock.now(), snapshot_id=f"s-{clock.now().isoformat()}")
+        return SourceResult(p, s, day, "complete", (SEC_A,), clock.now(), snapshot_id=f"s-{clock.now().isoformat()}")
 
     sources.candidates.side_effect = candidates
     rule = RouteRule(
         "r2",
         "连续2次首次",
         ConditionGroup(
-            "all", (CompareCondition(FieldOperand("market", "last"), Comparison("ge", ConstantOperand(10))),)
+            "all", (CompareCondition(FieldRefValue("market", "last"), Comparison("ge", ConstantValue(10))),)
         ),
         confirmation=ConfirmationRule("consecutive_count", count=2),
         pass_mode="first_match",
@@ -586,14 +583,14 @@ def test_pausing_one_entry_does_not_interrupt_disjoint_entry_streaks(workflow_se
     clock.now.return_value = datetime(2026, 6, 1, 10, 0, 0, tzinfo=BEIJING)
     market.quote.side_effect = lambda sec, _dl: _quote(sec, clock.now(), Decimal(15))
     sources.candidates.side_effect = lambda p, s, day, _dl: SourceResult(
-        p, s, day, "ready", (SEC_A,), clock.now(), snapshot_id=f"s-{s}-{clock.now().isoformat()}"
+        p, s, day, "complete", (SEC_A,), clock.now(), snapshot_id=f"s-{s}-{clock.now().isoformat()}"
     )
     rule = RouteRule(
         "c2",
         "连续2次",
         ConditionGroup(
             "all",
-            (CompareCondition(FieldOperand("market", "last"), Comparison("ge", ConstantOperand(10))),),
+            (CompareCondition(FieldRefValue("market", "last"), Comparison("ge", ConstantValue(10))),),
         ),
         confirmation=ConfirmationRule("consecutive_count", count=2),
         pass_mode="every_match",
@@ -657,7 +654,7 @@ def test_condition_fingerprint_tracks_nested_formula_uses_and_fallbacks() -> Non
     stat_use = FormulaUse("f_stat", ("v",), {}, INPUT_SPEC)
     outer_use = FormulaUse("f_outer", ("v",), {"p": FormulaOutputValue(inner_use, "v")}, INPUT_SPEC)
 
-    fc = CompareCondition(FormulaOutputValue(outer_use, "v"), Comparison("gt", ConstantOperand(0)))
+    fc = CompareCondition(FormulaOutputValue(outer_use, "v"), Comparison("gt", ConstantValue(0)))
     expr_with_fb = CompareCondition(
         ExpressionValue("close", fallback=FormulaOutputValue(fallback_use, "v")),
         Comparison("gt", SetStatValue("avg", target=FormulaOutputValue(stat_use, "v"))),
@@ -714,7 +711,7 @@ def test_editing_upstream_compute_node_or_its_formula_resets_condition_history(w
         "连续2次",
         ConditionGroup(
             "all",
-            (CompareCondition(FieldOperand("computed", "derived"), Comparison("ge", ConstantOperand(20))),),
+            (CompareCondition(FieldRefValue("computed", "derived"), Comparison("ge", ConstantValue(20))),),
         ),
         confirmation=ConfirmationRule("consecutive_count", count=2),
         pass_mode="every_match",

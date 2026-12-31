@@ -9,40 +9,10 @@ from typing import Any, Literal
 from pydantic import Field, StrictBool, StrictInt, StrictStr
 from tradedag_sdk.terminal import TERMINAL_CAPABILITY_ID
 
-from tradedag.kernel.types import Form, Problem, Rejected
+from tradedag.kernel.types import Form, Problem, Rejected, TerminalCheckView, TerminalSessionStatus
 
 from .manager import CapabilitySpec, PluginManager, PluginOperationOutcome, PluginRecord
 from .packages import LocalInstallPreview, PendingPluginUpgrade, UpgradeNotice
-
-
-class TerminalCheckView(Form):
-    """
-    终端连接过程中的单项检查结果，分别表达人工登录、账户身份核验与完整账户核对状态。
-    """
-
-    state: Literal["verified", "failed", "unverified", "pending"] = Field(
-        description="检查状态：已通过、失败、未核验或待执行"
-    )
-    reason: str | None = Field(default=None, description="脱敏后的检查说明；通过时为空")
-
-
-class TerminalSessionStatus(Form):
-    """
-    终端会话的连接、人工登录、绑定账户核验与完整账户核对状态，供插件页与状态接口统一展示恢复路径。
-    """
-
-    connection_state: Literal["unselected", "unavailable", "offline", "reconnecting", "connected", "blocked"] = Field(
-        description="终端连接状态：未选用、插件不可用、离线等待用户连接、自动重连中、已连接或身份/核对受阻"
-    )
-    login: TerminalCheckView = Field(description="终端运行与人工登录检查结果")
-    identity: TerminalCheckView = Field(description="绑定账户与交易日的身份核验结果")
-    reconciliation: TerminalCheckView = Field(description="完整账户核对（活动、资金、持仓、冻结）结果")
-    orders_blocked: bool = Field(description="当前是否阻止提交新委托；完整核对通过前固定为 true")
-    checked_at: datetime | None = Field(default=None, description="最近一次当前会话核对时间；尚未核对为空")
-    recovery_action: (
-        Literal["select_plugin", "configure_plugin", "check_login", "verify_account", "connect", "reconcile"] | None
-    ) = Field(default=None, description="建议用户执行的下一步恢复操作；已连接且核对通过时为空")
-    recovery_hint: str | None = Field(default=None, description="面向用户的下一步操作提示；正常时为空")
 
 
 class PluginCapabilityView(Form):

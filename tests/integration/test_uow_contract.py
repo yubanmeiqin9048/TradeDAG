@@ -75,7 +75,7 @@ def _sample_plan(plan_id: str) -> Plan:
         shares=100,
         estimated_fee=Decimal("5.00"),
         fee_rule=FeeRule(Decimal("0.001"), Decimal(5), Decimal(0), Decimal(0), Decimal("0.00025"), Decimal(5)),
-        rule=TradeRule(1, Pricing("ask", 1)),
+        rule=TradeRule(1, Pricing("counterparty", 1)),
         input_ids=("q1",),
         generated_at=NOW,
         deadline=NOW + timedelta(minutes=3),
@@ -444,7 +444,7 @@ def test_registry_drives_initialization_and_open_format_verification(tmp_path: P
     for name, sql in (
         ("missing_trigger", "DROP TRIGGER formula_definition_change_insert"),
         ("missing_index", "DROP INDEX ex_one_order"),
-        ("missing_table", "DROP TABLE formula_preset"),
+        ("missing_table", "DROP TABLE formula_definition"),
         ("unexpected_table", "CREATE TABLE stray_table(id TEXT PRIMARY KEY)"),
     ):
         case_dir = tmp_path / name

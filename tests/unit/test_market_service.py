@@ -51,14 +51,14 @@ def _quote(
     evidence = _stamp(clock, source=source)
     book_stamp = _stamp(clock, source=source) if with_book else None
     bids = (BookLevel(1, Decimal("8.4"), Decimal(100)),) if with_book else ()
-    pct = (last / previous_close - 1) * 100 if last is not None and previous_close else None
+    rate = last / previous_close - 1 if last is not None and previous_close else None
     return Quote(
         security=security,
         stamp=evidence,
         last=last,
         open=opening,
         previous_close=previous_close,
-        change_pct=pct,
+        change_rate=rate,
         bids=bids,
         asks=(),
         book_stamp=book_stamp,
@@ -143,7 +143,7 @@ def test_only_uncovered_security_days_are_supplemented_and_checked():
     broken = LimitEvent(STOCK, days[1], "broken", None, 1)
     other = LimitEvent(Security("SH", "600000"), days[3], "sealed")
     original = LimitEvents(_stamp(clock), frozenset({days[2]}), (sealed, broken, other), days)
-    basis = LimitBasis(STOCK, days[3], days[2], Decimal(10), 10, Decimal(11), Decimal(10), False)
+    basis = LimitBasis(STOCK, days[3], days[2], Decimal(10), Decimal("0.10"), Decimal(11), Decimal(10), False)
     supplement = LimitEvent(STOCK, days[3], "unsealed")
     extra = LimitEvents(replace(_stamp(clock), limit_basis=(basis,)), frozenset(), (supplement,))
     reader.closing_limits.return_value = extra
@@ -371,7 +371,7 @@ def test_quote_freshness_fixed_prices_and_pre_open_rule() -> None:
     second = service.quote(STOCK, END)
     assert second.last == Decimal(9)
     assert second.open == Decimal("8.08") and second.previous_close == Decimal(8)
-    assert second.change_pct == Decimal("12.5")
+    assert second.change_rate == Decimal("0.125")
     assert second.stamp != first.stamp
 
 
@@ -435,7 +435,7 @@ def test_dynainfo_trial_preserves_quote_failures_after_cache_reuse(failure: str)
             Mock(),
             clock,
             mode="security",
-            security=STOCK,
+            securities=(STOCK,),
             definition=snapshot.definition,
             use=snapshot.use,
         )
@@ -832,7 +832,7 @@ def test_quote_many_and_facts_many_cache_checks_field_coverage() -> None:
                 last=last_price if "last" in wanted else None,
                 open=Decimal("8.08") if "open" in wanted else None,
                 previous_close=Decimal("8.0") if "previous_close" in wanted else None,
-                change_pct=Decimal(5) if "change_pct" in wanted else None,
+                change_rate=Decimal("0.05") if "change_rate" in wanted else None,
                 bids=(),
                 asks=(),
                 book_stamp=None,
@@ -957,12 +957,12 @@ def test_fixed_previous_close_recomputes_change_pct_and_dynainfo_14() -> None:
 
     clock.at += timedelta(seconds=6)
     reader.quotes_fn = lambda secs, dl, *, fields, stop=None: {
-        sec: replace(_quote(clock, sec, last=Decimal("8.4"), previous_close=Decimal(7)), change_pct=Decimal(20))
+        sec: replace(_quote(clock, sec, last=Decimal("8.4"), previous_close=Decimal(7)), change_rate=Decimal("0.20"))
         for sec in secs
     }
     second = service.quote(STOCK, END)
     assert second.previous_close == Decimal(8)
-    assert second.change_pct == Decimal(5)
+    assert second.change_rate == Decimal("0.05")
 
     snapshot, _ = expression("结果:DYNAINFO(14);")
     formulas = Mock(evaluate=evaluate, dependencies=lambda d, u: dependencies(select(d, u)))
@@ -973,7 +973,7 @@ def test_fixed_previous_close_recomputes_change_pct_and_dynainfo_14() -> None:
         Mock(),
         clock,
         mode="security",
-        security=STOCK,
+        securities=(STOCK,),
         definition=snapshot.definition,
         use=snapshot.use,
     )
@@ -1134,7 +1134,7 @@ def test_quote_orthogonal_merge_and_large_fixed_price_capacity() -> None:
                 last=None,
                 open=None,
                 previous_close=None,
-                change_pct=None,
+                change_rate=None,
                 main_net_inflow=Decimal(123456),
                 flow_stamp=flow_s,
             )

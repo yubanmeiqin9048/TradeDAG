@@ -256,7 +256,7 @@ def _make_market_plugin(capability: MemoryMarketCapability) -> PluginDescriptor:
 
 
 def _make_quote(sec: Security, last: float | None, prev: float = 10.0) -> Quote:
-    pct = (Decimal(str(last)) / Decimal(str(prev)) - 1) * 100 if last is not None else None
+    rate = Decimal(str(last)) / Decimal(str(prev)) - 1 if last is not None else None
     st = Stamp(f"q-{sec.code}", NOW, NOW, NOW.date(), "memory-market")
     return Quote(
         security=sec,
@@ -264,7 +264,7 @@ def _make_quote(sec: Security, last: float | None, prev: float = 10.0) -> Quote:
         last=Decimal(str(last)) if last is not None else None,
         open=Decimal(str(prev)),
         previous_close=Decimal(str(prev)),
-        change_pct=pct,
+        change_rate=rate,
         bids=(BookLevel(1, Decimal(str(last or prev)), Decimal(1000)),),
         asks=(BookLevel(1, Decimal(str(last or prev)), Decimal(1000)),),
         book_stamp=st,
@@ -363,9 +363,9 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path: Pat
             headers={"Origin": "http://127.0.0.1:9001"},
         ) as client,
     ):
-        nt_resp = client.get("/api/workbench/node-types")
+        nt_resp = client.get("/api/workbench/field-catalog")
         assert nt_resp.status_code == 200
-        kinds = {item["kind"]: item["category"] for item in nt_resp.json()}
+        kinds = {item["kind"]: item["category"] for item in nt_resp.json()["node_types"]}
         assert kinds["compute"] == "process"
 
         wf = client.post("/api/workbench/workflows", json={"name": "计算与指数验收"}).json()
@@ -536,22 +536,26 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path: Pat
                                 },
                             },
                             {
-                                "kind": "formula_outputs",
-                                "use": {
-                                    "formula_id": "builtin-price-deviation",
-                                    "outputs": ["偏离率"],
-                                    "parameters": {
-                                        "BASE": {"kind": "field", "namespace": "computed", "field": "五日均线"}
+                                "kind": "field",
+                                "name": "均线偏离",
+                                "value": {
+                                    "kind": "formula",
+                                    "use": {
+                                        "formula_id": "builtin-price-deviation",
+                                        "outputs": ["偏离率"],
+                                        "parameters": {
+                                            "BASE": {"kind": "field", "namespace": "computed", "field": "五日均线"}
+                                        },
+                                        "inputs": {
+                                            "period": "day",
+                                            "adjustment": "none",
+                                            "include_in_progress": False,
+                                            "window": 10,
+                                        },
                                     },
-                                    "inputs": {
-                                        "period": "day",
-                                        "adjustment": "none",
-                                        "include_in_progress": False,
-                                        "window": 10,
-                                    },
+                                    "output": "偏离率",
+                                    "fallback": {"kind": "constant", "value": 0.0},
                                 },
-                                "aliases": {"偏离率": "均线偏离"},
-                                "fallback": {"kind": "constant", "value": 0.0},
                             },
                             {
                                 "kind": "field",
@@ -560,7 +564,7 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path: Pat
                                 "value": {
                                     "kind": "field",
                                     "namespace": "market",
-                                    "field": "change_pct",
+                                    "field": "change_rate",
                                     "security": {"market": "SH", "code": "000300"},
                                 },
                             },
@@ -619,7 +623,7 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path: Pat
                     "enabled": True,
                     "config": {
                         "kind": "sort",
-                        "method": "single",
+                        "method": "lexicographic",
                         "terms": [
                             {
                                 "value": {"kind": "field", "namespace": "computed", "field": "安全现价"},
@@ -700,7 +704,7 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path: Pat
             "/api/workbench/formulas/trial-batch",
             json={
                 "mode": "security",
-                "security": {"market": "SH", "code": "000300"},
+                "securities": [{"market": "SH", "code": "000300"}],
                 "expression": {"kind": "expression", "text": "DYNAINFO(14) * 100%"},
             },
         )
@@ -766,7 +770,7 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path: Pat
             "/api/workbench/formulas/trial-batch",
             json={
                 "mode": "security",
-                "security": {"market": "SH", "code": "600519"},
+                "securities": [{"market": "SH", "code": "600519"}],
                 "expression": {"kind": "expression", "text": "COALESCE(DYNAINFO(7), 10)"},
             },
         )

@@ -25,7 +25,7 @@ def _quote(sec: Security, last: Decimal | None, at: datetime) -> Quote:
         last=last,
         open=last,
         previous_close=last,
-        change_pct=Decimal(0) if last is not None else None,
+        change_rate=Decimal(0) if last is not None else None,
         bids=(),
         asks=(),
         book_stamp=None,

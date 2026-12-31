@@ -529,7 +529,7 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
             sizing: { mode: "all", value: null, direction: "both", min_delta_unit: "amount", scale_with_position_limit: true, reserve_for_remaining_quota: false },
             rule: {
               priority: 0,
-              pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+              pricing: { mode: "value", rank: null, value: { kind: "field", namespace: "market", field: "previous_close", unit_scope: "current" }, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
               confirmation: "manual",
               shortage_policy: "best_effort",
               opening_auction: false,
@@ -1059,7 +1059,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
           name: "",
           config: {
             kind: "sort",
-            method: "single",
+            method: "lexicographic",
             terms: [
               {
                 direction: "descending",
@@ -1130,7 +1130,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
             sizing: { mode: "all", value: null, direction: "both", min_delta_unit: "amount", scale_with_position_limit: true, reserve_for_remaining_quota: false },
             rule: {
               priority: 0,
-              pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+              pricing: { mode: "value", rank: null, value: { kind: "field", namespace: "market", field: "previous_close", unit_scope: "current" }, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
               confirmation: "manual",
               shortage_policy: "best_effort",
               opening_auction: false,
@@ -1447,7 +1447,6 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
     total: 1,
     refreshed_at: "2026-12-05T01:00:00Z",
   });
-  vi.spyOn(api, "presets").mockResolvedValue({ items: [], total: 0, refreshed_at: "2026-12-05T01:00:00Z" });
   vi.spyOn(api, "revisionImpact").mockResolvedValue([]);
 
   let savedRevision: Revision | undefined;
@@ -1499,6 +1498,11 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
                   },
                   "分",
                 ),
+              },
+              {
+                direction: "descending",
+                weight: 1,
+                value: { kind: "field", namespace: "market", field: "last", unit_scope: "current", unit_id: null },
               },
             ],
           },
@@ -1616,7 +1620,7 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
 
   const sortNode = reopened.container.querySelector("[data-canvas-node='n-sort']") as HTMLElement;
   selectNode(sortNode);
-  fireEvent.click(within(await reopened.findByRole("radiogroup", { name: "排序方式" })).getByRole("radio", { name: "同值再比" }));
+  fireEvent.click(within(await reopened.findByRole("radiogroup", { name: "排序方式" })).getByRole("radio", { name: "逐项排序" }));
 
   const issueRegion = await reopened.findByRole("region", { name: "校验问题" });
   expect(issueRegion).toHaveTextContent(/高评分档.*须有本路径可用的排序依据/);

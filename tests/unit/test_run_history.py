@@ -17,7 +17,7 @@ def test_history_keeps_original_revision_formula_and_members_after_reopen(tmp_pa
             "sort",
             {
                 "kind": "sort",
-                "method": "single",
+                "method": "lexicographic",
                 "terms": [
                     {"value": {"kind": "formula", "use": use, "output": "值"}, "direction": "descending", "weight": 1}
                 ],
@@ -88,7 +88,8 @@ def test_history_keeps_original_revision_formula_and_members_after_reopen(tmp_pa
             assert (snapshot["run_id"], snapshot["definition"]["text"]) == (run["run_id"], f"值:{value};")
             port_members = s.call("GET", f"{run_path}/nodes/sort/ports/out/members?offset=1&limit=1")
             assert port_members["total"] == 2
-            assert port_members["items"][0]["outputs"] == {snapshot_id: {"值": value}}
+            assert port_members["items"][0]["score"] == value
+            assert "outputs" not in port_members["items"][0]
 
         missing_port = s.http.get(f"runs/{first_run['run_id']}/nodes/sort/ports/nonexistent")
         assert missing_port.status_code == 404

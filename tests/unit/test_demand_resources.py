@@ -98,7 +98,7 @@ def test_concurrent_fixed_plans_cannot_double_spend_and_reconcile_on_shortfall(t
         plans = scene.competing_plans(unit)
         reconciliations.clear()
         for plan in plans:
-            assert (plan["limit_price"], plan["shares"]) == ("10", 200)
+            assert (Decimal(plan["limit_price"]), plan["shares"]) == (Decimal(10), 200)
         paths = [f"plans/{plan['plan_id']}" for plan in plans]
 
         def confirm(path: str) -> tuple[str, int]:

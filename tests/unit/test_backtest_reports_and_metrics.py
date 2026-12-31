@@ -158,7 +158,7 @@ class _BacktestMarketDouble(MarketCapability):
                 last=px,
                 open=px,
                 previous_close=px,
-                change_pct=Decimal(0),
+                change_rate=Decimal(0),
                 bids=(),
                 asks=(),
                 book_stamp=None,
@@ -647,7 +647,10 @@ def test_multi_workflow_async_backtest_preview_immutability_sse_backup_exclusion
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100}},
                         "rule": {
                             "priority": 10,
-                            "pricing": {"mode": "last"},
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
                             "confirmation": "manual",
                             "shortage_policy": "skip",
                         },
@@ -730,7 +733,10 @@ def test_multi_workflow_async_backtest_preview_immutability_sse_backup_exclusion
                         "sizing": {"mode": "all"},
                         "rule": {
                             "priority": 10,
-                            "pricing": {"mode": "last"},
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
                             "confirmation": "manual",
                             "shortage_policy": "best_effort",
                         },
@@ -753,7 +759,7 @@ def test_multi_workflow_async_backtest_preview_immutability_sse_backup_exclusion
 
         preview_resp = http.post(
             "/api/workbench/backtests/preview",
-            json={"workflow_ids": [wf1_id, wf2_id]},
+            json={"workflows": [{"workflow_id": wf1_id}, {"workflow_id": wf2_id}]},
         )
         assert preview_resp.status_code == 200, preview_resp.text
         preview = preview_resp.json()
@@ -769,7 +775,7 @@ def test_multi_workflow_async_backtest_preview_immutability_sse_backup_exclusion
             json={
                 "name": "双图协同回测V1",
                 "notes": "早盘建仓+午后止盈",
-                "workflow_ids": [wf1_id, wf2_id],
+                "workflows": [{"workflow_id": wf1_id}, {"workflow_id": wf2_id}],
                 "start_date": D1.isoformat(),
                 "end_date": D2.isoformat(),
                 "unit_overrides": {
@@ -906,7 +912,10 @@ def test_async_backtest_cooperative_cancel_and_restart_interrupted_convergence(
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100}},
                         "rule": {
                             "priority": 10,
-                            "pricing": {"mode": "last"},
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
                             "confirmation": "auto",
                             "shortage_policy": "skip",
                         },
@@ -928,7 +937,7 @@ def test_async_backtest_cooperative_cancel_and_restart_interrupted_convergence(
             "/api/workbench/backtests",
             json={
                 "name": "中途取消任务",
-                "workflow_ids": [wf_id],
+                "workflows": [{"workflow_id": wf_id}],
                 "start_date": D1.isoformat(),
                 "end_date": D3.isoformat(),
             },
@@ -948,7 +957,7 @@ def test_async_backtest_cooperative_cancel_and_restart_interrupted_convergence(
         blocked_del = http.delete(f"/api/workbench/backtests/{cancel_id}")
         assert blocked_del.status_code == 409
 
-        task_config = {"workflow_ids": [wf_id], "start_date": D1.isoformat(), "end_date": D3.isoformat()}
+        task_config = {"workflows": [{"workflow_id": wf_id}], "start_date": D1.isoformat(), "end_date": D3.isoformat()}
         second = http.post("/api/workbench/backtests", json={**task_config, "name": "占用另一执行线程"}).json()
         for index in range(4):
             queued = http.post("/api/workbench/backtests", json={**task_config, "name": f"排队取消{index}"}).json()
@@ -984,7 +993,7 @@ def test_async_backtest_cooperative_cancel_and_restart_interrupted_convergence(
             "/api/workbench/backtests",
             json={
                 "name": "模拟崩溃遗留任务",
-                "workflow_ids": [wf_id],
+                "workflows": [{"workflow_id": wf_id}],
                 "start_date": D1.isoformat(),
                 "end_date": D3.isoformat(),
             },
@@ -1151,7 +1160,10 @@ def test_graded_trace_retention_locked_canvas_review_and_ledger_filters(
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100}},
                         "rule": {
                             "priority": 10,
-                            "pricing": {"mode": "last"},
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
                             "confirmation": "auto",
                             "shortage_policy": "skip",
                         },
@@ -1176,7 +1188,7 @@ def test_graded_trace_retention_locked_canvas_review_and_ledger_filters(
             "/api/workbench/backtests",
             json={
                 "name": "默认分级保留报告",
-                "workflow_ids": [wf_id],
+                "workflows": [{"workflow_id": wf_id}],
                 "start_date": D1.isoformat(),
                 "end_date": D3.isoformat(),
                 "retain_all_node_traces": False,
@@ -1186,7 +1198,7 @@ def test_graded_trace_retention_locked_canvas_review_and_ledger_filters(
             "/api/workbench/backtests",
             json={
                 "name": "全量明细保留报告",
-                "workflow_ids": [wf_id],
+                "workflows": [{"workflow_id": wf_id}],
                 "start_date": D1.isoformat(),
                 "end_date": D3.isoformat(),
                 "retain_all_node_traces": True,
@@ -1401,7 +1413,10 @@ def test_canvas_replay_one_click_save_report_promotion_idempotency_and_restart_p
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100}},
                         "rule": {
                             "priority": 10,
-                            "pricing": {"mode": "last"},
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
                             "confirmation": "manual",
                             "shortage_policy": "skip",
                         },
@@ -1642,7 +1657,10 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 500}},
                         "rule": {
                             "priority": 10,
-                            "pricing": {"mode": "last"},
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
                             "confirmation": "auto",
                             "shortage_policy": "skip",
                         },
@@ -1659,7 +1677,10 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 300}},
                         "rule": {
                             "priority": 20,
-                            "pricing": {"mode": "last"},
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
                             "confirmation": "auto",
                             "shortage_policy": "skip",
                         },
@@ -1676,7 +1697,10 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
                         "sizing": {"mode": "all"},
                         "rule": {
                             "priority": 30,
-                            "pricing": {"mode": "last"},
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
                             "confirmation": "auto",
                             "shortage_policy": "best_effort",
                         },
@@ -1724,7 +1748,10 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 10000}},
                         "rule": {
                             "priority": 10,
-                            "pricing": {"mode": "last"},
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
                             "confirmation": "auto",
                             "shortage_policy": "skip",
                         },
@@ -1750,7 +1777,7 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
             "/api/workbench/backtests",
             json={
                 "name": "零滑点标准基准报告",
-                "workflow_ids": [wf_stock_id, wf_etf_id],
+                "workflows": [{"workflow_id": wf_stock_id}, {"workflow_id": wf_etf_id}],
                 "start_date": D1.isoformat(),
                 "end_date": D4.isoformat(),
                 "benchmark": "SH000300",
@@ -1768,7 +1795,7 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
             "/api/workbench/backtests",
             json={
                 "name": "双跳滑点对比报告",
-                "workflow_ids": [wf_stock_id, wf_etf_id],
+                "workflows": [{"workflow_id": wf_stock_id}, {"workflow_id": wf_etf_id}],
                 "start_date": D1.isoformat(),
                 "end_date": D4.isoformat(),
                 "benchmark": "SH000300",
@@ -1787,7 +1814,7 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
             "/api/workbench/backtests",
             json={
                 "name": "精细模式子区间报告",
-                "workflow_ids": [wf_stock_id, wf_etf_id],
+                "workflows": [{"workflow_id": wf_stock_id}, {"workflow_id": wf_etf_id}],
                 "start_date": D2.isoformat(),
                 "end_date": D4.isoformat(),
                 "benchmark": "SH000300",
@@ -1831,6 +1858,20 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
             Decimal("1.020000"),
             Decimal("1.040000"),
         ]
+        assert all("drawdown_pct" not in pt for pt in u1["equity_curve"])
+        assert all("daily_return" in pt and "daily_return_pct" not in pt for pt in u1["equity_curve"])
+        assert Decimal(det1["summary"]["progress"]["progress"]) == Decimal("1.0000")
+        assert "progress_pct" not in det1["summary"]["progress"]
+        for holding in u1["holdings"]:
+            assert "return_rate" in holding and "return_pct" not in holding
+        daily_positions_resp = http.get(f"/api/workbench/backtests/{rep1_id}/positions")
+        assert daily_positions_resp.status_code == 200, daily_positions_resp.text
+        pos_items = daily_positions_resp.json()["items"]
+        assert pos_items
+        for pos in pos_items:
+            assert "return_rate" in pos and "weight" in pos
+            assert "return_pct" not in pos and "weight_pct" not in pos
+            assert Decimal(0) <= Decimal(pos["weight"]) <= Decimal(1)
 
         m1 = u1["metrics"]
         assert Decimal(m1["total_return"]) == Decimal("0.018358")
@@ -1949,7 +1990,7 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
             "/api/workbench/backtests",
             json={
                 "name": "单日零成交边界报告",
-                "workflow_ids": [wf_etf_id],
+                "workflows": [{"workflow_id": wf_etf_id}],
                 "start_date": D1.isoformat(),
                 "end_date": D1.isoformat(),
             },
@@ -1971,11 +2012,11 @@ def test_backtest_diagnostics_aggregation_and_legacy_assumptions_json_compat(tmp
 
     from tradedag.backtest.clock import compile_workflow_schedules
     from tradedag.backtest.models import (
-        BacktestApproximations,
         BacktestAssumptionsSummary,
         BacktestDiagnosticCount,
         BacktestMatchingConfig,
         BacktestUnitConfig,
+        HistoricalApproximations,
         ReplayRoundSummary,
     )
     from tradedag.backtest.runner import (
@@ -2046,7 +2087,7 @@ def test_backtest_diagnostics_aggregation_and_legacy_assumptions_json_compat(tmp
         trading_days=(D1,),
         schedule_plan=compile_workflow_schedules([("wf-diag", graph)]),
         matching=BacktestMatchingConfig(),
-        approximations=BacktestApproximations(),
+        approximations=HistoricalApproximations(),
     )
     real_clock = _BenchClock(datetime(2026, 11, 20, 15, 30, tzinfo=BEIJING))
     market_cap = _BacktestMarketDouble(real_clock)
@@ -2111,7 +2152,6 @@ def test_backtest_diagnostics_aggregation_and_legacy_assumptions_json_compat(tmp
     skipped_member = Member(
         subject=STOCK_SZ,
         source_ids=(),
-        outputs={},
         evaluations=(),
         score=None,
         rank=None,
@@ -2259,9 +2299,9 @@ def test_list_backtests_multi_status_filter_and_pagination(tmp_path: Path) -> No
     from fastapi import FastAPI
 
     from tradedag.backtest.models import (
-        BacktestApproximations,
         BacktestMatchingConfig,
         BacktestTaskStatus,
+        HistoricalApproximations,
         LockedBacktestConfig,
         LockedBacktestWorkflowMeta,
     )
@@ -2273,7 +2313,7 @@ def test_list_backtests_multi_status_filter_and_pagination(tmp_path: Path) -> No
         units=(),
         manual_schedules={},
         matching=BacktestMatchingConfig(),
-        approximations=BacktestApproximations(),
+        approximations=HistoricalApproximations(),
         benchmark_security=BENCH_HS300,
         retain_all_node_traces=False,
     )
@@ -2370,9 +2410,9 @@ def test_list_backtests_multi_status_filter_and_pagination(tmp_path: Path) -> No
 def test_backtest_store_persists_and_reloads_minute_precision_trade_days(tmp_path: Path) -> None:
     from tradedag.backtest._sql import BacktestStore, StoredBenchmark
     from tradedag.backtest.models import (
-        BacktestApproximations,
         BacktestAssumptionsSummary,
         BacktestMatchingConfig,
+        HistoricalApproximations,
         LockedBacktestConfig,
         LockedBacktestWorkflowMeta,
     )
@@ -2385,12 +2425,12 @@ def test_backtest_store_persists_and_reloads_minute_precision_trade_days(tmp_pat
         units=(),
         manual_schedules={},
         matching=BacktestMatchingConfig(matching_mode="fine"),
-        approximations=BacktestApproximations(),
+        approximations=HistoricalApproximations(),
         benchmark_security=BENCH_HS300,
         retain_all_node_traces=False,
     )
     assumptions = BacktestAssumptionsSummary(
-        approximations=BacktestApproximations(),
+        approximations=HistoricalApproximations(),
         minute_precision_trade_days=(D1, D2),
     )
 

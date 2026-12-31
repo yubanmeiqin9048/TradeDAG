@@ -1,5 +1,5 @@
 import { Check, FlaskConical, Play } from "lucide-react";
-import { useEffect, useImperativeHandle, useMemo, useState, type Ref } from "react";
+import { useImperativeHandle, useMemo, useState, type Ref } from "react";
 
 import {
   api,
@@ -7,7 +7,6 @@ import {
   type Definition,
   type FormulaInputRequirement,
   type InputSpec,
-  type Preset,
 } from "@/shared/api/resources";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -78,17 +77,11 @@ export function TrialCard({
   def,
   liveInputRequirement,
   outputIssue,
-  presets,
-  presetsRef,
-  presetFill,
   trialRef,
 }: {
   def: Definition;
   liveInputRequirement?: FormulaInputRequirement;
   outputIssue: string | null;
-  presets: Preset[];
-  presetsRef?: Ref<HTMLDivElement>;
-  presetFill?: { seq: number; values: Record<string, number> };
   trialRef?: Ref<TrialCardHandle>;
 }) {
   useFieldCatalog();
@@ -103,10 +96,6 @@ export function TrialCard({
   const [params, setParams] = useState<Record<string, number>>({});
   const [batchResult, setBatchResult] = useState<BatchTrialResponse | null>(null);
   const batchTrial = useAction(api.trialFormulaBatch);
-
-  useEffect(() => {
-    if (presetFill) setParams(presetFill.values);
-  }, [presetFill]);
 
   const allOutputNames = def.outputs.map((o) => o.name).filter((n) => n.trim() !== "");
   const activeOutputs = useMemo(() => {
@@ -167,10 +156,16 @@ export function TrialCard({
     const usePayload = { formula_id: def.formula_id, outputs: activeOutputs, parameters, inputs: effectiveInputs };
     const r = await batchTrial.run({
       mode: trialMode,
-      security: trialMode === "security" ? { market, code } : null,
-      position: trialMode === "holding" ? { unit_id: unitId.trim(), security: { market, code } } : null,
-      securities: trialMode === "collection" ? parsedCollection : [],
-      positions: [],
+      securities:
+        trialMode === "collection"
+          ? parsedCollection
+          : trialMode === "security"
+            ? [{ market, code }]
+            : [],
+      positions:
+        trialMode === "holding"
+          ? [{ unit_id: unitId.trim(), security: { market, code } }]
+          : [],
       definition: def,
       use: usePayload,
     });
@@ -439,30 +434,9 @@ export function TrialCard({
 
           {def.parameters.length > 0 && (
             <div className="flex flex-col gap-2.5 border-t border-border-soft pt-3">
-              <div ref={presetsRef} className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-2xs text-faint">试算参数</span>
-                  {presets.length > 0 && (
-                    <>
-                      <span className="text-2xs text-faint">· 套用预设：</span>
-                      {presets.map((p) => (
-                        <button
-                          key={p.preset_id}
-                          type="button"
-                          onClick={() => {
-                            const next: Record<string, number> = {};
-                            for (const [k, v] of Object.entries(p.parameters as Record<string, unknown>)) {
-                              if (typeof v === "number") next[k] = v;
-                            }
-                            setParams(next);
-                          }}
-                          className="rounded-md border border-border-soft bg-inset px-2 py-0.5 text-2xs text-body transition-colors hover:border-primary/40 hover:bg-primary/8"
-                        >
-                          {p.name}
-                        </button>
-                      ))}
-                    </>
-                  )}
                 </div>
                 {hasCustomParams && (
                   <button

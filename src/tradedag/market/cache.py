@@ -31,20 +31,20 @@ _CORE_QUOTE_FIELDS = frozenset(
         "last",
         "open",
         "previous_close",
-        "change_pct",
+        "change_rate",
         "high",
         "low",
         "volume_shares",
         "amount",
     }
 )
-_AUCTION_QUOTE_FIELDS = frozenset({"auction_price", "auction_amount"})
-_AUCTION_UNMATCHED_FIELDS = frozenset({"auction_unmatched_shares", "auction_unmatched_ratio"})
+_AUCTION_QUOTE_FIELDS = frozenset({"auction_amount"})
+_AUCTION_UNMATCHED_FIELDS = frozenset({"auction_unmatched_amount", "auction_unmatched_ratio"})
 _FLOW_QUOTE_FIELDS = frozenset({"main_net_inflow"})
 
 _BOOK_PROBLEM_FIELDS = frozenset({"bids", "asks", "book", "book_stamp"})
-_AUCTION_PROBLEM_FIELDS = frozenset({"auction_price", "auction_amount"})
-_AUCTION_UNMATCHED_PROBLEM_FIELDS = frozenset({"auction_unmatched_shares", "auction_unmatched_ratio"})
+_AUCTION_PROBLEM_FIELDS = frozenset({"auction_amount"})
+_AUCTION_UNMATCHED_PROBLEM_FIELDS = frozenset({"auction_unmatched_amount", "auction_unmatched_ratio"})
 _FLOW_PROBLEM_FIELDS = frozenset({"main_net_inflow", "flow_stamp"})
 _NON_CORE_PROBLEM_FIELDS = (
     _BOOK_PROBLEM_FIELDS | _AUCTION_PROBLEM_FIELDS | _AUCTION_UNMATCHED_PROBLEM_FIELDS | _FLOW_PROBLEM_FIELDS
@@ -283,7 +283,6 @@ def _merge_problems(*groups: tuple[Problem, ...]) -> tuple[Problem, ...]:
 
 @dataclass(frozen=True)
 class _AuctionSlice:
-    price: Decimal | None
     amount: Decimal | None
     stamp: Stamp
     problems: tuple[Problem, ...]
@@ -291,7 +290,7 @@ class _AuctionSlice:
 
 @dataclass(frozen=True)
 class _AuctionUnmatchedSlice:
-    unmatched_shares: Decimal | None
+    unmatched_amount: Decimal | None
     unmatched_ratio: Decimal | None
     fields: frozenset[str]
     stamp: Stamp
@@ -541,8 +540,7 @@ class MarketCache:
                 bool(need_auction)
                 and slot.auction is not None
                 and (
-                    base.auction_price != slot.auction.price
-                    or base.auction_amount != slot.auction.amount
+                    base.auction_amount != slot.auction.amount
                     or any(p not in base.problems for p in slot.auction.problems)
                 )
             )
@@ -550,7 +548,7 @@ class MarketCache:
                 bool(need_unmatched)
                 and slot.auction_unmatched is not None
                 and (
-                    base.auction_unmatched_shares != slot.auction_unmatched.unmatched_shares
+                    base.auction_unmatched_amount != slot.auction_unmatched.unmatched_amount
                     or base.auction_unmatched_ratio != slot.auction_unmatched.unmatched_ratio
                     or any(p not in base.problems for p in slot.auction_unmatched.problems)
                 )
@@ -572,10 +570,9 @@ class MarketCache:
             book_problems = slot.book.problems if slot.book and fresh(self._clock, slot.book.stamp) else ()
             return replace(
                 base,
-                auction_price=auction.price if auction is not None else base.auction_price,
                 auction_amount=auction.amount if auction is not None else base.auction_amount,
-                auction_unmatched_shares=(
-                    unmatched.unmatched_shares if unmatched is not None else base.auction_unmatched_shares
+                auction_unmatched_amount=(
+                    unmatched.unmatched_amount if unmatched is not None else base.auction_unmatched_amount
                 ),
                 auction_unmatched_ratio=(
                     unmatched.unmatched_ratio if unmatched is not None else base.auction_unmatched_ratio
@@ -610,7 +607,7 @@ class MarketCache:
             last=None,
             open=None,
             previous_close=None,
-            change_pct=None,
+            change_rate=None,
             bids=(),
             asks=(),
             book_stamp=None,
@@ -623,11 +620,10 @@ class MarketCache:
                 unmatched.problems if unmatched is not None else (),
                 flow.problems if flow is not None else (),
             ),
-            auction_price=auction.price if auction is not None else None,
             auction_amount=auction.amount if auction is not None else None,
             main_net_inflow=flow.main_net_inflow if flow is not None else None,
             flow_stamp=flow.stamp if flow is not None else None,
-            auction_unmatched_shares=unmatched.unmatched_shares if unmatched is not None else None,
+            auction_unmatched_amount=unmatched.unmatched_amount if unmatched is not None else None,
             auction_unmatched_ratio=unmatched.unmatched_ratio if unmatched is not None else None,
         )
 
@@ -661,7 +657,7 @@ class MarketCache:
 
             auction = prev.auction if prev.auction and fresh(self._clock, prev.auction.stamp) else None
             if got_auction:
-                auction = _AuctionSlice(quote.auction_price, quote.auction_amount, quote.stamp, auction_problems)
+                auction = _AuctionSlice(quote.auction_amount, quote.stamp, auction_problems)
 
             auction_unmatched = (
                 prev.auction_unmatched
@@ -671,17 +667,17 @@ class MarketCache:
             if got_unmatched:
                 if auction_unmatched is None:
                     auction_unmatched = _AuctionUnmatchedSlice(
-                        quote.auction_unmatched_shares,
+                        quote.auction_unmatched_amount,
                         quote.auction_unmatched_ratio,
                         got_unmatched,
                         quote.stamp,
                         unmatched_problems,
                     )
                 else:
-                    merged_shares = (
-                        quote.auction_unmatched_shares
-                        if "auction_unmatched_shares" in got_unmatched
-                        else auction_unmatched.unmatched_shares
+                    merged_amount = (
+                        quote.auction_unmatched_amount
+                        if "auction_unmatched_amount" in got_unmatched
+                        else auction_unmatched.unmatched_amount
                     )
                     merged_ratio = (
                         quote.auction_unmatched_ratio
@@ -695,7 +691,7 @@ class MarketCache:
                         else min(auction_unmatched.stamp, quote.stamp, key=lambda s: s.received_at)
                     )
                     auction_unmatched = _AuctionUnmatchedSlice(
-                        merged_shares,
+                        merged_amount,
                         merged_ratio,
                         auction_unmatched.fields | got_unmatched,
                         merged_stamp,

@@ -52,7 +52,7 @@ class AdviceResult:
     仓位建议读取结果。
 
     status 为 `"complete"` 时交付有效仓位比例 `position_pct`（`0 <= pct <= 1`）与 `snapshot_id`；
-    status 为 `"pending"` 时不交付未确认仓位，通过 `next_check_at` 与 `deadline` 提示后续检查，
+    status 为 `"pending"` 时不交付未确认仓位，通过 `next_check_at` 与 `cutoff` 提示后续检查，
     可重试故障在 `problem` 中说明，不可恢复失败抛 `Rejected`。
     """
 
@@ -64,7 +64,7 @@ class AdviceResult:
     received_at: datetime
     available_at: datetime | None = None
     next_check_at: datetime | None = None
-    deadline: datetime | None = None
+    cutoff: datetime | None = None
     problem: Problem | None = None
 
 

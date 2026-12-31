@@ -21,7 +21,7 @@ from tradedag.runtime.schemas import ALL_SCHEMA_COMPONENTS
 from tradedag.trading.account._sql import AccountStore
 from tradedag.trading.execution._sql import ExecutionStore
 from tradedag.trading.ledger._sql import PortfolioStore
-from tradedag.trading.models import Batch, FeeRule, OrderEvidence, Plan, UnitConfig
+from tradedag.trading.models import Batch, FeeRule, Plan, TerminalOrderEvidence, UnitConfig
 from tradedag.workflow._sql import WorkflowStore
 from tradedag.workflow.models import Pricing, TradeRule, Workflow
 
@@ -41,7 +41,7 @@ def _sample_plan(plan_id: str, *, reason: str = "before") -> Plan:
         shares=100,
         estimated_fee=Decimal("5.00"),
         fee_rule=FeeRule(Decimal("0.001"), Decimal(5), Decimal(0), Decimal(0), Decimal("0.00025"), Decimal(5)),
-        rule=TradeRule(1, Pricing("ask", 1)),
+        rule=TradeRule(1, Pricing("counterparty", 1)),
         input_ids=("q1",),
         generated_at=NOW,
         deadline=NOW + timedelta(minutes=3),
@@ -54,8 +54,8 @@ def _sample_batch(batch_id: str, *, workflow_id: str = "w1") -> Batch:
     return Batch(batch_id=batch_id, workflow_id=workflow_id, run_id="r1", intents=())
 
 
-def _sample_evidence(evidence_id: str) -> OrderEvidence:
-    return OrderEvidence(
+def _sample_evidence(evidence_id: str) -> TerminalOrderEvidence:
+    return TerminalOrderEvidence(
         evidence_id=evidence_id,
         order_id="o1",
         external_order_id="ext-1",

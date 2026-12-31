@@ -673,7 +673,7 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path) -> None:
             },
             "sort": {
                 "kind": "sort",
-                "method": "single",
+                "method": "lexicographic",
                 "terms": [
                     {"value": {"kind": "formula", "use": use, "output": "值"}, "direction": "descending", "weight": 1}
                 ],
@@ -738,7 +738,7 @@ def test_two_units_sell_partial_duplicate_and_late_fill(tmp_path: Path) -> None:
                 "positions": {"kind": "positions", "unit_ids": [a, b]},
                 "sort": {
                     "kind": "sort",
-                    "method": "single",
+                    "method": "lexicographic",
                     "terms": [
                         {
                             "value": {"kind": "formula", "use": use, "output": "值"},

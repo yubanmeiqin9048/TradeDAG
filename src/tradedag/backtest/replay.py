@@ -17,7 +17,6 @@ from tradedag_sdk.types import Clock, Problem, Rejected, Subject
 
 from tradedag.advice import AdviceRouter, AdviceService
 from tradedag.backtest.models import (
-    BacktestApproximations,
     BacktestMatchingConfig,
     BacktestUnitOverride,
     CanvasReplayCancelResult,
@@ -36,7 +35,7 @@ from tradedag.backtest.runner import (
 )
 from tradedag.formula.models import Formulas
 from tradedag.kernel.calendar import XshgCalendar
-from tradedag.kernel.types import Page, SortOrder
+from tradedag.kernel.types import HistoricalApproximations, Page, SortOrder
 from tradedag.market.historical_cache import HistoricalMarketCache
 from tradedag.market.point_in_time import PointInTimeSourceBackend
 from tradedag.sources.models import Sources
@@ -47,7 +46,7 @@ from tradedag.workflow.environments.live import pin_providers
 from tradedag.workflow.models import Graph, Member, MemberTrace, PortResult, RunStockTrace
 from tradedag.workflow.service import WorkflowService
 
-_PCT_QUANT = Decimal("0.0001")
+_RATE_QUANT = Decimal("0.0001")
 _DEFAULT_MAX_REPLAY_SESSIONS = 32
 _DEFAULT_REPLAY_TTL_SECONDS = 3600.0
 
@@ -171,7 +170,7 @@ class CanvasReplayManager:
         unit_overrides: Mapping[str, BacktestUnitOverride] | None = None,
         manual_schedules: Mapping[str, Sequence[str]] | None = None,
         matching: BacktestMatchingConfig | None = None,
-        approximations: BacktestApproximations | None = None,
+        approximations: HistoricalApproximations | None = None,
     ) -> CanvasReplaySessionSummary:
         """
         针对指定工作流草稿或修订执行区间画布回放，生成不可变产出物会话并存入有界 TTL 内存池。
@@ -259,8 +258,8 @@ class CanvasReplayManager:
             else:
                 ending_eq = total_init
                 ending_nav = Decimal("1.000000")
-            total_ret_pct = (
-                ((ending_eq / total_init - Decimal(1)) * Decimal(100)).quantize(_PCT_QUANT, rounding=ROUND_HALF_UP)
+            total_ret = (
+                (ending_eq / total_init - Decimal(1)).quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
                 if total_init > 0
                 else Decimal(0)
             )
@@ -277,7 +276,7 @@ class CanvasReplayManager:
                 ending_equity=ending_eq,
                 starting_nav=Decimal("1.000000"),
                 ending_nav=ending_nav,
-                total_return_pct=total_ret_pct,
+                total_return=total_ret,
                 total_rounds=len(artifact.rounds),
                 trade_action_rounds=sum(1 for r in artifact.rounds if r.summary.has_trade_action),
                 order_count=len(artifact.orders),

@@ -1,7 +1,7 @@
 from pydantic import TypeAdapter
 
-from tradedag.formula.models import FieldRefValue
-from tradedag.workflow.models import CompareCondition, Comparison, ConditionGroup, ConstantOperand
+from tradedag.formula.models import ConstantValue, FieldRefValue
+from tradedag.workflow.models import CompareCondition, Comparison, ConditionGroup
 
 
 def test_condition_group_parses_nested_comparison() -> None:
@@ -14,5 +14,5 @@ def test_condition_group_parses_nested_comparison() -> None:
         {"kind": "group", "items": [{"kind": "group", "combine": "any", "items": [comparison]}]}
     )
 
-    expected = CompareCondition(FieldRefValue("sort", "rank"), Comparison("le", ConstantOperand(3)))
+    expected = CompareCondition(FieldRefValue("sort", "rank"), Comparison("le", ConstantValue(3)))
     assert group == ConditionGroup("all", (ConditionGroup("any", (expected,)),))

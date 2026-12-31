@@ -50,7 +50,11 @@ from tradedag.trading.ledger import (
     external_identity,
     split_integer,
 )
-from tradedag.trading.models import compute_open_budget, resolve_manual_limit_trading_date
+from tradedag.trading.models import (
+    compute_open_budget,
+    is_direct_plan_time_price_spec,
+    resolve_manual_limit_trading_date,
+)
 from tradedag.trading.planning import EXPIRED_REASON, MISSING_VALUATION, PLANNED_REASON, Planner
 from tradedag.trading.venues import DispatchOutcome, ExecutionVenue, TerminalDispatchHooks
 from tradedag.trading.venues.sim_historical import (
@@ -156,6 +160,7 @@ __all__ = [
     "create_execution_origin_store",
     "cutoff_date_for_range",
     "external_identity",
+    "is_direct_plan_time_price_spec",
     "matching_demands",
     "project_resources",
     "query_overview_attributions",

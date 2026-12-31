@@ -11,21 +11,19 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal, Protocol, cast
 
 from pydantic import ConfigDict, Field, model_validator, with_config
-from tradedag_sdk import BEIJING, InputSpec, Problem, Rejected, Security
+from tradedag_sdk import BEIJING, Problem, Rejected, Security
 from tradedag_sdk.terminal import ExternalOrderRef
 from tradedag_sdk.types import PositionKey, Side
 
 from tradedag.formula.models import (
     ConstantValue,
     FieldRefValue,
-    FormulaOutputValue,
-    FormulaUse,
     PositionContext,
     ValueSpec,
 )
-from tradedag.kernel.rules import lot_is_sellable
+from tradedag.kernel.rules import PricingOffsetMode, ShortagePolicy, lot_is_sellable
 from tradedag.kernel.tx import ReadTx, WriteTx
-from tradedag.kernel.types import Form
+from tradedag.kernel.types import Form, TerminalCheckView, TerminalSessionStatus
 
 _ZERO = Decimal(0)
 
@@ -41,21 +39,7 @@ type SimBookSide = Literal["ask", "bid", "auction"]
 type OverviewRange = Literal["7d", "30d", "90d", "all"]
 type OverviewAttributionDimension = Literal["unit", "workflow", "node", "security", "board"]
 
-type PricingMode = Literal[
-    "counterparty",
-    "same_side",
-    "bid",
-    "ask",
-    "last",
-    "fixed",
-    "previous_close",
-    "open",
-    "upper_limit",
-    "lower_limit",
-    "field",
-    "formula",
-]
-type PricingOffsetMode = Literal["none", "amount", "pct"]
+type PricingMode = Literal["counterparty", "same_side", "value"]
 type PricingSourceKind = Literal["realtime", "frozen"]
 type TradeAction = Literal["buy", "sell", "rebalance"]
 type TradeUnitScope = Literal["inherit", "fixed"]
@@ -81,7 +65,6 @@ type RebalanceSizingMode = Literal[
 type TradeSizingMode = BuySizingMode | SellSizingMode | RebalanceSizingMode
 type RebalanceDirection = Literal["both", "buy_only", "sell_only"]
 type MinDeltaUnit = Literal["shares", "amount", "weight_pct"]
-type ShortagePolicy = Literal["best_effort", "skip"]
 
 type OrderEventKind = Literal[
     "each_fill",
@@ -91,7 +74,7 @@ type OrderEventKind = Literal[
     "rejected_or_unsent",
     "any_terminal",
 ]
-type OrderEventScope = Literal["current_workflow", "units"]
+type OrderScope = Literal["current_workflow", "units"]
 
 type BacktestMatchingMode = Literal["standard", "fine"]
 type BacktestFineFallback = Literal["downgrade", "strict"]
@@ -118,7 +101,10 @@ REBALANCE_SIZING_MODES: tuple[RebalanceSizingMode, ...] = (
     "target_weight_pct",
     "equal_weight_batch",
 )
-BOOK_PRICING_MODES: frozenset[PricingMode] = frozenset({"bid", "ask", "counterparty", "same_side"})
+BOOK_PRICING_MODES: frozenset[PricingMode] = frozenset({"counterparty", "same_side"})
+_DIRECT_PLAN_TIME_MARKET_FIELDS: frozenset[str] = frozenset(
+    ("last", "open", "previous_close", "upper_limit", "lower_limit")
+)
 
 
 class AccountRefreshNeeded(Rejected):
@@ -669,33 +655,45 @@ class Reservation:
 @dataclass(frozen=True)
 class Pricing:
     """
-    委托限价规则。支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式；
+    委托限价规则。支持对手方、同侧盘口（1 至 5 档）与统一值规约（常量固定价、行情字段、内联表达式或公式输出）；
     支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按目标证券最小报价单位四舍五入后再校验涨跌停边界，
     可选开启超涨跌停边界自动截断至涨停价或跌停价。
     """
 
-    mode: Annotated[PricingMode, Field(description="定价方式")]
+    mode: Annotated[PricingMode, Field(description="定价方式：counterparty、same_side 或 value")] = "value"
     rank: Annotated[
         int | None,
-        Field(description="盘口档位 1 至 5；仅 bid、ask、counterparty、same_side 可用，对手/同侧为空时默认 1 档"),
+        Field(description="盘口档位 1 至 5；仅 counterparty、same_side 可用，为空时默认 1 档"),
     ] = None
-    price: Annotated[Decimal | None, Field(description="固定限价（元）；仅 mode 为 fixed 时使用")] = None
     value: Annotated[
         ValueSpec | None,
-        Field(description="动态定价依据；mode 为 field 时为字段引用，mode 为 formula 时为公式输出或表达式"),
+        Field(description="价格依据；仅 mode 为 value 时使用（常量、字段引用、内联表达式或公式输出）"),
     ] = None
     offset_mode: Annotated[
         PricingOffsetMode,
-        Field(description="价格偏移方式：none（不偏移）、amount（按元偏移）、pct（按比例偏移，0.02 表示 +2%）"),
+        Field(description="价格偏移方式：none（不偏移）、amount（按元偏移）、ratio（按比例偏移，0.02 表示 +2%）"),
     ] = "none"
     offset_value: Annotated[
         Decimal,
-        Field(description="价格偏移量；none 时为 0，amount 单位元，pct 为比例（须大于 -1）"),
+        Field(description="价格偏移量；none 时为 0，amount 单位元，ratio 为比例（须大于 -1）"),
     ] = _ZERO
     clamp_to_limits: Annotated[
         bool,
         Field(description="委托限价超出当日涨跌停边界时是否自动截断至涨停价或跌停价；关闭时超界拒绝规划"),
     ] = False
+
+
+def is_direct_plan_time_price_spec(spec: ValueSpec) -> bool:
+    """
+    判断价格依据是否可直接由交易规划阶段结合实时行情求值，无需工作流节点预先求值。
+    """
+    return isinstance(spec, ConstantValue) or (
+        isinstance(spec, FieldRefValue)
+        and spec.namespace == "market"
+        and spec.field in _DIRECT_PLAN_TIME_MARKET_FIELDS
+        and spec.security is None
+        and spec.fallback is None
+    )
 
 
 @dataclass(frozen=True)
@@ -754,7 +752,7 @@ class TradeRule:
     """
 
     priority: Annotated[int, Field(description="仲裁优先级，数字越小优先级越高，默认 0（同级）")] = 0
-    pricing: Pricing = Pricing("previous_close")
+    pricing: Pricing = field(default_factory=lambda: Pricing("value", value=FieldRefValue("market", "previous_close")))
     confirmation: Literal["manual", "auto"] = "manual"
     shortage_policy: Annotated[
         ShortagePolicy,
@@ -771,7 +769,7 @@ def default_trade_pricing(action: TradeAction) -> Pricing:
     """
     if action == "rebalance":
         return Pricing("counterparty", rank=1)
-    return Pricing("previous_close")
+    return Pricing("value", value=FieldRefValue("market", "previous_close"))
 
 
 def default_trade_sizing(action: TradeAction, mode: TradeSizingMode | None = None) -> TradeSizing:
@@ -812,16 +810,7 @@ def default_pricing_for_mode(mode: PricingMode) -> Pricing:
     """
     if mode in BOOK_PRICING_MODES:
         return Pricing(mode, rank=1)
-    if mode == "fixed":
-        return Pricing("fixed", price=Decimal("10.00"))
-    if mode == "field":
-        return Pricing("field", value=FieldRefValue("market", "last"))
-    if mode == "formula":
-        return Pricing(
-            "formula",
-            value=FormulaOutputValue(FormulaUse("", (), {}, InputSpec("day", "none", False, 120)), None),
-        )
-    return Pricing(mode)
+    return Pricing("value", value=FieldRefValue("market", "last"))
 
 
 @dataclass(frozen=True)
@@ -856,9 +845,6 @@ class SubmissionGate(Protocol):
         *,
         environment: TradingEnvironment = "live",
     ) -> None: ...
-
-
-WorkflowGate = SubmissionGate
 
 
 @dataclass(frozen=True)
@@ -1271,7 +1257,7 @@ class FillRecord:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
-class OrderEvidence:
+class TerminalOrderEvidence:
     """
     一次可追查的原单证据。只有已证实的状态/成交可用于释放或记账，不接受费用补证。
     """
@@ -1506,14 +1492,15 @@ class BacktestMatchingConfig:
 class OverviewPerformanceSummary(Form):
     """
     总览交易数据分析核心绩效汇总；涵盖综合收益、今日盈亏、资金仓位结构、胜率、赔率与盈亏比、回撤、连胜连亏与费用效率。
+    全部比例类字段统一采用 0..1 比例口径（如 0.15 表示 15%）。
     """
 
     realized_pnl: Decimal = Field(description="选定范围内已实现净收益（元，已扣买卖费用，排除资金调整）")
     unrealized_pnl: Decimal | None = Field(
         default=None, description="当前活跃持仓浮动盈亏（元）；无持仓为 0，缺行情时为空"
     )
-    unrealized_pnl_pct: Decimal | None = Field(
-        default=None, description="当前活跃持仓浮动盈亏百分比（%）；零成本或缺行情时为空"
+    unrealized_return: Decimal | None = Field(
+        default=None, description="当前活跃持仓浮动收益率比例（0..1 口径，如 0.05 表示 +5%）；零成本或缺行情时为空"
     )
     total_pnl: Decimal | None = Field(default=None, description="综合总收益（已实现加当前浮盈亏，元）；缺行情时为空")
     today_realized_pnl: Decimal = Field(default=_ZERO, description="北京时间今日平仓已实现净收益（元）")
@@ -1530,18 +1517,18 @@ class OverviewPerformanceSummary(Form):
     total_equity: Decimal | None = Field(
         default=None, description="当前筛选范围内总资产（总现金加当前持仓市值，元）；缺行情时为空"
     )
-    position_ratio_pct: Decimal | None = Field(
-        default=None, description="整体仓位占比（当前持仓总市值除以总资产，%）；缺行情或零资产时为空"
+    position_ratio: Decimal | None = Field(
+        default=None, description="整体仓位占比比例（当前持仓总市值除以总资产，0..1）；缺行情或零资产时为空"
     )
     occupied_holding_quota: int = Field(default=0, description="当前筛选范围内已占用持股名额合计")
     max_holding_quota: int = Field(default=0, description="当前筛选范围内持股名额上限合计")
-    quota_utilization_pct: Decimal | None = Field(default=None, description="持股名额占用率（%）；无名额上限时为空")
-    top3_concentration_pct: Decimal | None = Field(
-        default=None, description="前三大持仓市值占当前持仓总市值比例（%）；无持仓或缺行情时为空"
+    quota_utilization: Decimal | None = Field(default=None, description="持股名额占用率比例（0..1）；无名额上限时为空")
+    top3_concentration: Decimal | None = Field(
+        default=None, description="前三大持仓市值占当前持仓总市值比例（0..1）；无持仓或缺行情时为空"
     )
     mixed_environments: bool = Field(default=False, description="当前筛选范围是否同时包含实盘与模拟活跃单元")
-    cumulative_return_pct: Decimal | None = Field(
-        default=None, description="累计收益率（%，仅在筛选范围具备明确周期本金基准时计算）"
+    total_return: Decimal | None = Field(
+        default=None, description="累计收益率比例（0..1 口径，仅在筛选范围具备明确周期本金基准时计算）"
     )
     total_fees: Decimal = Field(description="选定范围内累计交易费用（元）")
     total_turnover: Decimal = Field(default=_ZERO, description="选定范围内买卖总成交金额（元）")
@@ -1551,30 +1538,38 @@ class OverviewPerformanceSummary(Form):
     win_count: int = Field(description="盈利平仓笔数（净收益大于零）")
     loss_count: int = Field(description="亏损平仓笔数（净收益小于零）")
     flat_count: int = Field(description="持平平仓笔数（净收益等于零）")
-    win_rate_pct: Decimal | None = Field(default=None, description="平仓胜率（%）；无平仓时为空")
+    trade_win_rate: Decimal | None = Field(default=None, description="平仓胜率比例（0..1）；无平仓时为空")
     avg_trade_pnl: Decimal | None = Field(default=None, description="每笔平均平仓净收益（元）；无平仓时为空")
-    avg_trade_return_pct: Decimal | None = Field(
-        default=None, description="每笔平均平仓收益率（%）；无可计算平仓时为空"
+    avg_trade_return: Decimal | None = Field(
+        default=None, description="每笔平均平仓收益率比例（0..1 口径）；无可计算平仓时为空"
     )
     profit_factor: Decimal | None = Field(
         default=None, description="利润因子（总盈利额除以总亏损额绝对值）；无亏损平仓时为空"
     )
-    payoff_ratio: Decimal | None = Field(
-        default=None, description="单笔赔率（单笔均盈除以单笔均亏绝对值）；缺少盈利或亏损样本时为空"
+    profit_loss_ratio: Decimal | None = Field(
+        default=None, description="单笔盈亏比（单笔均盈除以单笔均亏绝对值）；缺少盈利或亏损样本时为空"
     )
     avg_win: Decimal | None = Field(default=None, description="单笔盈利平仓平均收益（元）；无盈利平仓时为空")
     avg_loss: Decimal | None = Field(default=None, description="单笔亏损平仓平均亏损（元，负数）；无亏损平仓时为空")
-    avg_win_pct: Decimal | None = Field(default=None, description="盈利平仓平均收益率（%）；无盈利样本时为空")
-    avg_loss_pct: Decimal | None = Field(default=None, description="亏损平仓平均收益率（%，负数）；无亏损样本时为空")
-    expectancy_pct: Decimal | None = Field(default=None, description="单笔期望收益率（%）；无可计算平仓时为空")
+    avg_win_return: Decimal | None = Field(
+        default=None, description="盈利平仓平均收益率比例（0..1 口径）；无盈利样本时为空"
+    )
+    avg_loss_return: Decimal | None = Field(
+        default=None, description="亏损平仓平均收益率比例（0..1 口径，负数）；无亏损样本时为空"
+    )
+    expectancy_return: Decimal | None = Field(
+        default=None, description="单笔期望收益率比例（0..1 口径）；无可计算平仓时为空"
+    )
     best_trade_pnl: Decimal | None = Field(default=None, description="单笔最大平仓收益（元）；无平仓时为空")
     worst_trade_pnl: Decimal | None = Field(default=None, description="单笔最小平仓收益（元）；无平仓时为空")
-    max_drawdown: Decimal = Field(description="选定范围内累计已实现收益曲线最大回撤金额（元，非负）")
-    max_drawdown_pct: Decimal | None = Field(
-        default=None, description="累计已实现收益曲线最大回撤率（%，需具备明确周期本金基准）"
+    max_drawdown_amount: Decimal = Field(description="选定范围内累计已实现收益曲线最大回撤金额（元，非负）")
+    max_drawdown: Decimal | None = Field(
+        default=None, description="累计已实现收益曲线最大回撤比例（0..1，非负，需具备明确周期本金基准）"
     )
     max_drawdown_days: int = Field(default=0, description="最大回撤持续交易点数（从峰值至谷底或尚未修复）")
-    current_drawdown: Decimal = Field(default=_ZERO, description="当前距历史峰值的回撤金额（元，0 表示创新高或无回撤）")
+    current_drawdown_amount: Decimal = Field(
+        default=_ZERO, description="当前距历史峰值的回撤金额（元，0 表示创新高或无回撤）"
+    )
     max_win_streak: int = Field(default=0, description="最大连续盈利平仓笔数")
     max_loss_streak: int = Field(default=0, description="最大连续亏损平仓笔数")
     current_streak: int = Field(default=0, description="当前连续盈亏状态（正数为连盈，负数为连亏，0 为无或持平）")
@@ -1582,14 +1577,14 @@ class OverviewPerformanceSummary(Form):
     avg_holding_trading_days: Decimal | None = Field(
         default=None, description="已平仓平均持有交易日数（按 XSHG 交易日历）；无可用记录时为空"
     )
-    fee_drag_pct: Decimal | None = Field(
-        default=None, description="费用侵蚀率（累计费用除以毛盈利额，%）；无正向毛盈利时为空"
+    fee_drag_ratio: Decimal | None = Field(
+        default=None, description="费用侵蚀率比例（累计费用除以毛盈利额，0..1 口径）；无正向毛盈利时为空"
     )
     fee_turnover_bps: Decimal | None = Field(
         default=None, description="综合成交摩擦费率（累计费用除以总成交额的万分比 bps）；零成交额时为空"
     )
-    min_commission_ratio_pct: Decimal | None = Field(
-        default=None, description="触及最低佣金门槛的成交笔数占比（%）；无成交时为空"
+    min_commission_ratio: Decimal | None = Field(
+        default=None, description="触及最低佣金门槛的成交笔数占比比例（0..1）；无成交时为空"
     )
     open_holding_count: int = Field(description="当前活跃持仓只数（按单元与证券去重）")
     open_cost: Decimal = Field(description="当前活跃持仓含费总成本（元）")
@@ -1609,10 +1604,12 @@ class OverviewDailyPnl(Form):
     trading_date: date = Field(description="北京时间交易日")
     realized_pnl: Decimal = Field(description="当日已实现净收益（元）")
     cumulative_pnl: Decimal = Field(description="截至当日的累计已实现净收益（元）")
-    drawdown: Decimal = Field(description="截至当日距历史峰值的回撤金额（元，非负）")
-    drawdown_pct: Decimal | None = Field(default=None, description="截至当日距峰回撤率（%，具备明确本金基准时计算）")
-    cumulative_return_pct: Decimal | None = Field(
-        default=None, description="截至当日累计已实现收益率（%，具备明确本金基准时计算）"
+    drawdown_amount: Decimal = Field(description="截至当日距历史峰值的回撤金额（元，非负）")
+    drawdown_ratio: Decimal | None = Field(
+        default=None, description="截至当日距峰回撤比例（0..1，非负，具备明确本金基准时计算）"
+    )
+    cumulative_return: Decimal | None = Field(
+        default=None, description="截至当日累计已实现收益率比例（0..1 口径，具备明确本金基准时计算）"
     )
     buy_count: int = Field(description="当日买入笔数")
     sell_count: int = Field(description="当日平仓卖出笔数")
@@ -1632,10 +1629,10 @@ class OverviewBucketStat(Form):
     count: int = Field(description="该分桶内平仓样本笔数")
     win_count: int = Field(description="盈利笔数")
     loss_count: int = Field(description="亏损笔数")
-    win_rate_pct: Decimal | None = Field(default=None, description="胜率（%）；无样本时为空")
+    win_rate: Decimal | None = Field(default=None, description="胜率比例（0..1）；无样本时为空")
     total_pnl: Decimal = Field(description="该分桶累计已实现净收益（元）")
     avg_pnl: Decimal | None = Field(default=None, description="该分桶单笔平均净收益（元）")
-    avg_return_pct: Decimal | None = Field(default=None, description="该分桶单笔平均收益率（%）")
+    avg_return: Decimal | None = Field(default=None, description="该分桶单笔平均收益率比例（0..1 口径）")
 
 
 class OverviewMonthlyPnl(Form):
@@ -1650,7 +1647,7 @@ class OverviewMonthlyPnl(Form):
     sell_count: int = Field(description="当月平仓卖出笔数")
     win_count: int = Field(description="当月盈利平仓笔数")
     loss_count: int = Field(description="当月亏损平仓笔数")
-    win_rate_pct: Decimal | None = Field(default=None, description="当月平仓胜率（%）")
+    win_rate: Decimal | None = Field(default=None, description="当月平仓胜率比例（0..1）")
     turnover: Decimal = Field(description="当月买卖总成交额（元）")
 
 
@@ -1673,7 +1670,7 @@ class OverviewSkipReasonStat(Form):
 
     reason: str = Field(description="未生成固定计划的原因说明")
     count: int = Field(description="该原因跳过次数")
-    share_pct: Decimal = Field(description="占全部跳过意图次数的百分比（%）")
+    share_ratio: Decimal = Field(description="占全部跳过意图次数的比例（0..1）")
 
 
 class OverviewConfirmationStat(Form):
@@ -1686,7 +1683,7 @@ class OverviewConfirmationStat(Form):
     submitted_count: int = Field(description="提交形成原单数")
     filled_order_count: int = Field(description="有实际成交的原单数")
     closed_trade_count: int = Field(description="归属该确认方式的平仓笔数")
-    win_rate_pct: Decimal | None = Field(default=None, description="平仓胜率（%）")
+    win_rate: Decimal | None = Field(default=None, description="平仓胜率比例（0..1）")
     realized_pnl: Decimal = Field(description="归属已实现净收益（元）")
 
 
@@ -1708,7 +1705,7 @@ class OverviewExecutionFunnel(Form):
     partial_cancelled_order_count: int = Field(description="部分成交且余量已撤原单数")
     rejected_order_count: int = Field(description="废单、拒单或确认未发原单数")
     open_order_count: int = Field(description="仍在途或尚未核清原单数")
-    fill_rate_pct: Decimal | None = Field(default=None, description="已提交原单总股数成交率（%）")
+    fill_rate: Decimal | None = Field(default=None, description="已提交原单总股数成交率比例（0..1）")
     avg_slippage_bps: Decimal | None = Field(
         default=None, description="平均成交滑点（bps，正数表示不利滑点，负数表示优于限价改善）"
     )
@@ -1735,14 +1732,16 @@ class OverviewOpenPosition(Form):
     cost: Decimal = Field(description="含费总持仓成本（元）")
     last_price: Decimal | None = Field(default=None, description="最新行情价（元）；缺行情时为空")
     previous_close: Decimal | None = Field(default=None, description="有效昨收参考价（元）；缺行情时为空")
-    change_pct: Decimal | None = Field(default=None, description="当日涨跌幅（%）；缺行情时为空")
+    change_rate: Decimal | None = Field(default=None, description="当日涨跌幅比例（0..1 口径）；缺行情时为空")
     market_value: Decimal | None = Field(default=None, description="当前持仓市值（元）；缺行情时为空")
-    position_weight_pct: Decimal | None = Field(
-        default=None, description="占当前筛选范围总持仓市值比例（%）；缺行情时为空"
+    position_weight: Decimal | None = Field(
+        default=None, description="占当前筛选范围总持仓市值比例（0..1）；缺行情时为空"
     )
     today_pnl: Decimal | None = Field(default=None, description="该持仓今日盈亏（元）；缺现价或昨收时为空")
     unrealized_pnl: Decimal | None = Field(default=None, description="该持仓累计浮动盈亏（元）；缺行情时为空")
-    unrealized_pnl_pct: Decimal | None = Field(default=None, description="该持仓累计浮动收益率（%）；缺行情时为空")
+    unrealized_return: Decimal | None = Field(
+        default=None, description="该持仓累计浮动收益率比例（0..1 口径）；缺行情时为空"
+    )
     earliest_bought_date: date = Field(description="尚有剩余份额的最早买入交易日")
     holding_days: int = Field(description="自然日持有天数")
     holding_trading_days: int | None = Field(default=None, description="交易日持有天数（按 XSHG 日历）")
@@ -1780,7 +1779,7 @@ class OverviewClosedTrade(Form):
     proceeds: Decimal = Field(description="扣除卖出费用后的卖出净额（元）")
     fee: Decimal = Field(description="本次卖出交易费用（元）")
     realized_pnl: Decimal = Field(description="本笔平仓净收益（元）")
-    return_pct: Decimal | None = Field(default=None, description="本笔平仓收益率（%）；零成本时为空")
+    return_rate: Decimal | None = Field(default=None, description="本笔平仓收益率比例（0..1 口径）；零成本时为空")
 
 
 class OverviewBuyPerformance(Form):
@@ -1813,7 +1812,9 @@ class OverviewBuyPerformance(Form):
     realized_pnl: Decimal = Field(description="已卖出部分落袋净收益（元）")
     unrealized_pnl: Decimal | None = Field(default=None, description="剩余持仓浮动盈亏（元）；已清仓为 0，缺行情时为空")
     total_pnl: Decimal | None = Field(default=None, description="该笔买入总收益（已实现加浮盈亏，元）；缺行情时为空")
-    return_pct: Decimal | None = Field(default=None, description="该笔买入综合收益率（%）；缺行情或零成本时为空")
+    return_rate: Decimal | None = Field(
+        default=None, description="该笔买入综合收益率比例（0..1 口径）；缺行情或零成本时为空"
+    )
     valuation_reason: str | None = Field(default=None, description="剩余持仓缺现价时的中文原因")
 
 
@@ -1835,9 +1836,9 @@ class OverviewAttributionRow(Form):
     sell_count: int = Field(description="选定范围内平仓卖出笔数")
     win_count: int = Field(description="盈利平仓笔数")
     loss_count: int = Field(description="亏损平仓笔数")
-    win_rate_pct: Decimal | None = Field(default=None, description="平仓胜率（%）；无平仓时为空")
+    win_rate: Decimal | None = Field(default=None, description="平仓胜率比例（0..1）；无平仓时为空")
     profit_factor: Decimal | None = Field(default=None, description="利润因子；无亏损样本时为空")
-    avg_return_pct: Decimal | None = Field(default=None, description="平仓平均收益率（%）")
+    avg_return: Decimal | None = Field(default=None, description="平仓平均收益率比例（0..1 口径）")
     realized_pnl: Decimal = Field(description="已实现净收益（元）")
     unrealized_pnl: Decimal | None = Field(default=None, description="当前持仓浮动盈亏（元）；缺行情或不适用时为空")
     total_pnl: Decimal | None = Field(default=None, description="综合收益（元）；缺行情时为空")
@@ -1927,42 +1928,12 @@ class Unassigned(Form):
     differences: tuple[str, ...] = Field(description="待核对差异，受影响交易不得继续")
 
 
-class TerminalCheckView(Form):
-    """
-    终端连接过程中的单项检查结果，分别表达人工登录、账户身份核验与完整账户核对状态。
-    """
-
-    state: Literal["verified", "failed", "unverified", "pending"] = Field(
-        description="检查状态：已通过、失败、未核验或待执行"
-    )
-    reason: str | None = Field(default=None, description="脱敏后的检查说明；通过时为空")
-
-
-class TerminalSessionStatus(Form):
-    """
-    终端会话的连接、人工登录、绑定账户核验与完整账户核对状态，供插件页与状态接口统一展示恢复路径。
-    """
-
-    connection_state: Literal["unselected", "unavailable", "offline", "reconnecting", "connected", "blocked"] = Field(
-        description="终端连接状态：未选用、插件不可用、离线等待用户连接、自动重连中、已连接或身份/核对受阻"
-    )
-    login: TerminalCheckView = Field(description="终端运行与人工登录检查结果")
-    identity: TerminalCheckView = Field(description="绑定账户与交易日的身份核验结果")
-    reconciliation: TerminalCheckView = Field(description="完整账户核对（活动、资金、持仓、冻结）结果")
-    orders_blocked: bool = Field(description="当前是否阻止提交新委托；完整核对通过前固定为 true")
-    checked_at: datetime | None = Field(default=None, description="最近一次当前会话核对时间；尚未核对为空")
-    recovery_action: (
-        Literal["select_plugin", "configure_plugin", "check_login", "verify_account", "connect", "reconcile"] | None
-    ) = Field(default=None, description="建议用户执行的下一步恢复操作；已连接且核对通过时为空")
-    recovery_hint: str | None = Field(default=None, description="面向用户的下一步操作提示；正常时为空")
-
-
 class ServiceStatus(Form):
     """
     分别显示各项能力和内置服务的最新证据。插件启动状态和外部读取状态分开显示。
     """
 
-    service: Literal["sources", "market", "terminal", "calendar", "scheduler", "reconciliation"] = Field(
+    service: Literal["sources", "market", "advice", "terminal", "calendar", "scheduler", "reconciliation"] = Field(
         description="能力或内置服务身份"
     )
     state: Literal["available", "limited", "failed", "unknown", "idle", "open", "closed"] = Field(
@@ -2105,9 +2076,9 @@ class TradingTerminal(Protocol):
     注入的终端边界；调用有期限，结果未知时仅核对。下单内部只在发送许可事务中同步提交原生命令。
     """
 
-    def send(self, order_id: str, plan: Plan, deadline: datetime) -> OrderEvidence: ...
-    def query(self, order: Order, deadline: datetime) -> OrderEvidence: ...
-    def cancel(self, order: Order, deadline: datetime) -> OrderEvidence: ...
+    def send(self, order_id: str, plan: Plan, deadline: datetime) -> TerminalOrderEvidence: ...
+    def query(self, order: Order, deadline: datetime) -> TerminalOrderEvidence: ...
+    def cancel(self, order: Order, deadline: datetime) -> TerminalOrderEvidence: ...
 
 
 __all__ = [
@@ -2165,12 +2136,11 @@ __all__ = [
     "OrderActions",
     "OrderEventFacts",
     "OrderEventKind",
-    "OrderEventScope",
-    "OrderEvidence",
     "OrderFillNotification",
     "OrderLifecycleNotification",
     "OrderOrigin",
     "OrderReconciliation",
+    "OrderScope",
     "OrderSummary",
     "OrderTerminalNotification",
     "OrderTermination",
@@ -2224,6 +2194,7 @@ __all__ = [
     "SubmissionGate",
     "SubmissionPermissions",
     "TerminalCheckView",
+    "TerminalOrderEvidence",
     "TerminalSessionStatus",
     "TradeAction",
     "TradeRule",
@@ -2236,12 +2207,12 @@ __all__ = [
     "Unit",
     "UnitBlocker",
     "UnitConfig",
-    "WorkflowGate",
     "compute_open_budget",
     "default_pricing_for_mode",
     "default_trade_pricing",
     "default_trade_sizing",
     "difference_blocker",
+    "is_direct_plan_time_price_spec",
     "lot_is_sellable",
     "resolve_manual_limit_trading_date",
     "submission_blockers",

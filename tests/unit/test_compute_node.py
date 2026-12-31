@@ -9,7 +9,14 @@ from tradedag_sdk.data import Bar, History, InputSpec, Quote, Stamp
 
 from tradedag.formula.builtins import BUILTIN_FORMULAS
 from tradedag.formula.engine import evaluate, matches
-from tradedag.formula.models import ConstantValue, ExpressionValue, FieldRefValue, FormulaSnapshot, FormulaUse
+from tradedag.formula.models import (
+    ConstantValue,
+    ExpressionValue,
+    FieldRefValue,
+    FormulaOutputValue,
+    FormulaSnapshot,
+    FormulaUse,
+)
 from tradedag.formula.validation import dependencies, select
 from tradedag.kernel.types import BEIJING, Problem, Rejected, Security
 from tradedag.market.models import MarketData
@@ -18,7 +25,6 @@ from tradedag.workflow.models import (
     CompareCondition,
     Comparison,
     ComputedField,
-    ComputedFormulaOutputs,
     ComputeNode,
     ConditionGroup,
     Edge,
@@ -48,14 +54,14 @@ SPEC = InputSpec("day", "none", False, 10)
 
 
 def _quote(sec: Security, last: float | None, prev: float = 10.0, *, problems: tuple[Problem, ...] = ()) -> Quote:
-    pct = (D(str(last)) / D(str(prev)) - 1) * 100 if last is not None and prev else None
+    rate = D(str(last)) / D(str(prev)) - 1 if last is not None and prev else None
     return Quote(
         sec,
         STAMP,
         D(str(last)) if last is not None else None,
         D(str(prev)),
         D(str(prev)),
-        pct,
+        rate,
         (),
         (),
         None,
@@ -119,8 +125,8 @@ def test_compute_node_sequential_fields_dynamic_param_and_downstream_route_sort(
         "compute",
         (
             ComputedField("五日均线", ExpressionValue("MA(CLOSE, 5)", SPEC)),
-            ComputedFormulaOutputs(ma_use, aliases={"偏离率": "均线偏离"}),
-            ComputedField("基准涨幅", FieldRefValue("market", "change_pct", security=HS300), unit="percent"),
+            ComputedField("均线偏离", FormulaOutputValue(ma_use, "偏离率")),
+            ComputedField("基准涨幅", FieldRefValue("market", "change_rate", security=HS300), unit="percent"),
             ComputedField("超额涨幅", ExpressionValue("DYNAINFO(14) - 基准涨幅", SPEC), unit="percent"),
         ),
     )
@@ -135,8 +141,8 @@ def test_compute_node_sequential_fields_dynamic_param_and_downstream_route_sort(
     }
     service = _mock_service(quotes, histories)
     rows = (
-        Member(SEC_A, (), {}, (), None, None, None, None),
-        Member(SEC_B, (), {}, (), None, None, None, None),
+        Member(SEC_A, (), (), None, None, None, None),
+        Member(SEC_B, (), (), None, None, None, None),
     )
     snap = FormulaSnapshot("s-dev", "r1", price_dev, ma_use)
     cache = RoundCache()
@@ -174,7 +180,9 @@ def test_compute_node_sequential_fields_dynamic_param_and_downstream_route_sort(
     assert [m.security for m in routed.by_port["other"]] == [SEC_B]
 
     sort_cfg = SortNode(
-        "sort", "single", (SortTerm(value=FieldRefValue("computed", "均线偏离"), direction="descending", weight=1.0),)
+        "sort",
+        "lexicographic",
+        (SortTerm(value=FieldRefValue("computed", "均线偏离"), direction="descending", weight=1.0),),
     )
     sorted_rows = calculate_sort(service, "s1", sort_cfg, computed, {}, cache, evidence, 60, lambda: None).members
     assert [m.security for m in sorted_rows] == [SEC_A, SEC_B]
@@ -317,8 +325,8 @@ def test_explicit_fallback_handles_missing_field_while_public_failure_propagates
     }
     service = _mock_service(quotes, {})
     rows = (
-        Member(SEC_A, (), {}, (), None, None, None, None),
-        Member(SEC_B, (), {}, (), None, None, None, None),
+        Member(SEC_A, (), (), None, None, None, None),
+        Member(SEC_B, (), (), None, None, None, None),
     )
     computed = calculate_compute(
         service,
@@ -353,16 +361,16 @@ def test_explicit_fallback_handles_missing_field_while_public_failure_propagates
     assert public_err.value.problem.code == "read_failed"
 
 
-def test_compute_node_evaluates_kline_bar_market_fields() -> None:
+def test_compute_node_evaluates_kline_bar_expressions() -> None:
     compute_cfg = ComputeNode(
         "compute",
         (
-            ComputedField("K收", FieldRefValue("market", "bar_close", input_spec=SPEC)),
-            ComputedField("K开", FieldRefValue("market", "bar_open", input_spec=SPEC)),
-            ComputedField("K高", FieldRefValue("market", "bar_high", input_spec=SPEC)),
-            ComputedField("K低", FieldRefValue("market", "bar_low", input_spec=SPEC)),
-            ComputedField("K量", FieldRefValue("market", "bar_volume", input_spec=SPEC)),
-            ComputedField("K额", FieldRefValue("market", "bar_amount", input_spec=SPEC)),
+            ComputedField("K收", ExpressionValue("CLOSE", SPEC)),
+            ComputedField("K开", ExpressionValue("OPEN", SPEC)),
+            ComputedField("K高", ExpressionValue("HIGH", SPEC)),
+            ComputedField("K低", ExpressionValue("LOW", SPEC)),
+            ComputedField("K量", ExpressionValue("VOL", SPEC)),
+            ComputedField("K额", ExpressionValue("AMOUNT", SPEC)),
         ),
     )
     histories = {SEC_A: _history(SEC_A, [10.0, 11.5])}
@@ -372,7 +380,7 @@ def test_compute_node_evaluates_kline_bar_market_fields() -> None:
         "c-kline",
         "K线字段",
         compute_cfg,
-        (Member(SEC_A, (), {}, (), None, None, None, None),),
+        (Member(SEC_A, (), (), None, None, None, None),),
         {},
         RoundCache(),
         Evidence(NOW + timedelta(minutes=1)),
@@ -384,5 +392,5 @@ def test_compute_node_evaluates_kline_bar_market_fields() -> None:
     assert vals["K开"] == pytest.approx(11.5)
     assert vals["K高"] == pytest.approx(11.5)
     assert vals["K低"] == pytest.approx(11.5)
-    assert vals["K量"] == pytest.approx(10000.0)
+    assert vals["K量"] == pytest.approx(100.0)
     assert vals["K额"] == pytest.approx(100000.0)

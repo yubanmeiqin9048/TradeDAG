@@ -9,7 +9,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request
 from tradedag_sdk.types import Clock, Problem, Rejected
 
-from tradedag.formula.models import Definition, FormulaSnapshot, Preset, Reference, SavedFormula
+from tradedag.formula.models import Definition, FormulaSnapshot, Reference, SavedFormula
 from tradedag.formula.service import FormulaService
 from tradedag.formula.validation import validate_definition
 from tradedag.http.forms import BatchTrialItem, BatchTrialRequest, BatchTrialResponse, FormulaValidation
@@ -102,8 +102,6 @@ def trial_batch(
         ledger,
         clock,
         mode=body.mode,
-        security=body.security,
-        position=body.position,
         securities=body.securities,
         positions=body.positions,
         graph=body.graph,
@@ -186,34 +184,6 @@ def preview_formula_impact(service: FormulasDep, formula_id: str) -> tuple[Entry
     预估修改或归档指定公式对现有工作流入口的影响。
     """
     return service.preview_impact(formula_id)
-
-
-@router.get("/formulas/{formula_id}/presets", operation_id="list_presets")
-def presets(
-    service: FormulasDep, clock: ClockDep, formula_id: str, offset: Offset = 0, limit: Limit = 50
-) -> Page[Preset]:
-    """
-    分页查询指定公式的参数预设列表。
-    """
-    return _page(clock, service.presets(formula_id), offset, limit)
-
-
-@router.put("/formulas/{formula_id}/presets/{preset_id}", operation_id="save_preset")
-def save_preset(service: FormulasDep, formula_id: str, preset_id: str, body: Preset) -> Preset:
-    """
-    保存或更新公式参数预设。
-    """
-    if formula_id != body.formula_id or preset_id != body.preset_id:
-        raise Rejected(Problem("invalid", "路径与正文的预设身份不一致", formula_id=formula_id))
-    return service.save_preset(body)
-
-
-@router.delete("/formulas/{formula_id}/presets/{preset_id}", operation_id="delete_preset")
-def delete(service: FormulasDep, formula_id: str, preset_id: str) -> Preset:
-    """
-    删除指定的公式参数预设。
-    """
-    return service.delete_preset(formula_id, preset_id)
 
 
 __all__ = ["router"]

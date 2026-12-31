@@ -30,11 +30,11 @@ from tradedag.trading.models import (
     Intent,
     Ledger,
     Order,
-    OrderEvidence,
     Plan,
     Position,
     ProjectedAccountHolding,
     Reservation,
+    TerminalOrderEvidence,
     TradingEnvironment,
     Unit,
     UnitConfig,
@@ -263,7 +263,7 @@ class _Terminal:
         deadline: datetime,
         *,
         hooks: TerminalDispatchHooks | None = None,
-    ) -> OrderEvidence:
+    ) -> TerminalOrderEvidence:
         del plan, deadline, hooks
         self.sent.append(order_id)
         raise TimeoutError
@@ -274,7 +274,7 @@ class _Terminal:
         deadline: datetime,
         *,
         hooks: TerminalDispatchHooks | None = None,
-    ) -> OrderEvidence:
+    ) -> TerminalOrderEvidence:
         del order, deadline, hooks
         raise TimeoutError
 
@@ -284,7 +284,7 @@ class _Terminal:
         deadline: datetime,
         *,
         hooks: TerminalDispatchHooks | None = None,
-    ) -> OrderEvidence:
+    ) -> TerminalOrderEvidence:
         del order, deadline, hooks
         raise TimeoutError
 
@@ -344,7 +344,7 @@ class _ExecutionScene:
             PositionKey("u", Security("SH", code)),
             side,
             sizing,
-            rule or TradeRule(priority, Pricing("ask", 1)),
+            rule or TradeRule(priority, Pricing("counterparty", 1)),
             self.clock.at + timedelta(minutes=3),
         )
 
@@ -388,7 +388,7 @@ def test_fixed_plan_routes_and_no_replay(tmp_path: Path) -> None:
         now = scene.clock.now()
         scene.execution.reconcile_order(
             oid,
-            OrderEvidence(
+            TerminalOrderEvidence(
                 "fill",
                 oid,
                 "007",
@@ -461,7 +461,7 @@ def test_ex_command_prunes_reconciled_prior_day_orders_only(tmp_path: Path) -> N
     a3 = p3.shares * p3.limit_price
     scene.execution.reconcile_order(
         o1.order_id,
-        OrderEvidence(
+        TerminalOrderEvidence(
             "ev-o1",
             o1.order_id,
             "ext-1",
@@ -478,12 +478,12 @@ def test_ex_command_prunes_reconciled_prior_day_orders_only(tmp_path: Path) -> N
     )
     scene.execution.reconcile_order(
         o2.order_id,
-        OrderEvidence("ev-o2", o2.order_id, "ext-2", now, now.date(), "人工补录", "accepted", 0, None, ()),
+        TerminalOrderEvidence("ev-o2", o2.order_id, "ext-2", now, now.date(), "人工补录", "accepted", 0, None, ()),
         key="k-o2",
     )
     scene.execution.reconcile_order(
         o3.order_id,
-        OrderEvidence(
+        TerminalOrderEvidence(
             "ev-o3",
             o3.order_id,
             "ext-3",
@@ -520,7 +520,7 @@ def test_ex_command_prunes_reconciled_prior_day_orders_only(tmp_path: Path) -> N
     day2 = scene.clock.now()
     scene.execution.reconcile_order(
         o2.order_id,
-        OrderEvidence(
+        TerminalOrderEvidence(
             "ev-o2-done",
             o2.order_id,
             "ext-2",
@@ -547,7 +547,7 @@ def test_pruning_ex_command_preserves_manual_evidence_protection(tmp_path: Path)
     order = scene.execution.confirm_plan(plan.plan_id)
     now = scene.clock.now()
     amount = plan.shares * plan.limit_price
-    manual = OrderEvidence(
+    manual = TerminalOrderEvidence(
         "ev-manual",
         order.order_id,
         "ext-1",
@@ -612,7 +612,7 @@ def test_order_summary_counts_by_reconciliation_and_possibly_sent(tmp_path: Path
         amount = p1.shares * p1.limit_price
         scene.execution.reconcile_order(
             o1.order_id,
-            OrderEvidence(
+            TerminalOrderEvidence(
                 "ev-sum-1",
                 o1.order_id,
                 "ext-1",
@@ -629,7 +629,9 @@ def test_order_summary_counts_by_reconciliation_and_possibly_sent(tmp_path: Path
         )
         scene.execution.reconcile_order(
             o2.order_id,
-            OrderEvidence("ev-sum-2", o2.order_id, "ext-2", now, now.date(), "终端回执", "accepted", 0, None, ()),
+            TerminalOrderEvidence(
+                "ev-sum-2", o2.order_id, "ext-2", now, now.date(), "终端回执", "accepted", 0, None, ()
+            ),
             key="k-sum-2",
         )
         store = ExecutionStore()

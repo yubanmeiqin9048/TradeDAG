@@ -796,7 +796,7 @@ class ManagedMarketReader(MarketCapability):
 
 def market_capability_spec() -> CapabilitySpec[ManagedMarketReader]:
     """
-    构造行情来源能力 v5 的标准注册定义；受管包装排空仅等待在途调用，不关闭插件实例。
+    构造行情来源能力 v8 的标准注册定义；受管包装排空仅等待在途调用，不关闭插件实例。
 
     :return: 单选行情能力类型定义。
     """
@@ -1037,7 +1037,7 @@ def advice_capability_spec() -> CapabilitySpec[ManagedAdviceReader]:
 
 def default_capability_registry() -> CapabilityRegistry:
     """
-    返回宿主默认能力注册表，注册终端接入 v2、选股来源 v3、行情来源 v6 与仓位建议 v1。
+    返回宿主默认能力注册表，注册终端接入 v2、选股来源 v3、行情来源 v8 与仓位建议 v1。
     """
     return CapabilityRegistry(
         (

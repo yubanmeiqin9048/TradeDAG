@@ -13,7 +13,7 @@ import { DataTable, DataTableBody, DataTableHead, DataTableHeader } from "@/shar
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 import { Tip } from "@/shared/ui/tooltip";
 import { isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/shared/lib/decimal";
-import { decimal, signedPercent, yuan } from "@/shared/lib/format";
+import { decimal, signedRatioPercent, unsignedRatioPercent, yuan } from "@/shared/lib/format";
 import { cn } from "@/shared/lib/utils";
 
 type DistKind = "return" | "holding" | "session" | "weekday" | "monthly";
@@ -24,7 +24,7 @@ function pnlToneClass(value: string | null | undefined): string {
 }
 
 function signedPct(value: string): string {
-  return signedPercent(value, 2);
+  return signedRatioPercent(value, 2);
 }
 
 function signedBps(value: string): string {
@@ -121,10 +121,10 @@ export function DistributionPanel({ distributions }: { distributions: OverviewDi
                 </div>
                 <div className="col-span-4 flex items-center justify-end gap-3 font-mono text-2xs tabular-nums sm:col-span-5">
                   <span className="text-muted-foreground">
-                    胜率 {b.win_rate_pct != null ? `${decimal(b.win_rate_pct, 0)}%` : "—"}
+                    胜率 {b.win_rate != null ? unsignedRatioPercent(b.win_rate, 0) : "—"}
                   </span>
-                  <span className={cn("hidden sm:inline", pnlToneClass(b.avg_return_pct))}>
-                    均 {b.avg_return_pct != null ? signedPct(b.avg_return_pct) : "—"}
+                  <span className={cn("hidden sm:inline", pnlToneClass(b.avg_return))}>
+                    均 {b.avg_return != null ? signedPct(b.avg_return) : "—"}
                   </span>
                   <span className={cn("min-w-[72px] text-right font-semibold", pnlToneClass(b.total_pnl))}>
                     {b.count > 0 ? signedYuan(b.total_pnl) : "—"}
@@ -163,7 +163,7 @@ function MonthlyBreakdownTable({ rows }: { rows: readonly OverviewMonthlyPnl[] }
               {m.buy_count}/{m.sell_count}
             </td>
             <td className="text-right font-mono text-muted-foreground tabular-nums">
-              {m.win_rate_pct != null ? `${decimal(m.win_rate_pct, 1)}%` : "—"}
+              {m.win_rate != null ? unsignedRatioPercent(m.win_rate, 1) : "—"}
             </td>
             <td className="text-right font-mono text-muted-foreground tabular-nums">{yuan(m.turnover)}</td>
             <td className="text-right font-mono text-faint tabular-nums">{yuan(m.fees)}</td>
@@ -340,7 +340,7 @@ export function ExecutionFunnelPanel({ funnel }: { funnel: OverviewExecutionFunn
         <span className="text-muted-foreground">
           申报股数成交率{" "}
           <b className="font-mono font-semibold text-foreground tabular-nums">
-            {funnel.fill_rate_pct != null ? `${decimal(funnel.fill_rate_pct, 1)}%` : "—"}
+            {funnel.fill_rate != null ? unsignedRatioPercent(funnel.fill_rate, 1) : "—"}
           </b>
         </span>
         <Tip content="滑点（bps）= 实际成交均价偏离计划限价的万分比；正数表示不利滑点（买贵/卖低），负数表示价格改善">
@@ -390,7 +390,7 @@ export function ExecutionFunnelPanel({ funnel }: { funnel: OverviewExecutionFunn
                   </span>
                   <div className="flex flex-none items-center gap-2 font-mono text-2xs tabular-nums">
                     <span className="font-medium text-foreground">{item.count} 次</span>
-                    <span className="w-11 text-right text-faint">{decimal(item.share_pct, 1)}%</span>
+                    <span className="w-11 text-right text-faint">{unsignedRatioPercent(item.share_ratio, 1)}</span>
                   </div>
                 </div>
               ))}
@@ -432,7 +432,7 @@ export function ExecutionFunnelPanel({ funnel }: { funnel: OverviewExecutionFunn
                       {row.filled_order_count}
                     </td>
                     <td className="text-right font-mono text-muted-foreground tabular-nums">
-                      {row.win_rate_pct != null ? `${decimal(row.win_rate_pct, 1)}%` : "—"}
+                      {row.win_rate != null ? unsignedRatioPercent(row.win_rate, 1) : "—"}
                     </td>
                     <td className={cn("text-right font-mono font-semibold tabular-nums", pnlToneClass(row.realized_pnl))}>
                       {signedYuan(row.realized_pnl)}

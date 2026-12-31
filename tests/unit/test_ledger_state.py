@@ -8,6 +8,7 @@ import pytest
 from tradedag_sdk import BEIJING, CorporateAction, Rejected, Security
 
 from tests.support.scenes import Clock
+from tradedag.formula.models import ConstantValue
 from tradedag.kernel.types import PositionKey
 from tradedag.trading.ledger.state import LedgerState
 from tradedag.trading.models import FeeRule, Fill, Lot, Plan, UnitConfig
@@ -53,7 +54,7 @@ def _plan(
         shares=shares,
         estimated_fee=fee,
         fee_rule=fee_rule,
-        rule=TradeRule(1, Pricing("fixed", price=price)),
+        rule=TradeRule(1, Pricing("value", value=ConstantValue(float(price), "yuan"))),
         input_ids=(),
         generated_at=at,
         deadline=at + timedelta(minutes=10),

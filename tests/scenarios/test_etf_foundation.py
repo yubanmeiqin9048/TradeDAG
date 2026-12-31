@@ -189,8 +189,8 @@ def test_field_catalog_http_exports_etf_security_rules(tmp_path: Path) -> None:
         assert tuple(rules["sz_etf_prefixes"]) == EXPECTED_SZ_ETF_PREFIXES
 
 
-def test_market_v7_contract_models_and_cli_check(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert MARKET_API_VERSION == 7
+def test_market_v8_contract_models_and_cli_check(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert MARKET_API_VERSION == 8
 
     now = datetime(2026, 11, 20, 10, 0, tzinfo=BEIJING)
     stamp = Stamp("s1", now, now, date(2026, 11, 20), "test")
@@ -201,7 +201,7 @@ def test_market_v7_contract_models_and_cli_check(tmp_path: Path, capsys: pytest.
         last=Decimal("3.815"),
         open=Decimal("3.800"),
         previous_close=Decimal("3.790"),
-        change_pct=Decimal("0.66"),
+        change_rate=Decimal("0.0066"),
         bids=(),
         asks=(),
         book_stamp=None,
@@ -218,7 +218,7 @@ def test_market_v7_contract_models_and_cli_check(tmp_path: Path, capsys: pytest.
         last=Decimal("3.815"),
         open=Decimal("3.800"),
         previous_close=Decimal("3.790"),
-        change_pct=Decimal("0.66"),
+        change_rate=Decimal("0.0066"),
         bids=(),
         asks=(),
         book_stamp=None,
@@ -241,7 +241,7 @@ def test_market_v7_contract_models_and_cli_check(tmp_path: Path, capsys: pytest.
 
     demo_dir = Path(__file__).resolve().parents[2] / "examples" / "market_plugins" / "demo"
     assert cli_main(["check", str(demo_dir)]) == 0
-    assert "market:v7" in capsys.readouterr().out
+    assert "market:v8" in capsys.readouterr().out
 
     v3_dir = tmp_path / "old_market_v3"
     pkg_dir = v3_dir / "old_market_v3"
@@ -366,7 +366,7 @@ def test_market_service_accepts_etfs_and_merges_iopv_and_etf_facts() -> None:
                         last=Decimal("3.816"),
                         open=Decimal("3.800"),
                         previous_close=Decimal("3.790"),
-                        change_pct=Decimal("0.69"),
+                        change_rate=Decimal("0.0069"),
                         bids=(),
                         asks=(),
                         book_stamp=st,
@@ -384,7 +384,7 @@ def test_market_service_accepts_etfs_and_merges_iopv_and_etf_facts() -> None:
                         last=Decimal("3.815") if "last" in wanted else None,
                         open=Decimal("3.800") if "last" in wanted else None,
                         previous_close=Decimal("3.790") if "last" in wanted else None,
-                        change_pct=Decimal("0.66") if "last" in wanted else None,
+                        change_rate=Decimal("0.0066") if "last" in wanted else None,
                         bids=(),
                         asks=(),
                         book_stamp=None,
@@ -594,7 +594,7 @@ def test_source_publication_accepts_etf_and_mixed_lists_and_rejects_out_of_scope
     svc = SourcePublicationService(clock, _Reader(mixed_members), plugin_id="demo_src")
     try:
         result = svc.candidates("demo_src", "mixed", now.date(), deadline)
-        assert result.status == "ready"
+        assert result.status == "complete"
         assert set(result.members) == set(mixed_members)
     finally:
         svc.close()
@@ -796,7 +796,7 @@ def test_http_watchlists_securities_node_reference_security_and_formula_trial_fo
             "formulas/trial-batch",
             {
                 "mode": "security",
-                "security": {"market": "SH", "code": "510300"},
+                "securities": [{"market": "SH", "code": "510300"}],
                 "definition": formula_def,
                 "use": use_payload,
             },
@@ -826,7 +826,7 @@ def test_http_watchlists_securities_node_reference_security_and_formula_trial_fo
             "formulas/trial-batch",
             json={
                 "mode": "security",
-                "security": {"market": "SH", "code": "510301"},
+                "securities": [{"market": "SH", "code": "510301"}],
                 "definition": formula_def,
                 "use": use_payload,
             },

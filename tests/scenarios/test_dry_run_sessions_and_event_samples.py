@@ -74,7 +74,7 @@ class MemoryMarketCapability(MarketCapability):
     def __init__(self, clock: Clock, prices: dict[Security, Decimal | None]) -> None:
         self._clock = clock
         self.prices = dict(prices)
-        self.change_pcts: dict[Security, Decimal] = {}
+        self.change_rates: dict[Security, Decimal] = {}
 
     def _quote_for(self, security: Security) -> Quote:
         now = self._clock.now()
@@ -90,7 +90,7 @@ class MemoryMarketCapability(MarketCapability):
             last=price,
             open=prev,
             previous_close=prev,
-            change_pct=self.change_pcts.get(security, Decimal("2.04")),
+            change_rate=self.change_rates.get(security, Decimal("0.0204")),
             bids=(BookLevel(1, price, Decimal(10000)),),
             asks=(BookLevel(1, price, Decimal(10000)),),
             book_stamp=stamp,
@@ -1034,7 +1034,7 @@ def test_order_event_samples_trade_and_cancel_preview_strictly_isolated(tmp_path
                         },
                         "rule": {
                             "priority": 0,
-                            "pricing": {"mode": "fixed", "price": "100.00"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 100.0, "unit": "yuan"}},
                             "confirmation": "manual",
                         },
                     },
@@ -1058,7 +1058,7 @@ def test_order_event_samples_trade_and_cancel_preview_strictly_isolated(tmp_path
                         },
                         "rule": {
                             "priority": 0,
-                            "pricing": {"mode": "fixed", "price": "9.50"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 9.5, "unit": "yuan"}},
                             "confirmation": "manual",
                         },
                     },

@@ -7,9 +7,10 @@ from typing import Literal
 import pytest
 
 from tests.unit.test_execution import Scene
+from tradedag.formula.models import ConstantValue
 from tradedag.kernel.types import Rejected, Security
 from tradedag.trading.execution._sql import ExecutionStore
-from tradedag.trading.models import AccountHolding, Batch, Fill, OrderEvidence, Position
+from tradedag.trading.models import AccountHolding, Batch, Fill, Position, TerminalOrderEvidence
 from tradedag.trading.rules import buy_quantity
 from tradedag.workflow.models import Pricing, TradeRule
 
@@ -68,7 +69,7 @@ def test_odd_lot_sell_priority_across_units_and_batches(tmp_path: Path, monkeypa
 def test_current_gate_and_input_deadline_with_no_authorization_backlog(tmp_path: Path):
     s = Scene(tmp_path / "db")
     s.gate.authorized = False
-    i = s.intent("600001", "n", 1, TradeRule(1, Pricing("fixed", price=D(10)), "auto"))
+    i = s.intent("600001", "n", 1, TradeRule(1, Pricing("value", value=ConstantValue(10.0, "yuan")), "auto"))
     i = replace(i, deadline=s.clock.at + timedelta(seconds=7))
     (preview,) = s.execution.plan_batch(Batch("b", "w", "r", (i,), 45))
     assert preview.status == "preview"
@@ -88,7 +89,7 @@ def test_incomplete_and_conflicting_evidence_does_not_unlock_order(tmp_path: Pat
     (p,) = s.execution.plan_batch(Batch("b", "w", "r", (s.intent("600001", "n", 1),)))
     o = s.execution.confirm_plan(p.plan_id)
     now = s.clock.at
-    e = OrderEvidence("e", o.order_id, "001", now, now.date(), "原委托", "accepted", 100, None, ())
+    e = TerminalOrderEvidence("e", o.order_id, "001", now, now.date(), "原委托", "accepted", 100, None, ())
     busy = s.execution.reconcile_order(o.order_id, e, "key")
     assert busy.filled_shares == 0 and busy.reconciliation == "needs_evidence"
     f = Fill("f", o.order_id, "001", now.date(), 100, D(1000))
@@ -111,7 +112,9 @@ def test_terminal_contradiction_after_release_is_ignored_without_recharging(tmp_
     (p,) = s.execution.plan_batch(Batch("b", "w", "r", (s.intent("600001", "n", 1),)))
     o = s.execution.confirm_plan(p.plan_id)
     now = s.clock.at
-    e = OrderEvidence("end", o.order_id, "001", now, now.date(), "撤余凭证", "remainder_cancelled", 0, p.shares, ())
+    e = TerminalOrderEvidence(
+        "end", o.order_id, "001", now, now.date(), "撤余凭证", "remainder_cancelled", 0, p.shares, ()
+    )
     reconciled = s.execution.reconcile_order(o.order_id, e)
     assert reconciled.reconciliation == "reconciled"
     f = Fill("late", o.order_id, "001", now.date(), 100, D(999))

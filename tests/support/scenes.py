@@ -108,7 +108,7 @@ class OfflineMarketCapability(MarketCapability):
                 last=last,
                 open=Decimal(10),
                 previous_close=Decimal(10),
-                change_pct=(last / Decimal(10) - 1) * 100,
+                change_rate=last / Decimal(10) - 1,
                 bids=(),
                 asks=(),
                 book_stamp=book,
@@ -589,7 +589,11 @@ def trade(
     *,
     shares: int = 200,
 ) -> dict[str, Any]:
-    rule = {"priority": priority, "confirmation": confirmation, "pricing": {"mode": "fixed", "price": "10"}}
+    rule = {
+        "priority": priority,
+        "confirmation": confirmation,
+        "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10, "unit": "yuan"}},
+    }
     if not unit:
         return {
             "kind": "trade",

@@ -100,11 +100,6 @@ function MemberDetailList({
         const s = subjectText(m.subject);
         const computedFields = m.computed_fields ?? [];
         const evaluations = currentNode?.config.kind === "route" ? (m.evaluations ?? []) : [];
-        const measuredOutputs = Object.entries(m.outputs ?? {}).flatMap(([snapId, dict]) =>
-          Object.entries(dict ?? {}).map(([k, val]) => ({ key: `${snapId}:${k}`, name: k, val })),
-        );
-        const computedNames = new Set(computedFields.map((cf) => cf.name));
-        const extraOutputs = measuredOutputs.filter((o) => !computedNames.has(o.name));
 
         return (
           <li key={idx} className="flex flex-col gap-1 px-2.5 py-2 text-2xs">
@@ -123,7 +118,7 @@ function MemberDetailList({
               </span>
             </div>
 
-            {(computedFields.length > 0 || extraOutputs.length > 0) && (
+            {computedFields.length > 0 && (
               <div className="flex flex-wrap gap-1 pt-0.5">
                 {computedFields.map((cf) => {
                   const isNewHere =
@@ -149,15 +144,6 @@ function MemberDetailList({
                     </span>
                   );
                 })}
-                {extraOutputs.map((out) => (
-                  <span
-                    key={out.key}
-                    className="inline-flex items-center gap-1 rounded bg-inset/70 px-1.5 py-0.5 font-mono text-[10.5px] text-body tabular-nums"
-                  >
-                    <span className="font-sans text-muted-foreground">{out.name}</span>
-                    <span>{Number(out.val.toFixed(4))}</span>
-                  </span>
-                ))}
               </div>
             )}
 

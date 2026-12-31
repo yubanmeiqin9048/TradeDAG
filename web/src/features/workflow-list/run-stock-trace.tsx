@@ -47,7 +47,7 @@ import {
   type ConditionEvaluation,
   type ConditionNode,
   type FormulaUse,
-  type NumericOperand,
+  type ValueSpec,
 } from "@/features/workflow-editor/lib/graph";
 import { formatTradeSizingDetail } from "@/features/workflow-editor/lib/node-preview";
 import {
@@ -62,7 +62,6 @@ import {
 } from "@/features/workflow-editor/lib/node-summary";
 import {
   conditionSummary,
-  formulaText,
   operandText,
   routeSummary,
 } from "@/features/workflow-editor/lib/route-rules";
@@ -116,7 +115,7 @@ export function evaluationMeasurementText(
   defs: readonly Definition[] = [],
 ): string | null {
   if (ev.measurement) {
-    const isSignal = node?.kind === "compare" && isSignalOperand(node.left as NumericOperand, defs);
+    const isSignal = node?.kind === "compare" && isSignalOperand(node.left as ValueSpec, defs);
     return formatMeasurement(ev.measurement, isSignal);
   }
   return null;
@@ -198,7 +197,7 @@ export function ConditionEvalTree({
   const meas = measurementForEvaluatedCondition(
     status,
     evalNode?.measurement,
-    isSignalOperand(node.left as NumericOperand, defs),
+    isSignalOperand(node.left as ValueSpec, defs),
   );
   return (
     <div
@@ -546,10 +545,8 @@ export function nodeConfigDetails(
     case "compute":
       return {
         heading: "顺序计算项",
-        items: c.fields.map((item, idx) =>
-          item.kind === "field"
-            ? `${idx + 1}. ${item.name} = ${operandText(item.value as NumericOperand, defs)}`
-            : `${idx + 1}. ${formulaText(item.use as FormulaUse, defs)}`,
+        items: c.fields.map(
+          (item, idx) => `${idx + 1}. ${item.name} = ${operandText(item.value as ValueSpec, defs)}`,
         ),
       };
     case "route": {
@@ -607,7 +604,7 @@ export function nodeConfigDetails(
         items: c.terms.map((t, idx) => {
           const dir = t.direction === "descending" ? "↓降序" : "↑升序";
           const weight = c.method === "weighted" ? ` · 权重 ${t.weight}` : t.weight === 0 ? " · 权重 0（未启用）" : "";
-          const label = operandText(t.value as NumericOperand, defs);
+          const label = operandText(t.value as ValueSpec, defs);
           return `${idx + 1}. ${label} ${dir}${weight}`;
         }),
       };
@@ -634,7 +631,7 @@ export function nodeConfigDetails(
           `单元：${unitDesc}`,
           `有效期：${POSITION_LIMIT_DURATION_LABEL[c.duration]}`,
           `方式：${POSITION_LIMIT_OPERATION_LABEL[c.operation]}`,
-          `目标：${operandText(c.value as NumericOperand, defs)}`,
+          `目标：${operandText(c.value as ValueSpec, defs)}`,
         ],
       };
     }

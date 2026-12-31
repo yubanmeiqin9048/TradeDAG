@@ -20,7 +20,6 @@ from tradedag.formula.models import (
     FormulaSnapshot,
     FormulaUse,
     PositionContext,
-    Preset,
 )
 from tradedag.formula.service import FormulaService
 from tradedag.formula.validation import dependencies, select, validate_definition
@@ -33,7 +32,6 @@ from tradedag.workflow.models import (
     Comparison,
     ConditionGroup,
     ConditionNode,
-    ConstantOperand,
     Member,
     RouteNode,
     RouteRule,
@@ -59,8 +57,8 @@ def prepared(key: str, output: str | None):
     definition = CATALOG[key]
     snapshot, inputs = fixture(definition, output, 100, volume=40000)
     history = replace(inputs.history, bars=tuple(replace(b, high=D(12)) for b in inputs.history.bars))
-    quote = Quote(SECURITY, STAMP, D(12), D(10), D(10), D(20), (), (), None, D(15), D(200000), D(2400000), None, ())
-    quote = replace(quote, auction_price=D(10), auction_amount=D(100000), main_net_inflow=D(5000), flow_stamp=STAMP)
+    quote = Quote(SECURITY, STAMP, D(12), D(10), D(10), D("0.20"), (), (), None, D(15), D(200000), D(2400000), None, ())
+    quote = replace(quote, auction_amount=D(100000), main_net_inflow=D(5000), flow_stamp=STAMP)
     facts = SecurityFacts(
         replace(SECURITY, name="普通股"),
         STAMP,
@@ -140,7 +138,7 @@ def test_closing_limit_trial_and_exclusive_route_use_same_security_evidence(stat
     day = NOW.date()
     original = LimitEvents(STAMP, frozenset(), (), (day,))
     basis = LimitBasis(
-        SECURITY, day, day - timedelta(days=1), D(10), 10, D(11), D(11 if status == "sealed" else 10), False
+        SECURITY, day, day - timedelta(days=1), D(10), D("0.10"), D(11), D(11 if status == "sealed" else 10), False
     )
     supplement = (
         replace(
@@ -161,13 +159,11 @@ def test_closing_limit_trial_and_exclusive_route_use_same_security_evidence(stat
     market.previous_trading_days.return_value = (day,)
     market.limit_events.return_value = original
     market.supplement_limit_events.return_value = supplement
-    condition = CompareCondition(
-        FormulaOutputValue(snapshot.use, "收盘涨停"), Comparison("eq", ConstantOperand(1), None)
-    )
+    condition = CompareCondition(FormulaOutputValue(snapshot.use, "收盘涨停"), Comparison("eq", ConstantValue(1), None))
     config = RouteNode(
         "route", (RouteRule("hold", "延期", ConditionGroup("all", (condition,))),), match_mode="exclusive"
     )
-    member = Member(PositionKey("unit", SECURITY), (), {}, (), None, None, None, None)
+    member = Member(PositionKey("unit", SECURITY), (), (), None, None, None, None)
     evidence = Evidence(NOW + timedelta(minutes=1))
     cache = RoundCache()
     for _ in range(2):
@@ -184,7 +180,7 @@ def test_closing_limit_trial_and_exclusive_route_use_same_security_evidence(stat
         Mock(),
         service.clock,
         mode="security",
-        security=SECURITY,
+        securities=(SECURITY,),
         definition=snapshot.definition,
         use=snapshot.use,
     )
@@ -293,7 +289,6 @@ def test_every_builtin_formula_compiles_and_evaluates(definition):
         ("limit-up-events", "涨停次数", 4),
         ("limit-up-events", "连板数", 1),
         ("limit-up-events", "炸板次数", 2),
-        ("open-auction", "竞价涨幅", 0),
         ("open-auction", "开盘涨幅", 0),
         ("range", "总市值", 240_000_000),
         ("range", "流通市值", 120_000_000),
@@ -353,7 +348,7 @@ def _conditions(
 
     from tradedag.workflow.models import iter_conditions, iter_value_spec_uses
 
-    member = Member(inputs.subject, (), {}, (), None, None, None, None)
+    member = Member(inputs.subject, (), (), None, None, None, None)
     results: list[bool] = []
     for cond in conditions:
         group = cond if isinstance(cond, ConditionGroup) else ConditionGroup("all", (cond,))
@@ -394,7 +389,7 @@ def test_position_return_workflow_thresholds_include_equality(value, expected):
             D(12),
             D(10),
             D(10),
-            D(20),
+            D("0.20"),
             (),
             (),
             None,
@@ -413,11 +408,11 @@ def test_position_return_workflow_thresholds_include_equality(value, expected):
             (
                 CompareCondition(
                     FormulaOutputValue(snapshot.use, snapshot.use.outputs[0]),
-                    Comparison("le", ConstantOperand(-0.03), None),
+                    Comparison("le", ConstantValue(-0.03), None),
                 ),
                 CompareCondition(
                     FormulaOutputValue(snapshot.use, snapshot.use.outputs[0]),
-                    Comparison("ge", ConstantOperand(0.05), None),
+                    Comparison("ge", ConstantValue(0.05), None),
                 ),
             ),
         )
@@ -469,11 +464,11 @@ def test_vwap_deviation_workflow_can_select_both_sides(price, expected):
             (
                 CompareCondition(
                     FormulaOutputValue(snapshot.use, snapshot.use.outputs[0]),
-                    Comparison("ge", ConstantOperand(-0.25), None),
+                    Comparison("ge", ConstantValue(-0.25), None),
                 ),
                 CompareCondition(
                     FormulaOutputValue(snapshot.use, snapshot.use.outputs[0]),
-                    Comparison("lt", ConstantOperand(-0.25), None),
+                    Comparison("lt", ConstantValue(-0.25), None),
                 ),
             ),
         )
@@ -492,11 +487,11 @@ def test_intraday_drawdown_workflow_can_limit_or_trigger_at_threshold(price, exp
             (
                 CompareCondition(
                     FormulaOutputValue(snapshot.use, snapshot.use.outputs[0]),
-                    Comparison("le", ConstantOperand(0.125), None),
+                    Comparison("le", ConstantValue(0.125), None),
                 ),
                 CompareCondition(
                     FormulaOutputValue(snapshot.use, snapshot.use.outputs[0]),
-                    Comparison("ge", ConstantOperand(0.125), None),
+                    Comparison("ge", ConstantValue(0.125), None),
                 ),
             ),
         )
@@ -513,11 +508,11 @@ def test_position_intraday_drawdown_workflow_combines_peak_profit_and_drawdown()
         (
             CompareCondition(
                 FormulaOutputValue(replace(use, outputs=("日内高点浮盈",)), "日内高点浮盈"),
-                Comparison("ge", ConstantOperand(0.02), None),
+                Comparison("ge", ConstantValue(0.02), None),
             ),
             CompareCondition(
                 FormulaOutputValue(replace(use, outputs=("日内回撤",)), "日内回撤"),
-                Comparison("ge", ConstantOperand(0.03), None),
+                Comparison("ge", ConstantValue(0.03), None),
             ),
         ),
     )
@@ -590,7 +585,7 @@ def test_volume_surge_is_turnover_surge_with_workflow_threshold(volume, expected
         (
             CompareCondition(
                 FormulaOutputValue(snapshot.use, snapshot.use.outputs[0]),
-                Comparison("ge", ConstantOperand(2), None),
+                Comparison("ge", ConstantValue(2), None),
             ),
         ),
     ) == (expected,)
@@ -608,7 +603,7 @@ def test_60_day_high_is_zero_drawdown_including_current_high(high, expected):
         (
             CompareCondition(
                 FormulaOutputValue(snapshot.use, snapshot.use.outputs[0]),
-                Comparison("le", ConstantOperand(0), None),
+                Comparison("le", ConstantValue(0), None),
             ),
         ),
     ) == (expected,)
@@ -728,7 +723,7 @@ def test_board_workflow_filter_returns_checks_without_storing_outputs():
     service.market = Mock(spec_set=MarketData)
     service.market.cached_name.return_value = None
     rows = tuple(
-        Member(security, (), {}, (), None, None, None, None)
+        Member(security, (), (), None, None, None, None)
         for security in (SECURITY, replace(SECURITY, market="SH", code="688001"))
     )
     config = RouteNode(
@@ -756,7 +751,6 @@ def test_board_workflow_filter_returns_checks_without_storing_outputs():
         (excluded,) = routed.by_port["other"]
         assert kept.problem is excluded.problem is None
         assert (kept.evaluations[0].status, excluded.evaluations[0].status) == ("matched", "not_matched")
-        assert kept.outputs == excluded.outputs == {}
         assert evidence.stamps == {}
     assert service.formulas.matches.call_count == 2
     service.formulas.evaluate.assert_not_called()
@@ -831,11 +825,11 @@ def test_workflow_collects_selected_name_or_capital_dependencies(key, output, fi
     configure_batches(service.market)
     service.market.history.return_value = inputs.history
     service.market.facts.return_value = inputs.facts
-    member = Member(SECURITY, (), {}, (), None, None, None, None)
+    member = Member(SECURITY, (), (), None, None, None, None)
     cond = (
-        CompareCondition(FormulaOutputValue(snapshot.use, None), Comparison("eq", ConstantOperand(1), None))
+        CompareCondition(FormulaOutputValue(snapshot.use, None), Comparison("eq", ConstantValue(1), None))
         if output is None
-        else CompareCondition(FormulaOutputValue(snapshot.use, output), Comparison("ge", ConstantOperand(0), None))
+        else CompareCondition(FormulaOutputValue(snapshot.use, output), Comparison("ge", ConstantValue(0), None))
     )
     config = RouteNode(
         "route",
@@ -857,11 +851,11 @@ def test_workflow_collects_selected_name_or_capital_dependencies(key, output, fi
     assert result_member.problem is None and result_member.evaluations[0].status == "matched"
     service.market.quote.assert_not_called()
     if financial:
-        assert result_member.outputs[snapshot.snapshot_id] == pytest.approx({output: 0.001})
+        measurement = result_member.evaluations[0].condition.items[0].measurement
+        assert measurement is not None and measurement.left_value == pytest.approx(0.001)
         service.market.facts.assert_called_once_with(SECURITY, evidence.deadline, financial=True)
         service.market.history.assert_called_once_with(SECURITY, snapshot.use.inputs, NOW, evidence.deadline)
     else:
-        assert result_member.outputs == {}
         service.market.facts.assert_called_once_with(SECURITY, evidence.deadline)
         service.market.history.assert_not_called()
 
@@ -884,7 +878,7 @@ def test_trial_collects_capital_and_reports_financial_evidence():
         Mock(),
         clock,
         mode="security",
-        security=SECURITY,
+        securities=(SECURITY,),
         definition=snapshot.definition,
         use=snapshot.use,
     )
@@ -896,7 +890,7 @@ def test_trial_collects_capital_and_reports_financial_evidence():
     market.history.assert_not_called()
 
 
-def test_initialization_installs_builtins_and_reopen_preserves_edits_presets_and_snapshots(tmp_path):
+def test_initialization_installs_builtins_and_reopen_preserves_edits_and_snapshots(tmp_path):
     db = replace(WorkbenchDatabase.initialize(tmp_path / "db", components=ALL_SCHEMA_COMPONENTS), synchronous="OFF")
     library = FormulaService(db, ReferencesView())
     assert len(library.list_formulas()) == len(CATALOG)
@@ -912,15 +906,12 @@ def test_initialization_installs_builtins_and_reopen_preserves_edits_presets_and
     changed = library.save_formula(
         replace(CATALOG["rsi"], formula_id="custom-rsi", text="RSI:50;", archived=True, builtin=False)
     ).definition
-    preset = Preset(formula_id=changed.formula_id, preset_id="six", name="六周期", parameters={"N": 6})
-    library.save_preset(preset)
     use = FormulaUse(changed.formula_id, ("RSI",), {"N": ConstantValue(6)}, InputSpec("day", "none", False, 1))
     with db.write() as tx:
         old = library.snapshot(tx, "old-run", use)
     reopened = FormulaService(WorkbenchDatabase.open(db.directory, components=ALL_SCHEMA_COMPONENTS), ReferencesView())
     assert reopened.get_formula(changed.formula_id) == changed
     assert reopened.get_snapshot(old.snapshot_id).definition == changed
-    assert reopened.presets(changed.formula_id) == (preset,)
     assert len(reopened.list_formulas()) == len(CATALOG) + 1
 
 
@@ -928,7 +919,7 @@ def test_turnover_auction_output_uses_auction_and_capital_without_history():
     snapshot, inputs = prepared("turnover-range", "竞价换手率")
     deps = dependencies(select(snapshot.definition, snapshot.use))
     assert deps.minimum_bars == 0
-    assert set(deps.current_fields) == {"auction_amount", "auction_price"}
+    assert set(deps.current_fields) == {"auction_amount", "open"}
     assert deps.fact_fields == ("circulating_shares",)
     assert evaluate(snapshot, replace(inputs, history=None)) == pytest.approx({"竞价换手率": 0.001})
 
@@ -937,5 +928,5 @@ def test_turnover_auction_output_uses_auction_and_capital_without_history():
     assert missing_amount.value.problem.code == "missing_input"
 
     with pytest.raises(Rejected) as zero_price:
-        evaluate(snapshot, replace(inputs, history=None, current=replace(inputs.current, auction_price=D(0))))
+        evaluate(snapshot, replace(inputs, history=None, current=replace(inputs.current, open=D(0))))
     assert zero_price.value.problem.code == "division_by_zero"

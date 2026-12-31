@@ -1,10 +1,10 @@
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { renderWithRouter as render } from "@/test/router";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { vi } from "vitest";
 
-import { api, type AvailableField, type Definition } from "@/shared/api/resources";
+import { type AvailableField, type Definition } from "@/shared/api/resources";
 import {
   constantOperand,
   defaultComparison,
@@ -230,11 +230,11 @@ it("排序仍默认选择首输出，且可批量追加但不提供仅筛选公�
     return <NodeForm config={config} catalog={{ ...catalog, formulas: [...catalog.formulas, singleSignal, boardFilter] }} inputs={[]} onChange={setConfig} />;
   }
   render(<Editor />);
-  fireEvent.keyDown(screen.getByRole("combobox", { name: "排序项 1 选择公式" }), { key: "ArrowDown" });
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "排序依据 选择公式" }), { key: "ArrowDown" });
   expect(screen.queryByRole("option", { name: /板块排除/ })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("option", { name: singleSignal.name }));
   expect(saved!).toMatchObject({ terms: [{ value: { kind: "formula", output: "现价", use: { formula_id: singleSignal.formula_id, outputs: ["现价"] } } }] });
-  await selectOption(screen.getByRole("combobox", { name: "排序项 1 选择公式" }), "MACD");
+  await selectOption(screen.getByRole("combobox", { name: "排序依据 选择公式" }), "MACD");
   fireEvent.click(screen.getByRole("checkbox", { name: "DEA" }));
   fireEvent.click(screen.getByRole("button", { name: /追加为新排序项/ }));
   expect(
@@ -673,7 +673,7 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
   expect(addCondRow?.className).not.toContain("sticky");
 });
 
-it("统一数值操作数面板支持两侧独立选同公式不同参数、套用参数预设，保存重开不丢参数", async () => {
+it("统一数值操作数面板支持两侧独立选同公式不同参数，保存重开不丢参数", async () => {
   const maFormula: Catalog["formulas"][number] = {
     formula_id: "ma",
     name: "技术 · 均线",
@@ -683,79 +683,64 @@ it("统一数值操作数面板支持两侧独立选同公式不同参数、套�
     archived: false,
     builtin: false,
   };
-  const presetSpy = vi.spyOn(api, "presets").mockResolvedValue({
-    items: [
-      { preset_id: "p-ma20", formula_id: "ma", name: "20日均线", parameters: { N: 20 } },
+
+  let saved: NodeConfig;
+  function Editor({ initial }: { initial: NodeConfig }) {
+    const [config, setConfig] = useState<NodeConfig>(initial);
+    saved = config;
+    return (
+      <NodeForm
+        config={config}
+        catalog={{ strategies: [], units: [], formulas: [maFormula] }}
+        inputs={[]}
+        onChange={setConfig}
+      />
+    );
+  }
+
+  const start = routeCfg([emptyCompareCondition()]);
+  render(<Editor initial={start} />);
+
+  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
+
+  await selectOption(screen.getByRole("combobox", { name: "左侧 选择公式" }), "技术 · 均线");
+  fireEvent.change(screen.getByLabelText("左侧 N"), { target: { value: "5" } });
+
+  await selectOption(screen.getByRole("combobox", { name: "比较 右侧 值来源" }), "公式输出");
+  await selectOption(screen.getByRole("combobox", { name: "比较 右侧 选择公式" }), "技术 · 均线");
+  fireEvent.change(screen.getByLabelText("比较 右侧 N"), { target: { value: "20" } });
+
+  expect(saved!).toMatchObject({
+    kind: "route",
+    match_mode: "exclusive",
+    rules: [
+      {
+        port_id: "rule-1",
+        name: "均线(5) > 均线(20)",
+        condition: {
+          kind: "group",
+          items: [
+            {
+              kind: "compare",
+              left: { kind: "formula", output: "均线", use: { formula_id: "ma", outputs: ["均线"], parameters: { N: constantOperand(5) } } },
+              comparison: {
+                operator: "gt",
+                threshold: { kind: "formula", output: "均线", use: { formula_id: "ma", outputs: ["均线"], parameters: { N: constantOperand(20) } } },
+                upper: null,
+              },
+            },
+          ],
+        },
+      },
     ],
-    total: 1,
-    refreshed_at: "2026-12-05T01:00:00Z",
   });
 
-  try {
-    let saved: NodeConfig;
-    function Editor({ initial }: { initial: NodeConfig }) {
-      const [config, setConfig] = useState<NodeConfig>(initial);
-      saved = config;
-      return (
-        <NodeForm
-          config={config}
-          catalog={{ strategies: [], units: [], formulas: [maFormula] }}
-          inputs={[]}
-          onChange={setConfig}
-        />
-      );
-    }
-
-    const start = routeCfg([emptyCompareCondition()]);
-    render(<Editor initial={start} />);
-
-    fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-
-    await selectOption(screen.getByRole("combobox", { name: "左侧 选择公式" }), "技术 · 均线");
-    fireEvent.change(screen.getByLabelText("左侧 N"), { target: { value: "5" } });
-
-    await selectOption(screen.getByRole("combobox", { name: "比较 右侧 值来源" }), "公式输出");
-    await selectOption(screen.getByRole("combobox", { name: "比较 右侧 选择公式" }), "技术 · 均线");
-
-    const rightPresetSelect = await waitFor(() =>
-      screen.getByRole("combobox", { name: "比较 右侧 参数预设" }),
-    );
-    await selectOption(rightPresetSelect, "20日均线");
-
-    expect(saved!).toMatchObject({
-      kind: "route",
-      match_mode: "exclusive",
-      rules: [
-        {
-          port_id: "rule-1",
-          name: "均线(5) > 均线(20)",
-          condition: {
-            kind: "group",
-            items: [
-              {
-                kind: "compare",
-                left: { kind: "formula", output: "均线", use: { formula_id: "ma", outputs: ["均线"], parameters: { N: constantOperand(5) } } },
-                comparison: {
-                  operator: "gt",
-                  threshold: { kind: "formula", output: "均线", use: { formula_id: "ma", outputs: ["均线"], parameters: { N: constantOperand(20) } } },
-                  upper: null,
-                },
-              },
-            ],
-          },
-        },
-      ],
-    });
-
-    const persisted = JSON.stringify(saved!);
-    cleanup();
-    render(<Editor initial={JSON.parse(persisted) as NodeConfig} />);
-    fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-    expect(screen.getByLabelText("左侧 N")).toHaveValue("5");
-    expect(screen.getByLabelText("比较 右侧 N")).toHaveValue("20");
-  } finally {
-    presetSpy.mockRestore();
-  }
+  const persisted = JSON.stringify(saved!);
+  cleanup();
+  render(<Editor initial={JSON.parse(persisted) as NodeConfig} />);
+  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
+  expect(screen.getByLabelText("左侧 N")).toHaveValue("5");
+  expect(screen.getByLabelText("比较 右侧 N")).toHaveValue("20");
 });
 
 it("按后端可用字段目录开放排序名次与排序得分并支持引用字段选择", async () => {
@@ -1255,7 +1240,7 @@ it("买入节点与持仓节点支持同时勾选实盘与模拟单元并展示�
     },
     rule: {
       priority: 0,
-      pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+      pricing: { mode: "counterparty", rank: 1, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
       confirmation: "manual",
       shortage_policy: "best_effort",
       opening_auction: false,
@@ -1331,7 +1316,7 @@ it("交易节点支持切换全部数量方式、调仓方向与最小差额，�
     max_buy_count: null,
     rule: {
       priority: 0,
-      pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+      pricing: { mode: "counterparty", rank: 1, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
       confirmation: "manual",
       shortage_policy: "best_effort",
       opening_auction: false,
@@ -1590,7 +1575,7 @@ it("筛选节点支持确认方式（连续次数/持续秒数）、放行方式
   expect(latest.kind === "route" && latest.rules[0]!.pass_mode).toBe("rising_edge");
 });
 
-it("定价规则支持对手/同侧/最新/字段/公式与金额比例偏移，调仓默认对手一档", () => {
+it("定价规则支持对手/同侧/指定价格与金额比例偏移，调仓默认对手一档", () => {
   let latest: NodeConfig = {
     kind: "trade",
     action: "buy",
@@ -1606,7 +1591,14 @@ it("定价规则支持对手/同侧/最新/字段/公式与金额比例偏移，
     },
     rule: {
       priority: 0,
-      pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+      pricing: {
+        mode: "value",
+        rank: null,
+        value: fieldRefOperand("market", "previous_close"),
+        offset_mode: "none",
+        offset_value: "0",
+        clamp_to_limits: false,
+      },
       confirmation: "manual",
       shortage_policy: "best_effort",
       opening_auction: false,
@@ -1622,23 +1614,23 @@ it("定价规则支持对手/同侧/最新/字段/公式与金额比例偏移，
   render(<Harness />);
 
   fireEvent.click(screen.getByRole("radio", { name: "调仓" }));
-  expect(latest.kind === "trade" && latest.rule.pricing.mode).toBe("counterparty");
-  expect(latest.kind === "trade" && latest.rule.pricing.rank).toBe(1);
+  expect(latest.kind === "trade" && latest.rule.pricing?.mode).toBe("counterparty");
+  expect(latest.kind === "trade" && latest.rule.pricing?.rank).toBe(1);
   expect(screen.getByText("对手盘口 第 1 档")).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: /更多设置/ }));
   fireEvent.click(screen.getByRole("radio", { name: "按比例" }));
   const pctInput = screen.getByLabelText("比例偏移（%）");
   fireEvent.change(pctInput, { target: { value: "2" } });
-  expect(latest.kind === "trade" && latest.rule.pricing.offset_mode).toBe("pct");
-  expect(latest.kind === "trade" && latest.rule.pricing.offset_value).toBe("0.02");
+  expect(latest.kind === "trade" && latest.rule.pricing?.offset_mode).toBe("ratio");
+  expect(latest.kind === "trade" && latest.rule.pricing?.offset_value).toBe("0.02");
   expect(screen.getByText("偏移 +2%")).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("radio", { name: "按金额" }));
   const amtInput = screen.getByLabelText("金额偏移（元）");
   fireEvent.change(amtInput, { target: { value: "0.05" } });
-  expect(latest.kind === "trade" && latest.rule.pricing.offset_mode).toBe("amount");
-  expect(latest.kind === "trade" && latest.rule.pricing.offset_value).toBe("0.05");
+  expect(latest.kind === "trade" && latest.rule.pricing?.offset_mode).toBe("amount");
+  expect(latest.kind === "trade" && latest.rule.pricing?.offset_value).toBe("0.05");
   expect(screen.getByText("偏移 +0.05 元")).toBeInTheDocument();
 });
 
@@ -1659,7 +1651,14 @@ it("交易节点价格偏移说明体现按品种最小报价单位四舍五入�
     },
     rule: {
       priority: 0,
-      pricing: { mode: "fixed", rank: null, price: "1.235", value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+      pricing: {
+        mode: "value",
+        rank: null,
+        value: constantOperand(1.235, "yuan"),
+        offset_mode: "none",
+        offset_value: "0",
+        clamp_to_limits: false,
+      },
       confirmation: "manual",
       shortage_policy: "best_effort",
       opening_auction: false,
@@ -1674,9 +1673,9 @@ it("交易节点价格偏移说明体现按品种最小报价单位四舍五入�
   }
   render(<Harness />);
 
-  const fixedPriceInput = screen.getByLabelText("委托价格（元）");
+  const fixedPriceInput = screen.getByLabelText("委托价格 数值");
   fireEvent.change(fixedPriceInput, { target: { value: "1.238" } });
-  expect(latest.kind === "trade" && latest.rule.pricing.price).toBe("1.238");
+  expect(latest.kind === "trade" && latest.rule.pricing?.value).toEqual(constantOperand(1.238, "yuan"));
 
   fireEvent.click(screen.getByRole("button", { name: /更多设置/ }));
   const tipBtn = screen.getByRole("button", { name: "价格偏移说明" });
@@ -1687,7 +1686,7 @@ it("交易节点价格偏移说明体现按品种最小报价单位四舍五入�
 
   fireEvent.click(screen.getByRole("radio", { name: "按金额" }));
   fireEvent.change(screen.getByLabelText("金额偏移（元）"), { target: { value: "0.005" } });
-  expect(latest.kind === "trade" && latest.rule.pricing.offset_value).toBe("0.005");
+  expect(latest.kind === "trade" && latest.rule.pricing?.offset_value).toBe("0.005");
   expect(screen.getByText("偏移 +0.005 元")).toBeInTheDocument();
 });
 
@@ -1708,7 +1707,7 @@ it("交易节点将优先级收纳进更多设置，并根据工作流启用交�
     },
     rule: {
       priority: 0,
-      pricing: { mode: "counterparty", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+      pricing: { mode: "counterparty", rank: 1, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
       confirmation: "manual",
       shortage_policy: "best_effort",
       opening_auction: false,
@@ -1769,13 +1768,13 @@ it("交易节点将优先级收纳进更多设置，并根据工作流启用交�
   const clampCheckbox = screen.getByRole("checkbox", { name: "超涨跌停自动截断" });
   expect(clampCheckbox).not.toBeChecked();
   fireEvent.click(clampCheckbox);
-  expect(latest.kind === "trade" && latest.rule.pricing.clamp_to_limits).toBe(true);
+  expect(latest.kind === "trade" && latest.rule.pricing?.clamp_to_limits).toBe(true);
   fireEvent.click(moreBtn);
   expect(moreBtn).toHaveTextContent("超涨跌停截断");
   expect(moreBtn).toHaveTextContent("优先级 -1");
 });
 
-it("交易节点价格基准按动作裁剪冗余买价/卖价并标注盘口方向，同时兼容已有旧配置回显", async () => {
+it("交易节点价格基准提供三模式标注盘口方向，指定价格下支持 6 个常用快捷按钮", async () => {
   const user = userEvent.setup();
   let latest: NodeConfig = {
     kind: "trade",
@@ -1792,7 +1791,14 @@ it("交易节点价格基准按动作裁剪冗余买价/卖价并标注盘口方
     },
     rule: {
       priority: 0,
-      pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+      pricing: {
+        mode: "value",
+        rank: null,
+        value: fieldRefOperand("market", "previous_close"),
+        offset_mode: "none",
+        offset_value: "0",
+        clamp_to_limits: false,
+      },
       confirmation: "manual",
       shortage_policy: "best_effort",
       opening_auction: false,
@@ -1805,72 +1811,45 @@ it("交易节点价格基准按动作裁剪冗余买价/卖价并标注盘口方
     latest = config;
     return <NodeForm config={config} catalog={catalog} inputs={[]} onChange={setConfig} />;
   }
-  const { unmount } = render(<Harness />);
+  render(<Harness />);
 
-  // 买入节点：隐藏冗余的买价/卖价，对手/同侧标明对应卖盘/买盘
+  // 指定价格下展示 6 个快捷价格按钮
+  for (const label of ["最新价", "涨停价", "跌停价", "开盘价", "昨收价", "固定价"]) {
+    expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+  }
+  await user.click(screen.getByRole("button", { name: "涨停价" }));
+  expect(latest.kind === "trade" && latest.rule.pricing?.value).toEqual(fieldRefOperand("market", "upper_limit"));
+  await user.click(screen.getByRole("button", { name: "固定价" }));
+  expect(latest.kind === "trade" && latest.rule.pricing?.value).toEqual(constantOperand(0, "yuan"));
+
+  // 买入节点：对手/同侧标明对应卖盘/买盘
   await user.click(screen.getByRole("combobox", { name: "价格基准" }));
   expect(await screen.findByRole("option", { name: "对手盘口（卖盘）" })).toBeInTheDocument();
   expect(screen.getByRole("option", { name: "同侧盘口（买盘）" })).toBeInTheDocument();
-  expect(screen.queryByRole("option", { name: "买价" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("option", { name: "卖价" })).not.toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "指定价格" })).toBeInTheDocument();
   await user.click(screen.getByRole("option", { name: "对手盘口（卖盘）" }));
-  expect(latest.kind === "trade" && latest.rule.pricing.mode).toBe("counterparty");
+  expect(latest.kind === "trade" && latest.rule.pricing?.mode).toBe("counterparty");
 
-  // 卖出节点：对手/同侧标明对应买盘/卖盘，同样隐藏买价/卖价
+  // 卖出节点：对手/同侧标明对应买盘/卖盘
   await user.click(screen.getByRole("radio", { name: "卖出" }));
   await user.click(screen.getByRole("combobox", { name: "价格基准" }));
   expect(await screen.findByRole("option", { name: "对手盘口（买盘）" })).toBeInTheDocument();
   expect(screen.getByRole("option", { name: "同侧盘口（卖盘）" })).toBeInTheDocument();
-  expect(screen.queryByRole("option", { name: "买价" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("option", { name: "卖价" })).not.toBeInTheDocument();
   await user.keyboard("{Escape}");
 
-  // 调仓节点：使用无方向括号的对手盘口/同侧盘口，且隐藏买价/卖价
+  // 调仓节点：使用无方向括号的对手盘口/同侧盘口
   await user.click(screen.getByRole("radio", { name: "调仓" }));
   await user.click(screen.getByRole("combobox", { name: "价格基准" }));
   expect(await screen.findByRole("option", { name: "对手盘口" })).toBeInTheDocument();
   expect(screen.getByRole("option", { name: "同侧盘口" })).toBeInTheDocument();
-  expect(screen.queryByRole("option", { name: "买价" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("option", { name: "卖价" })).not.toBeInTheDocument();
   await user.keyboard("{Escape}");
-  unmount();
-
-  // 旧配置已存 mode="ask" 时，仍保留该已选项以便回显，但不暴露未选中的 bid
-  const legacyBuy: NodeConfig = {
-    kind: "trade",
-    action: "buy",
-    unit_scope: "fixed",
-    unit_ids: ["u1"],
-    sizing: {
-      mode: "fixed_shares",
-      value: constantOperand(100, "shares"),
-      direction: "both",
-      min_delta_unit: "amount",
-      scale_with_position_limit: true,
-      reserve_for_remaining_quota: false,
-    },
-    rule: {
-      priority: 0,
-      pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
-      confirmation: "manual",
-      shortage_policy: "best_effort",
-      opening_auction: false,
-      closing_auction: false,
-      pre_submit: false,
-    },
-  };
-  render(<NodeForm config={legacyBuy} catalog={catalog} inputs={[]} onChange={() => {}} />);
-  expect(screen.getByRole("combobox", { name: "价格基准" })).toHaveTextContent("卖价");
-  await user.click(screen.getByRole("combobox", { name: "价格基准" }));
-  expect(await screen.findByRole("option", { name: "卖价" })).toBeInTheDocument();
-  expect(screen.queryByRole("option", { name: "买价" })).not.toBeInTheDocument();
 });
 
 it("参考证券选择器支持选择场内 ETF 作为行情参考基准并拒绝范围外代码", async () => {
   let saved: NodeConfig = routeCfg([
     {
       kind: "compare",
-      left: fieldRefOperand("market", "change_pct"),
+      left: fieldRefOperand("market", "change_rate"),
       comparison: { operator: "gt", threshold: constantOperand(0, "percent"), upper: null },
     },
   ]);

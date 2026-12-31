@@ -33,6 +33,7 @@ const EMPTY_FIELD_CATALOG: FieldCatalog = {
     functions: [],
     fields: [],
     keywords: [],
+    snippets: [],
   },
   change_topics: [],
   security_rules: {

@@ -55,14 +55,14 @@ def _make_quote(
 ) -> Quote:
     now = clock.now()
     stamp = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), "offline_market")
-    change_pct = (last / prev_close - Decimal(1)) * Decimal(100)
+    change_rate = last / prev_close - Decimal(1)
     return Quote(
         security=security,
         stamp=stamp,
         last=last,
         open=prev_close,
         previous_close=prev_close,
-        change_pct=change_pct,
+        change_rate=change_rate,
         bids=bids or (BookLevel(1, last, Decimal(50000)),),
         asks=asks or (BookLevel(1, last, Decimal(50000)),),
         book_stamp=stamp,
@@ -146,7 +146,7 @@ def test_e2e_five_step_shortest_selection_flow(tmp_path: Path, monkeypatch: pyte
                                     "items": [
                                         {
                                             "kind": "compare",
-                                            "left": {"kind": "field", "namespace": "market", "field": "change_pct"},
+                                            "left": {"kind": "field", "namespace": "market", "field": "change_rate"},
                                             "comparison": {
                                                 "operator": "lt",
                                                 "threshold": {"kind": "constant", "value": 0.05},
@@ -163,7 +163,7 @@ def test_e2e_five_step_shortest_selection_flow(tmp_path: Path, monkeypatch: pyte
                     "n4_sort",
                     {
                         "kind": "sort",
-                        "method": "single",
+                        "method": "lexicographic",
                         "terms": [
                             {
                                 "value": {"kind": "field", "namespace": "market", "field": "amount"},
@@ -326,7 +326,7 @@ def test_e2e_morning_watchlist_and_intraday_tiered_buy_only_rebalance(
                     "sort_morning",
                     {
                         "kind": "sort",
-                        "method": "single",
+                        "method": "lexicographic",
                         "terms": [
                             {
                                 "value": {"kind": "field", "namespace": "computed", "field": "早盘得分"},
@@ -622,7 +622,7 @@ def test_e2e_day_trading_t0_cancel_and_order_event_rebalance_and_serial_blocking
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 300}},
                         "rule": {
                             "priority": 10,
-                            "pricing": {"mode": "fixed", "price": "10.00"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
                             "confirmation": "manual",
                             "shortage_policy": "best_effort",
                         },
@@ -682,7 +682,7 @@ def test_e2e_day_trading_t0_cancel_and_order_event_rebalance_and_serial_blocking
                         },
                         "rule": {
                             "priority": 10,
-                            "pricing": {"mode": "fixed", "price": "10.00"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
                             "confirmation": "manual",
                             "shortage_policy": "best_effort",
                         },
@@ -709,7 +709,7 @@ def test_e2e_day_trading_t0_cancel_and_order_event_rebalance_and_serial_blocking
                         "sizing": {"mode": "all"},
                         "rule": {
                             "priority": 10,
-                            "pricing": {"mode": "fixed", "price": "10.00"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
                             "confirmation": "manual",
                             "shortage_policy": "best_effort",
                         },
@@ -926,7 +926,7 @@ def test_e2e_grid_resting_limit_order_and_unknown_outcome_serial_blocking(
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100}},
                         "rule": {
                             "priority": 10,
-                            "pricing": {"mode": "fixed", "price": "9.80"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 9.8, "unit": "yuan"}},
                             "confirmation": "manual",
                             "shortage_policy": "best_effort",
                         },

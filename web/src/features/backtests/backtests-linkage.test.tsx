@@ -23,7 +23,6 @@ import {
 } from "@/shared/api/resources";
 import { selectOption } from "@/test/ui";
 import { toast } from "@/shared/ui/toast";
-import { getNodeTypes } from "@/shared/lib/field-catalog";
 import { constantOperand, formulaOperand } from "@/features/workflow-editor/lib/graph";
 import "./backtests-page";
 import "@/features/workflow-list/workflows-page";
@@ -227,7 +226,6 @@ const LOCKED_REVISION: Revision = {
 function mockShellAndCatalog() {
   vi.spyOn(api, "status").mockResolvedValue(HEALTHY_STATUS);
   vi.spyOn(api, "pending").mockResolvedValue(EMPTY_PENDING);
-  vi.spyOn(api, "nodeTypes").mockResolvedValue([...getNodeTypes()]);
 }
 
 function makePromotedSummary(overrides?: Partial<BacktestReportSummary>): BacktestReportSummary {
@@ -283,7 +281,7 @@ function makePromotedSummary(overrides?: Partial<BacktestReportSummary>): Backte
       current_trading_date: "2026-11-19",
       completed_days: 2,
       total_days: 2,
-      progress_pct: "100.00",
+      progress: "1.0000",
       run_count: 2,
       trade_action_run_count: 1,
       order_count: 1,
@@ -418,9 +416,8 @@ function makePromotedDetail(summary = makePromotedSummary()): BacktestReportDeta
           nav: "1.000000",
           benchmark_nav: "1.000000",
           drawdown: "0.000000",
-          drawdown_pct: "0.00",
           daily_pnl: "0.00",
-          daily_return_pct: "0.00",
+          daily_return: "0.0000",
           holding_count: 1,
           order_count: 1,
           fill_count: 1,
@@ -435,9 +432,8 @@ function makePromotedDetail(summary = makePromotedSummary()): BacktestReportDeta
           nav: "1.085000",
           benchmark_nav: "1.032000",
           drawdown: "0.000000",
-          drawdown_pct: "0.00",
           daily_pnl: "17000.00",
-          daily_return_pct: "8.50",
+          daily_return: "0.0850",
           holding_count: 1,
           order_count: 0,
           fill_count: 0,
@@ -550,7 +546,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
       ending_equity: "217000.00",
       starting_nav: "1.000000",
       ending_nav: "1.085000",
-      total_return_pct: "8.5000",
+      total_return: "0.0850",
       total_rounds: 1,
       trade_action_rounds: 1,
       order_count: 1,
@@ -1090,7 +1086,6 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
             problem: null,
           },
         ],
-        outputs: { "snap-mom-1": { 动量分: 3.25 } },
         evaluations: [
           {
             port_id: "r1",

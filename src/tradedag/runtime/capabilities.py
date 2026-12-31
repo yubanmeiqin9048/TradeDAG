@@ -26,7 +26,6 @@ from tradedag.kernel.tx import UnitOfWork
 from tradedag.market import HistoricalMarketCache, MarketHistoryCacheStore, MarketRouter, MarketService, MarketUpdates
 from tradedag.platform import Backups, ChangeFeed, DataDirectory, StorageCluster, workbench_logs
 from tradedag.plugin_host.admin import PluginAdmin
-from tradedag.plugin_host.admin import TerminalSessionStatus as PluginTerminalSessionStatus
 from tradedag.plugin_host.manager import ManagedMarketReader, PluginGenerationHandle, PluginManager
 from tradedag.plugin_host.slots import (
     CapabilitySlotCoordinator,
@@ -365,9 +364,7 @@ def mount_workbench_app(
         plugins=PluginAdmin(
             plugin_manager,
             bound.coordinator.observation,
-            terminal_status=lambda: PluginTerminalSessionStatus.model_validate(
-                services.collection.terminal_session_status().model_dump()
-            ),
+            terminal_status=services.collection.terminal_session_status,
         ),
         feed=feed,
         worker_status=supervisor.worker_status,

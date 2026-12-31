@@ -61,7 +61,7 @@ class MatchingMarketCapability(OfflineMarketCapability):
                 last=last,
                 open=Decimal("10.00"),
                 previous_close=Decimal("10.00"),
-                change_pct=(last / Decimal("10.00") - 1) * 100,
+                change_rate=last / Decimal("10.00") - 1,
                 bids=scene_ref.bids.get(security, (BookLevel(1, Decimal("9.99"), Decimal(1000)),)) if want_book else (),
                 asks=scene_ref.asks.get(security, (BookLevel(1, Decimal("10.05"), Decimal(1000)),))
                 if want_book
@@ -504,7 +504,7 @@ def test_cross_unit_independence_deduplication_reliable_sequence_and_invalid_eve
                 last=Decimal("10.00"),
                 open=Decimal("10.00"),
                 previous_close=Decimal("10.00"),
-                change_pct=Decimal(0),
+                change_rate=Decimal(0),
                 bids=(BookLevel(1, Decimal("9.99"), Decimal(1000)),),
                 asks=(BookLevel(1, Decimal("10.00"), Decimal(1000)),),
                 book_stamp=bad_stamp,
@@ -524,6 +524,7 @@ def test_cross_unit_independence_deduplication_reliable_sequence_and_invalid_eve
 def test_same_unit_multiple_orders_share_visible_liquidity_while_other_unit_is_independent(tmp_path: Path) -> None:
     from typing import cast
 
+    from tradedag.formula.models import ConstantValue
     from tradedag.kernel.types import PositionKey
     from tradedag.market.models import MarketUpdate
     from tradedag.trading.execution.service import WorkbenchExecution
@@ -555,7 +556,7 @@ def test_same_unit_multiple_orders_share_visible_liquidity_while_other_unit_is_i
                 shares=shares,
                 estimated_fee=ledger.cumulative_fee(fee_rule, "buy", Decimal("10.01") * shares, STOCK),
                 fee_rule=fee_rule,
-                rule=TradeRule(1, Pricing("fixed", price=Decimal("10.01"))),
+                rule=TradeRule(1, Pricing("value", value=ConstantValue(10.01, "yuan"))),
                 input_ids=(),
                 generated_at=now,
                 deadline=now + timedelta(seconds=60),
@@ -939,7 +940,7 @@ def test_auto_submit_odd_lot_sell_clearing_and_confirm_revalidation(tmp_path: Pa
                     "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 10000, "unit": "shares"}},
                     "rule": {
                         "priority": 2,
-                        "pricing": {"mode": "ask", "rank": 1},
+                        "pricing": {"mode": "counterparty", "rank": 1},
                         "confirmation": "manual",
                         "opening_auction": False,
                         "closing_auction": False,

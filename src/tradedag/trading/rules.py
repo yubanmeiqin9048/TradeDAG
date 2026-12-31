@@ -8,7 +8,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, time
 from decimal import Decimal
-from typing import Literal
 
 from tradedag_sdk import (
     BEIJING,
@@ -24,6 +23,7 @@ from tradedag_sdk import (
 )
 from tradedag_sdk.types import Side
 
+from tradedag.formula.models import ConstantValue, FieldRefValue
 from tradedag.kernel.rules import (
     CENT,
     ZERO,
@@ -44,21 +44,15 @@ from tradedag.kernel.rules import (
     max_affordable_buy_shares,
     proportional_lot_cost,
     quantity_rule,
+    resolve_buy_shares,
+    resolve_sell_shares,
     sell_quantity,
     tracks_stable_orders,
-)
-from tradedag.kernel.rules import (
-    resolve_buy_shares as _kernel_resolve_buy_shares,
-)
-from tradedag.kernel.rules import (
-    resolve_sell_shares as _kernel_resolve_sell_shares,
 )
 from tradedag.trading.models import (
     BOOK_PRICING_MODES,
     Plan,
-    PricingOffsetMode,
     PricingSourceKind,
-    ShortagePolicy,
     TradeRule,
 )
 
@@ -73,42 +67,6 @@ class PriceResolution:
     input_ids: tuple[str, ...]
     source_kind: PricingSourceKind
     observed_at: datetime | None
-
-
-def _kernel_shortage(policy: ShortagePolicy) -> Literal["shrink", "skip"]:
-    return "skip" if policy == "skip" else "shrink"
-
-
-def _kernel_offset(mode: PricingOffsetMode) -> Literal["none", "amount", "ratio"]:
-    if mode == "pct":
-        return "ratio"
-    return mode
-
-
-def resolve_buy_shares(
-    desired: int,
-    affordable: int,
-    max_additional: int | None,
-    security: Security,
-    shortage_policy: ShortagePolicy,
-) -> tuple[int, str | None, str | None]:
-    """
-    结合合法步长、含费可买股数、单股仓位上限与不足处理策略计算最终买入股数，并返回跳过原因或缩量说明。
-    """
-    return _kernel_resolve_buy_shares(desired, affordable, max_additional, security, _kernel_shortage(shortage_policy))
-
-
-def resolve_sell_shares(
-    desired: int,
-    sellable: int,
-    scope_balance: int,
-    security: Security,
-    shortage_policy: ShortagePolicy,
-) -> tuple[int, str | None, str | None]:
-    """
-    结合 T+1 可卖股数、申报步长、清仓零股例外与不足处理策略计算最终卖出股数，并返回跳过原因或缩量说明。
-    """
-    return _kernel_resolve_sell_shares(desired, sellable, scope_balance, security, _kernel_shortage(shortage_policy))
 
 
 def phase_end(now: datetime, rule: TradeRule, *, discrete_backtest: bool = False) -> datetime:
@@ -193,7 +151,7 @@ def price_at(
 ) -> PriceResolution:
     """
     定价前核验身份、时效、状态和当日适用边界；不以昨收冒充实际开盘；涨跌停边界只用行情层给出的值，本层不另行推算。
-    支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式，并统一处理偏移与价格单位。
+    支持对手方与同侧盘口（1 至 5 档）及统一值规约（常量固定价、行情字段、内联表达式与公式输出），并统一处理偏移与价格单位。
     当 `allow_book_approximation` 为真且行情无五档盘口时，按触发时点有效最新价结合档位步长折算限价并钳制在已知涨跌停边界内。
     """
     _require_market_status(
@@ -212,11 +170,7 @@ def price_at(
     used_book_approximation = False
 
     if pricing.mode in BOOK_PRICING_MODES:
-        is_ask = (
-            pricing.mode == "ask"
-            or (pricing.mode == "counterparty" and side == "buy")
-            or (pricing.mode == "same_side" and side == "sell")
-        )
+        is_ask = (pricing.mode == "counterparty" and side == "buy") or (pricing.mode == "same_side" and side == "sell")
         book = quote.asks if is_ask else quote.bids
         rank = pricing.rank if pricing.rank is not None else 1
         matches = [item for item in book if item.rank == rank and item.shares > 0]
@@ -245,41 +199,51 @@ def price_at(
             used_book_approximation = True
         else:
             raise Rejected(Problem("missing_input", "指定盘口档位不存在或已过期"))
-    elif pricing.mode == "last":
-        if not _stamp_current(quote.stamp, now, realtime=True):
-            raise Rejected(Problem("expired", "最新价实时行情依据已过期"))
-        base = quote.last
-        source_kind = "realtime"
-        observed_at = quote.stamp.received_at
-    elif pricing.mode == "fixed":
-        base = pricing.price
-        require_exact_tick = True
-    elif pricing.mode in ("field", "formula"):
-        if resolved_base_price is None:
-            raise Rejected(Problem("missing_input", "缺少字段或公式定价结果"))
-        for input_id in resolved_input_ids:
-            if input_id not in ids:
-                ids.append(input_id)
-        if resolved_realtime:
-            if resolved_observed_at is None or not _time_fresh(resolved_observed_at, now):
-                raise Rejected(Problem("expired", "实时字段或公式定价依据已过期"))
-            source_kind = "realtime"
-            observed_at = resolved_observed_at
-        else:
-            source_kind = "frozen"
-            observed_at = None
-        base = resolved_base_price
-    elif pricing.mode in ("upper_limit", "lower_limit"):
-        limit_problem = next((p for p in facts.problems if p.field == pricing.mode), None)
-        if limit_problem is not None:
-            raise Rejected(limit_problem)
-        base = getattr(facts, pricing.mode)
     else:
-        base = getattr(quote, pricing.mode)
+        if resolved_base_price is not None:
+            for input_id in resolved_input_ids:
+                if input_id not in ids:
+                    ids.append(input_id)
+            if resolved_realtime:
+                if resolved_observed_at is None or not _time_fresh(resolved_observed_at, now):
+                    raise Rejected(Problem("expired", "实时字段或公式定价依据已过期"))
+                source_kind = "realtime"
+                observed_at = resolved_observed_at
+            else:
+                source_kind = "frozen"
+                observed_at = None
+            base = resolved_base_price
+        elif isinstance(pricing.value, ConstantValue):
+            base = Decimal(str(pricing.value.value))
+            require_exact_tick = pricing.offset_mode == "none"
+        elif (
+            isinstance(pricing.value, FieldRefValue)
+            and pricing.value.namespace == "market"
+            and pricing.value.security is None
+            and pricing.value.fallback is None
+        ):
+            field_name = pricing.value.field
+            if field_name == "last":
+                if not _stamp_current(quote.stamp, now, realtime=True):
+                    raise Rejected(Problem("expired", "最新价实时行情依据已过期"))
+                base = quote.last
+                source_kind = "realtime"
+                observed_at = quote.stamp.received_at
+            elif field_name in ("upper_limit", "lower_limit"):
+                limit_problem = next((p for p in facts.problems if p.field == field_name), None)
+                if limit_problem is not None:
+                    raise Rejected(limit_problem)
+                base = getattr(facts, field_name)
+            elif field_name in ("open", "previous_close"):
+                base = getattr(quote, field_name)
+            else:
+                raise Rejected(Problem("missing_input", "缺少动态定价结果"))
+        else:
+            raise Rejected(Problem("missing_input", "缺少动态定价结果"))
 
     price = apply_price_offset(
         base,
-        _kernel_offset(pricing.offset_mode),
+        pricing.offset_mode,
         pricing.offset_value,
         tick=tick,
         require_exact_tick=require_exact_tick,

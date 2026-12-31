@@ -107,17 +107,6 @@ class SavedFormula:
     affected_entries: Annotated[tuple[EntryImpact, ...], Field(description="下一轮使用新公式快照的入口，按身份去重")]
 
 
-class Preset(Form):
-    """
-    命名预设；应用时复制参数至节点。
-    """
-
-    preset_id: str = Field(description="稳定预设身份")
-    formula_id: str = Field(description="当前公式身份")
-    name: str = Field(description="预设名称")
-    parameters: dict[str, float] = Field(description="实际参数值，不引用节点")
-
-
 class FormulaValidation(Form):
     """
     公式语法与参数校验通过结果；附带后端 AST 推导的行情输入需求，不通过返回带定位的 Problem。
@@ -191,7 +180,6 @@ class FieldRefValue:
         Field(description="异源同名计算字段消歧用的来源计算节点标识；无重名时可省略"),
     ] = None
     security: Annotated[Security | None, Field(description="可选的基准证券或指数；为空表示当前股票")] = None
-    input_spec: Annotated[InputSpec | None, Field(description="历史行情字段使用的 K 线口径")] = None
     fallback: Annotated[
         ValueSpec | None,
         Field(description="单股该字段缺失时的显式替代值；不得掩盖公共行情故障"),
@@ -532,7 +520,6 @@ __all__ = [
     "Output",
     "Parameter",
     "PositionContext",
-    "Preset",
     "Reference",
     "References",
     "SavedFormula",

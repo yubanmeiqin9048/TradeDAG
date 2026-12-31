@@ -176,7 +176,6 @@ def combine(
             hit_count = primary.strategy_hit_count if chosen.problem is None else None
             restricted = primary.trade_restricted
             subject: Subject = primary.security
-            outputs = dict(primary.outputs)
         else:
             matches = [g[key] for _, g in groups if key in g]
             valid = [m for m in matches if m.problem is None]
@@ -217,7 +216,6 @@ def combine(
                 hit_count = None
             source_ids = tuple(sorted(all_sources))
             subject = next((m.security for m in attr_members if m.security.name), key)
-            outputs = {k: v for m in merged for k, v in m.outputs.items()}
         rows.append(
             replace(
                 chosen,
@@ -231,7 +229,6 @@ def combine(
                 order_event=ord_evt,
                 shares=sum(h.shares for h in holdings) if holdings else None,
                 strategy_hit_count=hit_count,
-                outputs=outputs,
                 evaluations=(),
                 matched_port_id=None,
                 stop_reason=None,
@@ -313,7 +310,7 @@ def rank(
     term_values: Mapping[Subject, Sequence[float]],
 ) -> tuple[Member, ...]:
     """
-    全部成员共同决定归一化范围；单值项取中性值，逐条件排序没有综合分。
+    全部成员共同决定归一化范围；单值项取中性值，单项逐条件排序保留该项数值作得分，多项逐条件排序没有综合分。
     """
     if not rows:
         return ()
@@ -342,8 +339,7 @@ def rank(
             order: tuple[float, ...] = (-score,)
         else:
             order = tuple(-v if t.direction == "descending" else v for t, v in zip(terms, values, strict=True))
-            if c.method == "single":
-                score = values[0]
+            score = values[0] if len(terms) == 1 else None
         records.append((order, order_key(m.subject), replace(m, score=score, sort_node_id=node_id)))
     records.sort(key=lambda r: (r[0], r[1]))
     return tuple(replace(record[2], rank=i) for i, record in enumerate(records, 1))

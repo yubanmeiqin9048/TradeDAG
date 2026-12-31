@@ -91,7 +91,7 @@ def _make_intent(
         PositionKey(unit_id, Security("SH", code)),
         side,
         sizing,
-        TradeRule(priority, Pricing("ask", 1)),
+        TradeRule(priority, Pricing("counterparty", 1)),
         deadline if deadline is not None else now + timedelta(minutes=3),
     )
 
@@ -500,7 +500,7 @@ def _make_market_plugin(clock: _SwitchableClock) -> PluginDescriptor:
                     last=Decimal("10.00"),
                     open=Decimal("10.00"),
                     previous_close=Decimal("10.00"),
-                    change_pct=Decimal(0),
+                    change_rate=Decimal(0),
                     bids=levels,
                     asks=levels,
                     book_stamp=st if want_book else None,

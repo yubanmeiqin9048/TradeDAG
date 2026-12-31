@@ -12,6 +12,7 @@ from tradedag_sdk.types import PositionKey
 
 from tests.support.memory_uow import MemoryUnitOfWork
 from tests.support.terminal_fake import fill_fact, order_fact
+from tradedag.formula.models import ConstantValue
 from tradedag.market.models import MarketData
 from tradedag.market.service import MarketService
 from tradedag.platform.db import WorkbenchDatabase
@@ -271,7 +272,7 @@ def test_simulated_t0_fifo_sell_consumes_historical_before_same_day_and_replays_
         _run_and_fill_sim_order(s, uid, T0_ETF, action="sell", price="5.500", shares=600, name="D2卖600")
 
         lots = s.call("GET", f"lots?unit_id={uid}")["items"]
-        assert [
+        assert sorted(
             (
                 lot["trading_date"],
                 lot["remaining_shares"],
@@ -280,7 +281,7 @@ def test_simulated_t0_fifo_sell_consumes_historical_before_same_day_and_replays_
                 lot["same_day_sellable"],
             )
             for lot in lots
-        ] == [
+        ) == [
             ("2026-11-24", 200, Decimal("1000.00"), Decimal("2.00"), True),
             ("2026-11-24", 400, Decimal("2080.00"), Decimal("5.00"), True),
         ]
@@ -373,7 +374,7 @@ def test_simulated_forbids_selling_same_day_lots_without_same_day_sellable(tmp_p
                 Decimal("0.00025"),
                 Decimal(5),
             ),
-            rule=TradeRule(1, Pricing("fixed", price=Decimal("4.000")), "manual"),
+            rule=TradeRule(1, Pricing("value", value=ConstantValue(4.0, "yuan")), "manual"),
             input_ids=(),
             generated_at=s.clock.now(),
             deadline=s.clock.now() + timedelta(minutes=5),
@@ -622,7 +623,7 @@ def test_establish_external_baseline_counts_same_day_sellable_unit_etf_lots(desk
             Decimal("0.00025"),
             Decimal(5),
         ),
-        rule=TradeRule(1, Pricing("fixed", price=Decimal("5.000")), "manual"),
+        rule=TradeRule(1, Pricing("value", value=ConstantValue(5.0, "yuan")), "manual"),
         input_ids=(),
         generated_at=NOW,
         deadline=NOW + timedelta(minutes=5),
@@ -834,7 +835,7 @@ def test_t0_intraday_buy_sell_counts_partial_fills_held_days_zero_and_rebalance_
             },
             "rule": {
                 "priority": 1,
-                "pricing": {"mode": "fixed", "price": "5.150"},
+                "pricing": {"mode": "value", "value": {"kind": "constant", "value": 5.15, "unit": "yuan"}},
                 "confirmation": "manual",
                 "opening_auction": False,
                 "closing_auction": False,

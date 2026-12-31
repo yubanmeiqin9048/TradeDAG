@@ -110,13 +110,13 @@ def test_sources_v3_contract_version_strategy_point_in_time_and_as_of_forwarding
             ("all_a_shares", False),
         ]
         res_live = router.candidates("demo_src", "morning_star", now.date(), deadline)
-        assert res_live.status == "ready"
+        assert res_live.status == "complete"
         assert recorded_calls[-1][2] == now
         assert recorded_calls[-1][5] == "live"
 
         ephemeral = EphemeralPublications()
         res_trial = router.candidates_ephemeral("demo_src", "all_a_shares", now.date(), deadline, ephemeral)
-        assert res_trial.status == "ready"
+        assert res_trial.status == "complete"
         assert recorded_calls[-1][2] == now
         assert recorded_calls[-1][3] == deadline
         assert recorded_calls[-1][5] == "live"
@@ -124,7 +124,7 @@ def test_sources_v3_contract_version_strategy_point_in_time_and_as_of_forwarding
         res_replay = router.candidates_at(
             "demo_src", "all_a_shares", date(2026, 6, 9), datetime(2026, 6, 9, 10, 0, tzinfo=BJ), deadline, ephemeral
         )
-        assert res_replay.status == "ready"
+        assert res_replay.status == "complete"
         assert recorded_calls[-1][5] == "replay"
     finally:
         router.close()
@@ -214,10 +214,10 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
     from tradedag.market.service import MarketRouter, MarketService
     from tradedag.plugin_host import ManagedMarketReader
 
-    assert MARKET_API_VERSION == 7
+    assert MARKET_API_VERSION == 8
     spec = default_capability_registry().get(MARKET_CAPABILITY_ID)
     assert spec is not None
-    assert spec.api_version == 7
+    assert spec.api_version == 8
     assert set(MarketCapability.__abstractmethods__) == {
         "quotes",
         "facts",
@@ -593,7 +593,7 @@ class Plugin(Plugin):
     abstract_mkt_dir = _write_pkg_plugin(
         tmp_path,
         "abstract_mkt",
-        "market = 7",
+        "market = 8",
         """from datetime import datetime
 from tradedag_sdk import ConfigField, ConfigValue, History, InputSpec, Plugin, Problem, Quote, Security, SecurityFacts, StopSignal
 from tradedag_sdk.market import MarketCapability
@@ -684,7 +684,7 @@ class Plugin(Plugin):
     bad_mkt_sig_dir = _write_pkg_plugin(
         tmp_path,
         "bad_mkt_sig",
-        "market = 7",
+        "market = 8",
         """from datetime import date, datetime
 from tradedag_sdk import ConfigField, ConfigValue, History, InputSpec, Plugin, Problem, Quote, Security, SecurityFacts, StopSignal
 from tradedag_sdk.market import CapitalChanges, HistoricalDailyBars, HistoricalIntraday, MarketCapability
@@ -738,7 +738,7 @@ class Plugin(Plugin):
 
     ok_demo_mkt, msg_demo_mkt = check_plugin(repo_root / "examples" / "market_plugins" / "demo")
     assert ok_demo_mkt is True, msg_demo_mkt
-    assert "market:v7" in msg_demo_mkt
+    assert "market:v8" in msg_demo_mkt
 
 
 def test_plugin_manager_rejects_runtime_capability_with_mismatched_v2_signature(tmp_path: Path) -> None:
@@ -953,7 +953,7 @@ def test_open_workbench_wires_source_history_cache_across_reopen(tmp_path: Path)
         data_dir, port=9002, clock=_FixedClock(live_now), plugins=(descriptor,), synchronous="OFF"
     ) as wb:
         live = wb.state.sources.candidates("cached_src", "gold_230", trading_day, live_now + timedelta(minutes=1))
-        assert live.status == "ready"
+        assert live.status == "complete"
         assert live.members == (Security("SH", "600519", "贵州茅台"),)
         assert calls == 1
         backup = wb.state.admin.backups.create()
@@ -975,7 +975,7 @@ def test_open_workbench_wires_source_history_cache_across_reopen(tmp_path: Path)
         assert pending.next_check_at == release_at
 
         ready = wb.state.sources.candidates_at("cached_src", "gold_230", trading_day, release_at, deadline, ephemeral)
-        assert ready.status == "ready"
+        assert ready.status == "complete"
         assert ready.members == (Security("SH", "600519", "贵州茅台"),)
         assert ready.received_at == release_at
         assert calls == 1

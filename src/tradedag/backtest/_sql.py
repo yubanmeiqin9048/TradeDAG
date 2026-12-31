@@ -41,7 +41,7 @@ from tradedag.workflow.models import Member, NodeResult, Run, TracePlanningSkip
 
 _BACKTEST_SCHEMA_VERSION = 3
 _BUSY_TIMEOUT_MS = 5000
-_PCT_QUANT = Decimal("0.01")
+_RATE_QUANT = Decimal("0.0001")
 
 _SQL_SORT_DIR: dict[SortOrder, Literal["ASC", "DESC"]] = {"asc": "ASC", "desc": "DESC"}
 _BACKTEST_NUMERIC_SORT_COLS: dict[str, str] = {
@@ -282,12 +282,12 @@ class StoredReportCore:
     ledger_totals: BacktestLedgerTotals
 
 
-def _progress_pct(completed: int, total: int) -> Decimal:
+def _progress(completed: int, total: int) -> Decimal:
     if total <= 0:
-        return Decimal("0.00")
+        return Decimal("0.0000")
     if completed >= total:
-        return Decimal("100.00")
-    return (Decimal(completed) * Decimal(100) / Decimal(total)).quantize(_PCT_QUANT, rounding=ROUND_HALF_UP)
+        return Decimal("1.0000")
+    return (Decimal(completed) / Decimal(total)).quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
 
 
 def _opt_dec(raw: str | None) -> Decimal | None:
@@ -879,7 +879,7 @@ class BacktestStore:
             current_trading_date=_opt_date(str(current_trading_date) if current_trading_date is not None else None),
             completed_days=comp_days,
             total_days=tot_days,
-            progress_pct=_progress_pct(comp_days, tot_days),
+            progress=_progress(comp_days, tot_days),
             run_count=int(str(run_count)),
             trade_action_run_count=int(str(trade_action_run_count)),
             order_count=int(str(order_count)),

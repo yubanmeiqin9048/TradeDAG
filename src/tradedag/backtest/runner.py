@@ -36,7 +36,6 @@ from tradedag.backtest.metrics import (
 )
 from tradedag.backtest.models import (
     ApproximationKey,
-    BacktestApproximations,
     BacktestAssumptionsSummary,
     BacktestDailyPosition,
     BacktestDailySnapshot,
@@ -68,13 +67,12 @@ from tradedag.formula.models import (
 from tradedag.kernel.calendar import XshgCalendar
 from tradedag.kernel.rules import fill_amount_in_yuan, initial_waiting_reason
 from tradedag.kernel.tx import ReadTx, UnitOfWork, WriteTx
-from tradedag.kernel.types import Page, SortOrder, deadline_after
+from tradedag.kernel.types import HistoricalApproximations, Page, SortOrder, deadline_after
 from tradedag.market.historical_cache import HistoricalMarketCache
 from tradedag.market.models import (
     ApproximationUsageTracker,
     CloseAuctionMatchingSnapshot,
     FineMatchingDayContext,
-    HistoricalApproximations,
     MinuteMatchingSnapshot,
     OpenAuctionMatchingSnapshot,
 )
@@ -159,7 +157,7 @@ CENT = Decimal("0.01")
 DEFAULT_LIVE_UNIT_INITIAL_CAPITAL = Decimal("100000.00")
 DEFAULT_VIRTUAL_UNIT_INITIAL_CAPITAL = Decimal("1000000.00")
 _NAV_QUANT = Decimal("0.000001")
-_PCT_QUANT = Decimal("0.0001")
+_RATE_QUANT = Decimal("0.0001")
 _DEFAULT_MAX_CHAIN_DEPTH = 12
 
 
@@ -241,7 +239,7 @@ class PreparedBacktestConfig:
     trading_days: tuple[date, ...]
     schedule_plan: CompiledSchedulePlan
     matching: BacktestMatchingConfig
-    approximations: BacktestApproximations
+    approximations: HistoricalApproximations
     virtual_ceiling: datetime | None = None
 
 
@@ -413,7 +411,7 @@ def prepare_backtest_config(
     unit_overrides: Mapping[str, BacktestUnitOverride] | None = None,
     manual_schedules: Mapping[tuple[str, str], Sequence[str]] | None = None,
     matching: BacktestMatchingConfig | None = None,
-    approximations: BacktestApproximations | None = None,
+    approximations: HistoricalApproximations | None = None,
 ) -> PreparedBacktestConfig:
     """
     在回测启动前执行完整静态图校验、公式快照锁定、回测单元映射与触发时刻对齐；
@@ -429,7 +427,7 @@ def prepare_backtest_config(
     if cap is not None and (not cap.is_finite() or cap <= 0 or cap > Decimal(1)):
         raise Rejected(Problem("invalid", "成交量参与比例上限须在 (0, 1] 范围内", field="volume_participation_cap"))
 
-    resolved_approx = approximations if approximations is not None else BacktestApproximations()
+    resolved_approx = approximations if approximations is not None else HistoricalApproximations()
     live_now_bj = real_clock.now().astimezone(BEIJING)
     live_today = live_now_bj.date()
     open_days = resolve_open_trading_days(
@@ -975,11 +973,7 @@ class BacktestRunner:
         initial_time = datetime.combine(first_day, PRE_OPEN_SETTLEMENT_TIME, BEIJING)
         self.clock = VirtualClock(initial_time)
         self.usage = ApproximationUsageTracker()
-        pit_approx = HistoricalApproximations(
-            book_pricing=prepared.approximations.book_pricing,
-            static_facts=prepared.approximations.static_facts,
-            non_pit_sources=prepared.approximations.non_pit_sources,
-        )
+        pit_approx = prepared.approximations
         self.pit_market = PointInTimeMarketData(
             market_cache,
             as_of=initial_time,
@@ -2318,18 +2312,18 @@ class BacktestRunner:
                 unrealized = (pos_mv - total_cost.quantize(CENT, rounding=ROUND_HALF_UP)).quantize(
                     CENT, rounding=ROUND_HALF_UP
                 )
-                ret_pct = (
-                    ((px / pos.cost_price - Decimal(1)) * Decimal(100)).quantize(_PCT_QUANT, rounding=ROUND_HALF_UP)
+                ret_rate = (
+                    (px / pos.cost_price - Decimal(1)).quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
                     if pos.cost_price > Decimal(0)
                     else Decimal(0)
                 )
                 held_cnt = self.pit_market.held_days(earliest_buy, trading_date)
-                pending_pos_entries.append((pos, display_sec, px, pos_mv, unrealized, ret_pct, earliest_buy, held_cnt))
+                pending_pos_entries.append((pos, display_sec, px, pos_mv, unrealized, ret_rate, earliest_buy, held_cnt))
 
             equity = (u_view.cash + mv).quantize(CENT, rounding=ROUND_HALF_UP)
-            for pos, display_sec, px, pos_mv, unrealized, ret_pct, earliest_buy, held_cnt in pending_pos_entries:
-                weight_pct = (
-                    ((pos_mv / equity) * Decimal(100)).quantize(_PCT_QUANT, rounding=ROUND_HALF_UP)
+            for pos, display_sec, px, pos_mv, unrealized, ret_rate, earliest_buy, held_cnt in pending_pos_entries:
+                weight = (
+                    (pos_mv / equity).quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
                     if equity > Decimal(0)
                     else Decimal(0)
                 )
@@ -2345,8 +2339,8 @@ class BacktestRunner:
                         valuation_price=px,
                         market_value=pos_mv,
                         unrealized_pnl=unrealized,
-                        return_pct=ret_pct,
-                        weight_pct=weight_pct,
+                        return_rate=ret_rate,
+                        weight=weight,
                         earliest_buy_date=earliest_buy,
                         held_days=held_cnt,
                     )
@@ -2360,7 +2354,7 @@ class BacktestRunner:
             prev_equity = prev_snaps[-1].total_equity if prev_snaps else cfg.initial_capital
             daily_pnl = (equity - prev_equity).quantize(CENT, rounding=ROUND_HALF_UP)
             daily_ret = (
-                ((equity / prev_equity - Decimal(1)) * Decimal(100)).quantize(_PCT_QUANT, rounding=ROUND_HALF_UP)
+                (equity / prev_equity - Decimal(1)).quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
                 if prev_equity > 0
                 else Decimal(0)
             )
@@ -2378,7 +2372,7 @@ class BacktestRunner:
                     total_equity=equity,
                     nav=nav,
                     daily_pnl=daily_pnl,
-                    daily_return_pct=daily_ret,
+                    daily_return=daily_ret,
                     holding_count=len(u_positions),
                     order_count=day_ord,
                     fill_count=day_fill,
@@ -2406,7 +2400,7 @@ class BacktestRunner:
         )
         port_pnl = (port_equity - prev_port_eq).quantize(CENT, rounding=ROUND_HALF_UP)
         port_ret = (
-            ((port_equity / prev_port_eq - Decimal(1)) * Decimal(100)).quantize(_PCT_QUANT, rounding=ROUND_HALF_UP)
+            (port_equity / prev_port_eq - Decimal(1)).quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
             if prev_port_eq > 0
             else Decimal(0)
         )
@@ -2419,7 +2413,7 @@ class BacktestRunner:
                 total_equity=port_equity,
                 nav=port_nav,
                 daily_pnl=port_pnl,
-                daily_return_pct=port_ret,
+                daily_return=port_ret,
                 holding_count=port_holdings,
                 order_count=port_orders,
                 fill_count=port_fills,
@@ -2596,10 +2590,8 @@ class BacktestRunner:
                     cfg.initial_capital,
                     Decimal("1.000000"),
                 )
-            ret_pct = (
-                ((end_eq / cfg.initial_capital - Decimal(1)) * Decimal(100)).quantize(
-                    _PCT_QUANT, rounding=ROUND_HALF_UP
-                )
+            ret_rate = (
+                (end_eq / cfg.initial_capital - Decimal(1)).quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
                 if cfg.initial_capital > 0
                 else Decimal(0)
             )
@@ -2611,7 +2603,7 @@ class BacktestRunner:
                     ending_market_value=end_mv,
                     ending_equity=end_eq,
                     ending_nav=end_nav,
-                    total_return_pct=ret_pct,
+                    total_return=ret_rate,
                     order_count=orders_by_unit[uid],
                     fill_count=fills_by_unit[uid],
                     cancelled_order_count=cancelled_by_unit[uid],
@@ -2785,7 +2777,6 @@ def build_member_path(
                     matched_port_id=member.matched_port_id,
                     stop_reason=member.stop_reason,
                     evaluations=member.evaluations,
-                    outputs=member.outputs,
                     snapshot_ids=res.snapshot_ids,
                     rank=member.rank,
                     score=member.score,

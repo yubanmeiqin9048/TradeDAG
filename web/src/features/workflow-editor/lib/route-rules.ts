@@ -24,10 +24,10 @@ import {
   type FormulaUse,
   type Graph,
   type NodeConfig,
-  type NumericOperand,
   type PortDescriptor,
   type RouteDiagnosticKind,
   type RouteRule,
+  type ValueSpec,
 } from "./graph";
 import { COMPARISON_OP_SIGN, formatValueWithUnit } from "@/shared/lib/labels";
 
@@ -64,7 +64,7 @@ export function formulaText(use: FormulaUse, formulas: readonly Definition[]): s
   return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}${sec}`;
 }
 
-export function fieldOperandText(op: Extract<NumericOperand, { kind: "field" }>): string {
+export function fieldOperandText(op: Extract<ValueSpec, { kind: "field" }>): string {
   const base =
     op.namespace === "computed"
       ? op.field || "未选计算字段"
@@ -93,7 +93,7 @@ export function confirmationSummary(rule: RouteRule): string {
 }
 
 /** 单个统一值来源的可读摘要（常量、字段引用、内联表达式或公式输出）。 */
-export function operandText(op: NumericOperand, formulas: readonly Definition[] = []): string {
+export function operandText(op: ValueSpec, formulas: readonly Definition[] = []): string {
   if (op.kind === "constant") {
     return formatValueWithUnit(op.value, op.unit);
   }
@@ -154,7 +154,7 @@ export function ruleSummary(
   return conditionSummary(rule.condition, formulas);
 }
 
-function isOperandConfigured(op: NumericOperand): boolean {
+function isOperandConfigured(op: ValueSpec): boolean {
   if (op.kind === "formula") return Boolean(op.use.formula_id.trim());
   if (op.kind === "expression") return Boolean(op.text.trim());
   if (op.kind === "field") return Boolean(op.field.trim());

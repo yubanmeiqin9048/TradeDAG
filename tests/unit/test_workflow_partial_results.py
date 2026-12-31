@@ -16,6 +16,7 @@ from tradedag.formula.models import (
     ConstantValue,
     Definition,
     Dependencies,
+    FieldRefValue,
     FormulaOutputValue,
     FormulaSnapshot,
     FormulaUse,
@@ -30,8 +31,8 @@ from tradedag.workflow.collections import combine
 from tradedag.workflow.graph import dump
 from tradedag.workflow.models import (
     Comparison,
+    ComputedValue,
     ConditionGroup,
-    ConstantOperand,
     Edge,
     Graph,
     Member,
@@ -54,7 +55,7 @@ BAD = Security("SZ", "000001")
 
 
 def _member(security, problem=None):
-    return Member(security, (), {}, (), None, None, None, None, problem)
+    return Member(security, (), (), None, None, None, None, problem)
 
 
 @pytest.mark.parametrize(
@@ -72,7 +73,7 @@ def _member(security, problem=None):
 )
 def test_set_operations_keep_unknown_distinct_from_absent(operation, left, right, expected):
     unknown = _member(BAD, Problem("missing_input", "缺少现价", node_id="filter", subject=BAD))
-    unknown = replace(unknown, outputs={"old": {"out": 123}})
+    unknown = replace(unknown, computed_fields=(ComputedValue("old", "旧节点", "out", 123.0),))
     states = {"valid": (_member(BAD),), "unknown": (unknown,), "absent": ()}
     port_a = "minuend" if operation == "difference" else "in"
     port_b = "subtrahend" if operation == "difference" else "in"
@@ -85,7 +86,7 @@ def test_set_operations_keep_unknown_distinct_from_absent(operation, left, right
         assert len(forward) == 1
         assert (forward[0].problem is not None) == (expected == "unknown")
         if expected == "valid":
-            assert "old" not in forward[0].outputs
+            assert all(cv.source_node_id != "old" for cv in forward[0].computed_fields)
 
 
 def test_difference_connection_order_does_not_change_result():
@@ -135,7 +136,7 @@ def _prepare(workflow_setup):
     svc, _, sources, _, formulas, *_, clock = workflow_setup
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", clock.now().date(), "ready", (SEC, BAD), clock.now(), snapshot_id="source-snapshot"
+        "niulai", "s", clock.now().date(), "complete", (SEC, BAD), clock.now(), snapshot_id="source-snapshot"
     )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
@@ -331,7 +332,7 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
                     (
                         CompareCondition(
                             FormulaOutputValue(snapshot.use, snapshot.use.outputs[0]),
-                            Comparison("ge", ConstantOperand(0), None),
+                            Comparison("ge", ConstantValue(0), None),
                         ),
                     ),
                 ),
@@ -351,7 +352,9 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
     (valid,) = routed.by_port["rule-1"]
     (skipped,) = routed.skipped
     assert routed.by_port["other"] == ()
-    assert valid.subject == SEC and valid.outputs[snapshot.snapshot_id] == {"结果": 7}
+    assert valid.subject == SEC
+    measurement = valid.evaluations[0].condition.items[0].measurement
+    assert measurement is not None and measurement.left_value == 7.0
     assert skipped.subject == BAD and skipped.problem is not None and skipped.problem.code == "missing_input"
     assert evidence.deadline == NOW + timedelta(seconds=119)
     assert tuple(evidence.stamps) == (SEC.code,)
@@ -408,14 +411,14 @@ def test_independent_rule_order_and_unknown_rule_do_not_change_quote_reads_or_va
         "price",
         "现价",
         ConditionGroup(
-            "all", (CompareCondition(FormulaOutputValue(price.use, "结果"), Comparison("ge", ConstantOperand(1))),)
+            "all", (CompareCondition(FormulaOutputValue(price.use, "结果"), Comparison("ge", ConstantValue(1))),)
         ),
     )
     high_rule = RouteRule(
         "high",
         "最高价",
         ConditionGroup(
-            "all", (CompareCondition(FormulaOutputValue(high.use, "结果"), Comparison("ge", ConstantOperand(1))),)
+            "all", (CompareCondition(FormulaOutputValue(high.use, "结果"), Comparison("ge", ConstantValue(1))),)
         ),
     )
     members = (_member(SEC),)
@@ -495,7 +498,7 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
         return PositionContext(pos, Decimal(10), now.date() - timedelta(days=held_days), held_days, None)
 
     ledger.context.side_effect = ledger_context
-    sell_rule = TradeRule(1, Pricing("previous_close"))
+    sell_rule = TradeRule(1, Pricing("value", value=FieldRefValue("market", "previous_close")))
     route_ma60 = RouteNode(
         "route",
         (
@@ -504,7 +507,7 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
                 "高于均线",
                 ConditionGroup(
                     "all",
-                    (CompareCondition(FormulaOutputValue(ma60_use, "均线"), Comparison("gt", ConstantOperand(0))),),
+                    (CompareCondition(FormulaOutputValue(ma60_use, "均线"), Comparison("gt", ConstantValue(0))),),
                 ),
             ),
         ),
@@ -519,7 +522,7 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
                 "持有满5日",
                 ConditionGroup(
                     "all",
-                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantOperand(5))),),
+                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantValue(5))),),
                 ),
             ),
         ),
@@ -527,7 +530,7 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
         show_other=True,
         show_incomputable=False,
     )
-    sort_ma60 = SortNode("sort", "single", (SortTerm(FormulaOutputValue(ma60_use, "均线"), "descending", 1),))
+    sort_ma60 = SortNode("sort", "lexicographic", (SortTerm(FormulaOutputValue(ma60_use, "均线"), "descending", 1),))
     graph = Graph(
         (
             _n("pos", PositionsNode("positions", ("u1",))),
@@ -612,7 +615,7 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
         pos, Decimal(10), now.date() - timedelta(days=10), 10 if pos == p0 else 1, None
     )
 
-    sell_rule = TradeRule(1, Pricing("previous_close"))
+    sell_rule = TradeRule(1, Pricing("value", value=FieldRefValue("market", "previous_close")))
     route_ma60 = RouteNode(
         "route",
         (
@@ -621,7 +624,7 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
                 "均线",
                 ConditionGroup(
                     "all",
-                    (CompareCondition(FormulaOutputValue(ma60_use, "均线"), Comparison("gt", ConstantOperand(0))),),
+                    (CompareCondition(FormulaOutputValue(ma60_use, "均线"), Comparison("gt", ConstantValue(0))),),
                 ),
             ),
         ),
@@ -636,7 +639,7 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
                 "正常路径",
                 ConditionGroup(
                     "all",
-                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantOperand(5))),),
+                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantValue(5))),),
                 ),
             ),
         ),
@@ -650,7 +653,7 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
                 "纯常量",
                 ConditionGroup(
                     "all",
-                    (CompareCondition(FormulaOutputValue(const_use, "常量"), Comparison("gt", ConstantOperand(0))),),
+                    (CompareCondition(FormulaOutputValue(const_use, "常量"), Comparison("gt", ConstantValue(0))),),
                 ),
             ),
         ),
@@ -714,7 +717,7 @@ def test_public_failures_abort_route_without_publishing_incomputable_port(workfl
                     "主条件",
                     ConditionGroup(
                         "all",
-                        (CompareCondition(FormulaOutputValue(ma_use, "均线"), Comparison("gt", ConstantOperand(0))),),
+                        (CompareCondition(FormulaOutputValue(ma_use, "均线"), Comparison("gt", ConstantValue(0))),),
                     ),
                 ),
             ),
@@ -729,7 +732,7 @@ def test_public_failures_abort_route_without_publishing_incomputable_port(workfl
                     "替代",
                     ConditionGroup(
                         "all",
-                        (CompareCondition(FormulaOutputValue(ma_use, "均线"), Comparison("gt", ConstantOperand(1))),),
+                        (CompareCondition(FormulaOutputValue(ma_use, "均线"), Comparison("gt", ConstantValue(1))),),
                     ),
                 ),
             ),
@@ -802,7 +805,7 @@ def test_public_failures_abort_route_without_publishing_incomputable_port(workfl
                 "rule-1",
                 "主条件",
                 ConditionGroup(
-                    "all", (CompareCondition(FormulaOutputValue(use, out_name), Comparison("gt", ConstantOperand(0))),)
+                    "all", (CompareCondition(FormulaOutputValue(use, out_name), Comparison("gt", ConstantValue(0))),)
                 ),
             ),
         ),
@@ -817,7 +820,7 @@ def test_public_failures_abort_route_without_publishing_incomputable_port(workfl
                 "替代",
                 ConditionGroup(
                     "all",
-                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantOperand(1))),),
+                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantValue(1))),),
                 ),
             ),
         ),
@@ -893,7 +896,7 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
         pos, Decimal(10), now.date() - timedelta(days=10), 10, None
     )
 
-    sell_rule = TradeRule(1, Pricing("previous_close"))
+    sell_rule = TradeRule(1, Pricing("value", value=FieldRefValue("market", "previous_close")))
     r1 = RouteNode(
         "route",
         (
@@ -902,7 +905,7 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
                 "均线达标",
                 ConditionGroup(
                     "all",
-                    (CompareCondition(FormulaOutputValue(ma60_use, "均线"), Comparison("gt", ConstantOperand(0))),),
+                    (CompareCondition(FormulaOutputValue(ma60_use, "均线"), Comparison("gt", ConstantValue(0))),),
                 ),
             ),
         ),
@@ -916,7 +919,7 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
                 "量比达标",
                 ConditionGroup(
                     "all",
-                    (CompareCondition(FormulaOutputValue(vol_use, "量比"), Comparison("gt", ConstantOperand(0))),),
+                    (CompareCondition(FormulaOutputValue(vol_use, "量比"), Comparison("gt", ConstantValue(0))),),
                 ),
             ),
         ),
@@ -931,7 +934,7 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
                 "持有重判",
                 ConditionGroup(
                     "all",
-                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantOperand(5))),),
+                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantValue(5))),),
                 ),
             ),
         ),
@@ -977,7 +980,7 @@ def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersec
     def candidates(plugin_id, strategy_id, day, deadline):
         members = (BAD, SEC) if strategy_id == "s1" else (c_other,)
         return SourceResult(
-            plugin_id, strategy_id, day, "ready", members, clock.now(), snapshot_id=f"snap-{strategy_id}"
+            plugin_id, strategy_id, day, "complete", members, clock.now(), snapshot_id=f"snap-{strategy_id}"
         )
 
     from tradedag.sources.models import Strategy
@@ -1003,14 +1006,14 @@ def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersec
                 "rule-1",
                 "满足",
                 ConditionGroup(
-                    "all", (CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantOperand(0))),)
+                    "all", (CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantValue(0))),)
                 ),
             ),
         ),
         match_mode="exclusive",
         show_other=True,
     )
-    buy_rule = TradeRule(1, Pricing("previous_close"))
+    buy_rule = TradeRule(1, Pricing("value", value=FieldRefValue("market", "previous_close")))
     graph = Graph(
         (
             _n("s1", SourceNode("source", "niulai", "s1")),
@@ -1092,13 +1095,13 @@ def test_difference_subtrahend_unknown_keeps_minuend_metadata_and_never_emits_tr
                 "rule-1",
                 "满足",
                 ConditionGroup(
-                    "all", (CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantOperand(0))),)
+                    "all", (CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantValue(0))),)
                 ),
             ),
         ),
         match_mode="exclusive",
     )
-    sell_rule = TradeRule(1, Pricing("previous_close"))
+    sell_rule = TradeRule(1, Pricing("value", value=FieldRefValue("market", "previous_close")))
     graph = Graph(
         (
             _n("pos", PositionsNode("positions", ("u1",))),
@@ -1138,7 +1141,6 @@ def test_combine_difference_with_unknown_subtrahend_preserves_minuend_source_and
     minuend = Member(
         replace(SEC, name="浦发"),
         ("src-a",),
-        {},
         (),
         None,
         None,
@@ -1146,9 +1148,7 @@ def test_combine_difference_with_unknown_subtrahend_preserves_minuend_source_and
         200,
         holdings=(MemberHolding("u1", 200, 200, Decimal(10)),),
     )
-    sub_unknown = Member(
-        SEC, ("src-b",), {}, (), None, None, None, None, Problem("missing_input", "减数缺价", subject=pos)
-    )
+    sub_unknown = Member(SEC, ("src-b",), (), None, None, None, None, Problem("missing_input", "减数缺价", subject=pos))
     out = combine(SetNode("set", "difference"), (("minuend", (minuend,)), ("subtrahend", (sub_unknown,))))
     assert len(out) == 1
     assert out[0].subject == SEC
@@ -1173,7 +1173,7 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
     def candidates(plugin_id, strategy_id, day, deadline):
         members = (s_a, s_b, s_c) if strategy_id == "main" else ()
         return SourceResult(
-            plugin_id, strategy_id, day, "ready", members, clock.now(), snapshot_id=f"snap-{strategy_id}"
+            plugin_id, strategy_id, day, "complete", members, clock.now(), snapshot_id=f"snap-{strategy_id}"
         )
 
     sources.candidates.side_effect = candidates
@@ -1197,14 +1197,14 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
                 "tier-20",
                 "高档",
                 ConditionGroup(
-                    "all", (CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantOperand(20))),)
+                    "all", (CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantValue(20))),)
                 ),
             ),
             RouteRule(
                 "tier-10",
                 "中档",
                 ConditionGroup(
-                    "all", (CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantOperand(10))),)
+                    "all", (CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantValue(10))),)
                 ),
             ),
         ),
@@ -1219,7 +1219,7 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
                 "ultra",
                 "超高档",
                 ConditionGroup(
-                    "all", (CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantOperand(50))),)
+                    "all", (CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantValue(50))),)
                 ),
             ),
         ),
@@ -1232,13 +1232,13 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
                 "hit",
                 "命中",
                 ConditionGroup(
-                    "all", (CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantOperand(0))),)
+                    "all", (CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantValue(0))),)
                 ),
             ),
         ),
         match_mode="exclusive",
     )
-    buy_rule = TradeRule(1, Pricing("previous_close"))
+    buy_rule = TradeRule(1, Pricing("value", value=FieldRefValue("market", "previous_close")))
     graph = Graph(
         (
             _n("src_main", SourceNode("source", "niulai", "main")),
@@ -1341,7 +1341,7 @@ def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserve
                 "持有>=5日",
                 ConditionGroup(
                     "all",
-                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantOperand(5))),),
+                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantValue(5))),),
                 ),
             ),
         ),
@@ -1355,14 +1355,14 @@ def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserve
                 "持有>=3日",
                 ConditionGroup(
                     "all",
-                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantOperand(3))),),
+                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantValue(3))),),
                 ),
             ),
         ),
         match_mode="exclusive",
         show_other=True,
     )
-    sell_rule = TradeRule(1, Pricing("previous_close"))
+    sell_rule = TradeRule(1, Pricing("value", value=FieldRefValue("market", "previous_close")))
     graph = Graph(
         (
             _n("pos", PositionsNode("positions", ("u1", "u2"))),
@@ -1442,7 +1442,7 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
         pos, Decimal(10), now.date() - timedelta(days=10), 10 if pos == p1 else 1, None
     )
 
-    sell_rule = TradeRule(1, Pricing("previous_close"))
+    sell_rule = TradeRule(1, Pricing("value", value=FieldRefValue("market", "previous_close")))
     r_ma = RouteNode(
         "route",
         (
@@ -1450,7 +1450,7 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
                 "rule-1",
                 "均线",
                 ConditionGroup(
-                    "all", (CompareCondition(FormulaOutputValue(ma_use, "均线"), Comparison("gt", ConstantOperand(0))),)
+                    "all", (CompareCondition(FormulaOutputValue(ma_use, "均线"), Comparison("gt", ConstantValue(0))),)
                 ),
             ),
         ),
@@ -1465,7 +1465,7 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
                 "持有",
                 ConditionGroup(
                     "all",
-                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantOperand(5))),),
+                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantValue(5))),),
                 ),
             ),
         ),
@@ -1479,7 +1479,7 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
                 "纯常量",
                 ConditionGroup(
                     "all",
-                    (CompareCondition(FormulaOutputValue(const_use, "常量"), Comparison("gt", ConstantOperand(0))),),
+                    (CompareCondition(FormulaOutputValue(const_use, "常量"), Comparison("gt", ConstantValue(0))),),
                 ),
             ),
         ),

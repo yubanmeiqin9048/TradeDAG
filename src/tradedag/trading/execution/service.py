@@ -53,10 +53,9 @@ from tradedag.trading.models import (
     OrderActions,
     OrderEventFacts,
     OrderEventKind,
-    OrderEventScope,
-    OrderEvidence,
     OrderLifecycleNotification,
     OrderOrigin,
+    OrderScope,
     OrderSummary,
     OrderTerminalNotification,
     PendingResourceRejection,
@@ -66,6 +65,7 @@ from tradedag.trading.models import (
     RunTradeEvidence,
     SimulatedMatch,
     SubmissionGate,
+    TerminalOrderEvidence,
     TradingEnvironment,
     compute_open_budget,
 )
@@ -301,7 +301,7 @@ class WorkbenchExecution(Planner):
         *,
         workflow_id: str,
         event_kind: OrderEventKind,
-        scope: OrderEventScope,
+        scope: OrderScope,
         node_ids: tuple[str, ...] = (),
         unit_ids: tuple[str, ...] = (),
         side: Side | None = None,
@@ -838,7 +838,7 @@ class WorkbenchExecution(Planner):
             planned_reason=PLANNED_REASON,
         )
 
-    def list_order_evidence_in_tx(self, tx: ReadTx, order_id: str) -> tuple[OrderEvidence, ...]:
+    def list_order_evidence_in_tx(self, tx: ReadTx, order_id: str) -> tuple[TerminalOrderEvidence, ...]:
         """
         在调用方只读事务快照内按插入顺序列出指定原单已记录的结构化证据；原单不存在时抛出 not_found。
         """
@@ -1148,7 +1148,7 @@ class WorkbenchExecution(Planner):
         self,
         attempt: StagedOrder,
         *,
-        reconcile: Callable[[str, OrderEvidence], Order] | None = None,
+        reconcile: Callable[[str, TerminalOrderEvidence], Order] | None = None,
         hooks: TerminalDispatchHooks | None = None,
     ) -> Order:
         """
@@ -1491,7 +1491,7 @@ class WorkbenchExecution(Planner):
         plan: Plan,
         *,
         hooks: TerminalDispatchHooks | None = None,
-    ) -> OrderEvidence | None:
+    ) -> TerminalOrderEvidence | None:
         effective = hooks or TerminalDispatchHooks(
             permit_send=self.permit_send,
             on_dispatch=self.mark_dispatched,
@@ -1592,7 +1592,7 @@ class WorkbenchExecution(Planner):
             raise Rejected(Problem("read_failed", "发送许可已失效，未发送")) from exc
 
     def observe_terminal(
-        self, order_id: str, evidence: OrderEvidence, query_key: str | None = None
+        self, order_id: str, evidence: TerminalOrderEvidence, query_key: str | None = None
     ) -> tuple[Order, bool]:
         """
         保存外部直接查询取得的终端观察；已核清原单出现矛盾证据时不入账、不保存，原单保持已核清。
@@ -1613,7 +1613,7 @@ class WorkbenchExecution(Planner):
         self,
         tx: WriteTx,
         order_id: str,
-        evidence: OrderEvidence,
+        evidence: TerminalOrderEvidence,
         expected_revision: int | None,
         *,
         activity_started: datetime | None = None,
@@ -1654,7 +1654,7 @@ class WorkbenchExecution(Planner):
     def observe_collection(
         self,
         order_id: str,
-        evidence: OrderEvidence,
+        evidence: TerminalOrderEvidence,
         expected_revision: int | None,
         *,
         activity_started: datetime | None = None,
@@ -1677,7 +1677,7 @@ class WorkbenchExecution(Planner):
         *,
         deadline: datetime | None = None,
         hooks: TerminalDispatchHooks | None = None,
-    ) -> OrderEvidence:
+    ) -> TerminalOrderEvidence:
         """
         供账户采集阶段在数据库事务之外单笔查询尚未取得外部合同编号的未决原单；失败时返回带来源日期的未知证据。
         """
@@ -1702,7 +1702,7 @@ class WorkbenchExecution(Planner):
         self,
         tx: WriteTx,
         order_id: str,
-        evidence: OrderEvidence,
+        evidence: TerminalOrderEvidence,
         *,
         key: str | None = None,
     ) -> tuple[Order, ResourceRejectionDemand | None]:
@@ -1724,7 +1724,7 @@ class WorkbenchExecution(Planner):
         self,
         tx: ReadTx,
         order_id: str,
-        evidence: OrderEvidence,
+        evidence: TerminalOrderEvidence,
         *,
         key: str | None = None,
         query_key: str | None = None,
@@ -1740,7 +1740,7 @@ class WorkbenchExecution(Planner):
             committed = self.store.find_evidence(tx, evidence.evidence_id) == evidence
         return self.store.get_order(tx, order_id) if committed else None
 
-    def reconcile_order(self, order_id: str, evidence: OrderEvidence, key: str | None = None) -> Order:
+    def reconcile_order(self, order_id: str, evidence: TerminalOrderEvidence, key: str | None = None) -> Order:
         """
         将结构化原单证据、成交、预占和账本变化作为单个事务提交。
         """
@@ -1757,7 +1757,7 @@ class WorkbenchExecution(Planner):
         return result
 
     def _record_resource_rejection(
-        self, tx: WriteTx, result: Order, evidence: OrderEvidence
+        self, tx: WriteTx, result: Order, evidence: TerminalOrderEvidence
     ) -> ResourceRejectionDemand | None:
         if not evidence.resource_rejected or result.termination != "rejected":
             return None
@@ -1772,7 +1772,7 @@ class WorkbenchExecution(Planner):
         end: datetime,
         *,
         hooks: TerminalDispatchHooks | None = None,
-    ) -> OrderEvidence:
+    ) -> TerminalOrderEvidence:
         outcome = capture_untrusted(
             lambda: self.venue.query(order, end, hooks=hooks),
             catch_system_exit=False,
@@ -1781,7 +1781,7 @@ class WorkbenchExecution(Planner):
             assert outcome.value is not None
             return outcome.value
         _, day = self.origin(order.order_id)
-        return OrderEvidence(
+        return TerminalOrderEvidence(
             uuid4().hex,
             order.order_id,
             order.external_order_id,
@@ -1801,7 +1801,7 @@ class WorkbenchExecution(Planner):
         *,
         manual: bool,
         hooks: TerminalDispatchHooks | None = None,
-    ) -> OrderEvidence:
+    ) -> TerminalOrderEvidence:
         if not manual:
             return self._query_terminal_or_unknown(order, deadline, hooks=hooks)
         try:
@@ -1817,7 +1817,7 @@ class WorkbenchExecution(Planner):
         key: str | None = None,
         *,
         deadline: datetime | None = None,
-        observe: Callable[[str, OrderEvidence, str | None], tuple[Order, bool]] | None = None,
+        observe: Callable[[str, TerminalOrderEvidence, str | None], tuple[Order, bool]] | None = None,
         hooks: TerminalDispatchHooks | None = None,
     ) -> Order:
         """
@@ -1856,7 +1856,7 @@ class WorkbenchExecution(Planner):
         key: str | None = None,
         *,
         deadline: datetime | None = None,
-        observe: Callable[[str, OrderEvidence, str | None], tuple[Order, bool]] | None = None,
+        observe: Callable[[str, TerminalOrderEvidence, str | None], tuple[Order, bool]] | None = None,
         hooks: TerminalDispatchHooks | None = None,
     ) -> Order:
         """
@@ -1869,7 +1869,7 @@ class WorkbenchExecution(Planner):
         order_id: str,
         key: str,
         *,
-        reconcile: Callable[[str, OrderEvidence], Order] | None = None,
+        reconcile: Callable[[str, TerminalOrderEvidence], Order] | None = None,
         hooks: TerminalDispatchHooks | None = None,
     ) -> Order:
         """
@@ -1947,7 +1947,7 @@ class WorkbenchExecution(Planner):
                 lambda: self.venue.cancel(order, now + timedelta(seconds=5), hooks=effective),
                 catch_system_exit=False,
             )
-            evidence: OrderEvidence | None = cancel_outcome.value
+            evidence: TerminalOrderEvidence | None = cancel_outcome.value
             denied = isinstance(cancel_outcome.failure, Rejected) and cancel_outcome.failure.problem.code in (
                 "unsupported",
                 "blocked",
@@ -1968,7 +1968,7 @@ class WorkbenchExecution(Planner):
         order_id: str,
         key: str,
         *,
-        reconcile: Callable[[str, OrderEvidence], Order] | None = None,
+        reconcile: Callable[[str, TerminalOrderEvidence], Order] | None = None,
         hooks: TerminalDispatchHooks | None = None,
     ) -> Order:
         """

@@ -53,10 +53,10 @@ const CATALOG: Catalog = {
 };
 
 describe("Ticket #271 集合统计、组合排序与截取 UI", () => {
-  it("单项排序隐藏多条件方式选择器，支持内联前 N；添加第二项后展开同值再比/加权评分与权重", () => {
+  it("单项排序隐藏多条件方式选择器，支持内联前 N；添加第二项后展开逐项排序/加权评分与权重", () => {
     let latest: SortNode = {
       kind: "sort",
-      method: "single",
+      method: "lexicographic",
       terms: [{ value: fieldRefOperand("market", "amount"), direction: "descending", weight: 1 }],
       top_n: null,
     };
@@ -81,13 +81,13 @@ describe("Ticket #271 集合统计、组合排序与截取 UI", () => {
     expect(latest.top_n).toBe(3);
     expect(nodeSummary(latest, CATALOG)).toContain("前 3 只");
 
-    // Add 2nd term -> automatically becomes multi-term ("lexicographic") and shows 同值再比 / 加权评分
+    // Add 2nd term -> shows 逐项排序 / 加权评分
     fireEvent.click(screen.getByRole("button", { name: "添加排序项" }));
     expect(latest.terms).toHaveLength(2);
     expect(latest.method).toBe("lexicographic");
 
     const modeGroup = screen.getByRole("radiogroup", { name: "排序方式" });
-    expect(within(modeGroup).getByRole("radio", { name: "同值再比" })).toBeChecked();
+    expect(within(modeGroup).getByRole("radio", { name: "逐项排序" })).toBeChecked();
     expect(within(modeGroup).getByRole("radio", { name: "加权评分" })).toBeInTheDocument();
 
     // Switch to weighted -> weight inputs appear
@@ -96,11 +96,11 @@ describe("Ticket #271 集合统计、组合排序与截取 UI", () => {
     expect(screen.getAllByLabelText("权重").length).toBeGreaterThanOrEqual(1);
     expect(nodeSummary(latest, CATALOG)).toContain("加权评分");
 
-    // Remove 2nd term -> collapses back to single-term sort
+    // Remove 2nd term -> collapses back to 1-term lexicographic sort
     const removeButtons = screen.getAllByRole("button", { name: "删除排序项" });
     fireEvent.click(removeButtons[removeButtons.length - 1]!);
     expect(latest.terms).toHaveLength(1);
-    expect(latest.method).toBe("single");
+    expect(latest.method).toBe("lexicographic");
     expect(screen.queryByRole("radiogroup", { name: "排序方式" })).not.toBeInTheDocument();
   });
 

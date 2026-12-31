@@ -31,6 +31,7 @@ from tradedag.formula.engine import evaluate
 from tradedag.formula.models import (
     ConstantValue,
     Definition,
+    FieldRefValue,
     FormulaInputs,
     FormulaSnapshot,
     FormulaUse,
@@ -80,14 +81,14 @@ def _quote(
     evidence = _stamp(clock, source=source)
     book_stamp = _stamp(clock, source=source) if with_book else None
     bids = (BookLevel(1, Decimal("8.4"), Decimal(100)),) if with_book else ()
-    pct = (last / previous_close - 1) * 100 if last is not None and previous_close else None
+    rate = last / previous_close - 1 if last is not None and previous_close else None
     return Quote(
         security=security,
         stamp=evidence,
         last=last,
         open=opening,
         previous_close=previous_close,
-        change_pct=pct,
+        change_rate=rate,
         bids=bids,
         asks=(),
         book_stamp=book_stamp,
@@ -392,7 +393,7 @@ def test_dynainfo_trial_preserves_required_quote_failure_after_cache_reuse(failu
             Mock(),
             clock,
             mode="security",
-            security=_STOCK,
+            securities=(_STOCK,),
             definition=snapshot.definition,
             use=snapshot.use,
         )
@@ -421,7 +422,11 @@ def test_reference_offset_is_rounded_to_cent_tick_before_price_validation() -> N
     facts = market.facts(_STOCK, _END)
     res = price_at(
         _STOCK,
-        TradeRule(1, Pricing("open", offset_mode="pct", offset_value=Decimal("0.01")), pre_submit=True),
+        TradeRule(
+            1,
+            Pricing("value", value=FieldRefValue("market", "open"), offset_mode="ratio", offset_value=Decimal("0.01")),
+            pre_submit=True,
+        ),
         quote,
         facts,
         clock.now(),
@@ -451,7 +456,11 @@ def test_delisting_quote_remains_available_but_cannot_price_orders(name: str) ->
     assert facts.upper_limit is facts.lower_limit is None
     assert (quote.last, quote.open, quote.previous_close) == (Decimal("8.4"), Decimal("8.08"), Decimal(8))
     assert quote.bids and quote.book_stamp and quote.problems == ()
-    for pricing in (Pricing("lower_limit"), Pricing("fixed", price=Decimal(8)), Pricing("bid", rank=1)):
+    for pricing in (
+        Pricing("value", value=FieldRefValue("market", "lower_limit")),
+        Pricing("value", value=ConstantValue(8.0, "yuan")),
+        Pricing("same_side", rank=1),
+    ):
         with pytest.raises(Rejected) as exc:
             price_at(_STOCK, TradeRule(1, pricing), quote, facts, clock.now())
         assert exc.value.problem.code == "invalid"

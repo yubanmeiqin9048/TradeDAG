@@ -527,7 +527,7 @@ class _StubMarketReader(MarketCapability):
                 last=self._price,
                 open=None,
                 previous_close=Decimal("10.00"),
-                change_pct=None,
+                change_rate=None,
                 bids=(),
                 asks=(),
                 book_stamp=stamp,
@@ -682,12 +682,12 @@ def test_sources_router_isolates_in_flight_reads_late_results_and_keeps_unrelate
         assert next_multi.publication_service("beta") is beta_service_before
 
         res_new = router.candidates("alpha", "s1", day, deadline)
-        assert res_new.status == "ready"
+        assert res_new.status == "complete"
         assert res_new.members == (Security("SH", "600000"),)
 
         gen1_release.set()
         res_old = f_old.result(timeout=3.0)
-        assert res_old.status == "ready"
+        assert res_old.status == "complete"
         assert res_old.members == (Security("SZ", "000001"),)
 
     archived = store.get_snapshot("alpha", "s1", day)
@@ -755,7 +755,7 @@ def _make_host_market(plugin_id: str, price: Decimal, clock: _MutableClock, clos
                     last=price,
                     open=price,
                     previous_close=Decimal("10.00"),
-                    change_pct=None,
+                    change_rate=None,
                     bids=(),
                     asks=(),
                     book_stamp=st,

@@ -195,14 +195,19 @@ describe("node-preview helpers", () => {
       kind: "compute",
       fields: [
         {
-          kind: "formula_outputs",
-          use: {
-            formula_id: "f-mom",
-            outputs: ["SCORE"],
-            parameters: {},
-            inputs: { period: "day", adjustment: "forward", include_in_progress: false, window: 20 },
+          kind: "field",
+          name: "y",
+          unit: "number",
+          value: {
+            kind: "formula",
+            use: {
+              formula_id: "f-mom",
+              outputs: ["SCORE"],
+              parameters: {},
+              inputs: { period: "day", adjustment: "forward", include_in_progress: false, window: 20 },
+            },
+            output: "SCORE",
           },
-          aliases: {},
         },
         {
           kind: "field",

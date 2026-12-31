@@ -66,7 +66,7 @@ function CancelInspector({ config: c, onChange, catalog }: NodeInspectorProps<"c
             value={orderScope}
             options={[
               ["current_workflow", "仅本工作流"],
-              ["unit_managed", "单元内受管委托"],
+              ["units", "单元内受管委托"],
             ]}
             onChange={(scope) => onChange({ ...c, scope })}
           />
@@ -98,7 +98,7 @@ export const cancelDescriptor: NodeDescriptor<"cancel"> = {
             : `${ids.length} 个单元`;
     const parts = [`撤单 · ${target}`];
     if (c.side) parts.push(c.side === "buy" ? "仅买单" : "仅卖单");
-    if (c.scope === "unit_managed") parts.push("单元内受管委托");
+    if (c.scope === "units") parts.push("单元内受管委托");
     return parts.join(" · ");
   },
   summaryLines(c, catalog) {
@@ -114,7 +114,7 @@ export const cancelDescriptor: NodeDescriptor<"cancel"> = {
             (ids.length > 2 ? ` 等 ${ids.length} 个` : "");
     const extras: string[] = [];
     if (c.side) extras.push(c.side === "buy" ? "仅撤买单" : "仅撤卖单");
-    extras.push(c.scope === "unit_managed" ? "单元内受管委托" : "当前工作流委托");
+    extras.push(c.scope === "units" ? "单元内受管委托" : "当前工作流委托");
     return {
       primary: `撤单 · ${target}`,
       secondary: extras.join(" · "),

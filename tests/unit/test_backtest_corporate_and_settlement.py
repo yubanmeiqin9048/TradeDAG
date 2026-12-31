@@ -96,7 +96,7 @@ class _SettlementMarketCap(MarketCapability):
                 last=px,
                 open=px,
                 previous_close=px,
-                change_pct=Decimal(0),
+                change_rate=Decimal(0),
                 bids=(),
                 asks=(),
                 book_stamp=None,
@@ -607,7 +607,13 @@ def test_pre_open_corporate_actions_nav_continuity_bonus_sellability_lot_remaind
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 1000}},
-                        "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
+                        },
                     },
                 },
                 {
@@ -646,7 +652,13 @@ def test_pre_open_corporate_actions_nav_continuity_bonus_sellability_lot_remaind
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 1000}},
-                        "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
+                        },
                     },
                 },
                 {
@@ -690,7 +702,13 @@ def test_pre_open_corporate_actions_nav_continuity_bonus_sellability_lot_remaind
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 201}},
-                        "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
+                        },
                     },
                 },
                 {
@@ -704,7 +722,13 @@ def test_pre_open_corporate_actions_nav_continuity_bonus_sellability_lot_remaind
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 301}},
-                        "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
+                        },
                     },
                 },
                 {
@@ -791,7 +815,13 @@ def test_pre_open_corporate_actions_nav_continuity_bonus_sellability_lot_remaind
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "all"},
-                        "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
+                        },
                     },
                 },
                 {
@@ -855,7 +885,13 @@ def test_pre_open_corporate_actions_nav_continuity_bonus_sellability_lot_remaind
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 200}},
-                        "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
+                        },
                     },
                 },
                 {
@@ -1118,7 +1154,7 @@ def test_pre_open_corporate_actions_nav_continuity_bonus_sellability_lot_remaind
         assert Decimal(hold_daily["2024-06-04"]["market_value"]) == Decimal("19000.00")
         assert Decimal(hold_daily["2024-06-04"]["total_equity"]) == Decimal("99994.80")
         assert Decimal(hold_daily["2024-06-04"]["daily_pnl"]) == Decimal("0.00")
-        assert Decimal(hold_daily["2024-06-04"]["daily_return_pct"]) == Decimal("0.0000")
+        assert Decimal(hold_daily["2024-06-04"]["daily_return"]) == Decimal("0.0000")
         assert Decimal(hold_daily["2024-06-04"]["nav"]) == Decimal(hold_daily["2024-06-03"]["nav"])
 
         d2_fills_sell_unit = [
@@ -1312,7 +1348,13 @@ def test_t_plus_one_vs_etf_t_plus_zero_fifo_consumption_and_daily_trade_counters
                         "unit_scope": "fixed",
                         "unit_ids": [u_gate],
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 200}},
-                        "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
+                        },
                     },
                 },
                 {
@@ -1344,7 +1386,13 @@ def test_t_plus_one_vs_etf_t_plus_zero_fifo_consumption_and_daily_trade_counters
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "all"},
-                        "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
+                        },
                     },
                 },
             ],
@@ -1504,7 +1552,13 @@ def test_t_plus_one_vs_etf_t_plus_zero_fifo_consumption_and_daily_trade_counters
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 200}},
-                        "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
+                        },
                     },
                 },
                 {
@@ -1518,7 +1572,13 @@ def test_t_plus_one_vs_etf_t_plus_zero_fifo_consumption_and_daily_trade_counters
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 300}},
-                        "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
+                        },
                     },
                 },
                 {
@@ -1567,7 +1627,13 @@ def test_t_plus_one_vs_etf_t_plus_zero_fifo_consumption_and_daily_trade_counters
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 200}},
-                        "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
+                        },
                     },
                 },
                 {
@@ -1616,7 +1682,13 @@ def test_t_plus_one_vs_etf_t_plus_zero_fifo_consumption_and_daily_trade_counters
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 400}},
-                        "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
+                        },
                     },
                 },
                 {
@@ -2119,7 +2191,13 @@ def test_suspended_ex_date_valuation_order_release_and_delisted_unsettled_warnin
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 1000}},
-                        "rule": {"priority": 0, "pricing": {"mode": "open"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "open"},
+                            },
+                        },
                     },
                 },
                 {
@@ -2158,7 +2236,13 @@ def test_suspended_ex_date_valuation_order_release_and_delisted_unsettled_warnin
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 200}},
-                        "rule": {"priority": 0, "pricing": {"mode": "open"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "open"},
+                            },
+                        },
                     },
                 },
                 {
@@ -2196,7 +2280,13 @@ def test_suspended_ex_date_valuation_order_release_and_delisted_unsettled_warnin
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "all"},
-                        "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
+                        },
                     },
                 },
                 {
@@ -2235,7 +2325,13 @@ def test_suspended_ex_date_valuation_order_release_and_delisted_unsettled_warnin
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 1000}},
-                        "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
+                        },
                     },
                 },
             ],
@@ -2602,7 +2698,13 @@ def test_rounding_half_up_floor_etf_three_decimal_ex_dividend_and_post_suspensio
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 205}},
-                        "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
+                        },
                     },
                 },
                 {
@@ -2635,7 +2737,13 @@ def test_rounding_half_up_floor_etf_three_decimal_ex_dividend_and_post_suspensio
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 1000}},
-                        "rule": {"priority": 0, "pricing": {"mode": "last"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
+                        },
                     },
                 },
             ],

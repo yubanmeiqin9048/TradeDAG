@@ -12,7 +12,6 @@ from tradedag.formula.models import FieldRefValue
 from tradedag.workflow.models import ComputedValue, Member
 
 from .registry import (
-    DEFAULT_EXPRESSION_INPUT_SPEC,
     LIVE_QUOTE_FIELDS,
     MEMBER_EVAL_ERROR_CODES,
     FieldEvalContext,
@@ -35,73 +34,6 @@ def _eval_security_type(
         updated = ctx.resolved_member(member)
         sec = op.security or member.security
         out[member.subject] = FieldResult(updated, value=float(security_type_code(sec)), data_backed=True)
-    return out
-
-
-def _eval_history_field(
-    ctx: FieldEvalContext,
-    op: FieldRefValue,
-    members: Sequence[Member],
-    spec: FieldSpec,
-    _rank_data_backed: bool,
-    _local_computed: Mapping[Subject, Mapping[str, ComputedValue]],
-) -> dict[Subject, FieldResult]:
-    assert spec.history_field is not None
-    hf = spec.history_field
-    input_spec = op.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC
-    out: dict[Subject, FieldResult] = {}
-    for member in members:
-        updated = ctx.resolved_member(member)
-        sec = op.security or member.security
-        try:
-            history = ctx.get_history(sec, input_spec, member)
-        except Rejected as exc:
-            if exc.problem.code in MEMBER_EVAL_ERROR_CODES or (
-                exc.problem.code == "expired" and exc.problem.subject in (member.subject, sec)
-            ):
-                out[member.subject] = FieldResult(
-                    updated,
-                    problem=replace(exc.problem, node_id=ctx.node_id, subject=member.subject, field=hf),
-                )
-                continue
-            raise Rejected(replace(exc.problem, node_id=ctx.node_id, subject=member.subject, field=hf)) from exc
-        if not history.bars:
-            out[member.subject] = FieldResult(
-                updated,
-                problem=Problem(
-                    "history_short", "历史 K 线为空", node_id=ctx.node_id, subject=member.subject, field=hf
-                ),
-            )
-            continue
-        if not input_spec.include_in_progress and any(not b.complete for b in history.bars):
-            out[member.subject] = FieldResult(
-                updated,
-                problem=Problem(
-                    "missing_input",
-                    "窗口中存在未完成的 K 线",
-                    node_id=ctx.node_id,
-                    subject=member.subject,
-                    field=hf,
-                ),
-            )
-            continue
-        v = getattr(history.bars[-1], hf)
-        if v is None or not math.isfinite(v):
-            out[member.subject] = FieldResult(
-                updated,
-                problem=Problem(
-                    "missing_input",
-                    f"历史行情字段 {spec.label} 缺失",
-                    node_id=ctx.node_id,
-                    subject=member.subject,
-                    field=hf,
-                ),
-            )
-            continue
-        ctx.add_member_evidence(
-            member.subject, history.stamp, ctx.ttl if any(not b.complete for b in history.bars) else None
-        )
-        out[member.subject] = FieldResult(updated, value=float(v), data_backed=True)
     return out
 
 
@@ -194,7 +126,7 @@ def _eval_quote_field(
                 ),
             )
             continue
-        val = float(v / 100) if qf == "change_pct" else float(v)
+        val = float(v)
         out[member.subject] = FieldResult(updated, value=val, data_backed=True)
     return out
 
@@ -295,84 +227,6 @@ def _eval_fact_field(
 MARKET_FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec(
         "market",
-        "bar_close",
-        "收盘价(C)",
-        "market",
-        "yuan",
-        "C",
-        True,
-        "历史 K 线末根收盘价（元）",
-        history_field="close",
-        prefetch=FieldPrefetchSpec(history_field="close"),
-        evaluate=_eval_history_field,
-    ),
-    FieldSpec(
-        "market",
-        "bar_open",
-        "开盘价(O)",
-        "market",
-        "yuan",
-        "O",
-        True,
-        "历史 K 线末根开盘价（元）",
-        history_field="open",
-        prefetch=FieldPrefetchSpec(history_field="open"),
-        evaluate=_eval_history_field,
-    ),
-    FieldSpec(
-        "market",
-        "bar_high",
-        "最高价(H)",
-        "market",
-        "yuan",
-        "H",
-        True,
-        "历史 K 线末根最高价（元）",
-        history_field="high",
-        prefetch=FieldPrefetchSpec(history_field="high"),
-        evaluate=_eval_history_field,
-    ),
-    FieldSpec(
-        "market",
-        "bar_low",
-        "最低价(L)",
-        "market",
-        "yuan",
-        "L",
-        True,
-        "历史 K 线末根最低价（元）",
-        history_field="low",
-        prefetch=FieldPrefetchSpec(history_field="low"),
-        evaluate=_eval_history_field,
-    ),
-    FieldSpec(
-        "market",
-        "bar_volume",
-        "成交量(V)",
-        "market",
-        "shares",
-        "V",
-        True,
-        "历史 K 线末根成交量（股；表达式 V 单位手）",
-        history_field="volume_shares",
-        prefetch=FieldPrefetchSpec(history_field="volume_shares"),
-        evaluate=_eval_history_field,
-    ),
-    FieldSpec(
-        "market",
-        "bar_amount",
-        "成交额(AMOUNT)",
-        "market",
-        "yuan",
-        "AMOUNT",
-        True,
-        "历史 K 线末根成交额（元）",
-        history_field="amount",
-        prefetch=FieldPrefetchSpec(history_field="amount"),
-        evaluate=_eval_history_field,
-    ),
-    FieldSpec(
-        "market",
         "last",
         "最新价",
         "market",
@@ -388,7 +242,7 @@ MARKET_FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec(
         "market",
         "open",
-        "今开价",
+        "开盘价",
         "market",
         "yuan",
         "DYNAINFO(4)",
@@ -443,30 +297,16 @@ MARKET_FIELD_SPECS: tuple[FieldSpec, ...] = (
     ),
     FieldSpec(
         "market",
-        "change_pct",
+        "change_rate",
         "涨跌幅",
         "market",
         "percent",
         "DYNAINFO(14)",
         True,
         "相对昨收涨跌幅（比例口径，0.05 表示 5%）",
-        quote_field="change_pct",
+        quote_field="change_rate",
         keywords=("涨幅",),
-        prefetch=FieldPrefetchSpec(quote_fields=("change_pct",), live_quote=True),
-        evaluate=_eval_quote_field,
-    ),
-    FieldSpec(
-        "market",
-        "volume_shares",
-        "当日成交量",
-        "market",
-        "shares",
-        "DYNAINFO(8)",
-        True,
-        "当日累计成交股数（股；表达式 DYNAINFO(8) 单位手）",
-        quote_field="volume_shares",
-        keywords=("成交股数", "成交量", "总手"),
-        prefetch=FieldPrefetchSpec(quote_fields=("volume_shares",), live_quote=True),
+        prefetch=FieldPrefetchSpec(quote_fields=("change_rate",), live_quote=True),
         evaluate=_eval_quote_field,
     ),
     FieldSpec(
@@ -513,19 +353,6 @@ MARKET_FIELD_SPECS: tuple[FieldSpec, ...] = (
     ),
     FieldSpec(
         "market",
-        "auction_price",
-        "竞价最终价",
-        "market",
-        "yuan",
-        "竞价最终价",
-        True,
-        "当日 09:25 最终集合竞价价格（元）",
-        quote_field="auction_price",
-        prefetch=FieldPrefetchSpec(quote_fields=("auction_price",)),
-        evaluate=_eval_quote_field,
-    ),
-    FieldSpec(
-        "market",
         "auction_amount",
         "竞价成交额",
         "market",
@@ -540,16 +367,16 @@ MARKET_FIELD_SPECS: tuple[FieldSpec, ...] = (
     ),
     FieldSpec(
         "market",
-        "auction_unmatched_shares",
-        "竞价未匹配量",
+        "auction_unmatched_amount",
+        "竞价未匹配额",
         "market",
-        "shares",
-        "竞价未匹配量",
+        "yuan",
+        "竞价未匹配额",
         True,
-        "当日 09:25 开盘集合竞价未匹配净量（股/份，买余为正、卖余为负，指数不适用）",
-        quote_field="auction_unmatched_shares",
-        keywords=("竞价", "未匹配量", "未匹配", "买压", "卖压"),
-        prefetch=FieldPrefetchSpec(quote_fields=("auction_unmatched_shares",)),
+        "当日 09:25 开盘集合竞价未匹配净额（元，买余为正、卖余为负，指数不适用）",
+        quote_field="auction_unmatched_amount",
+        keywords=("竞价", "未匹配额", "未匹配", "买压", "卖压"),
+        prefetch=FieldPrefetchSpec(quote_fields=("auction_unmatched_amount",)),
         evaluate=_eval_quote_field,
     ),
     FieldSpec(
@@ -619,32 +446,6 @@ MARKET_FIELD_SPECS: tuple[FieldSpec, ...] = (
         keywords=("ETF", "场内ETF", "基金", "品种", "主板", "创业板", "科创板", "FINANCE(3)"),
         prefetch=FieldPrefetchSpec(),
         evaluate=_eval_security_type,
-    ),
-    FieldSpec(
-        "market",
-        "circulating_shares",
-        "流通股本",
-        "market",
-        "shares",
-        "CAPITAL",
-        True,
-        "当前流通股本（股；表达式 CAPITAL 单位手）",
-        fact_field="circulating_shares",
-        prefetch=FieldPrefetchSpec(fact_fields=("circulating_shares",)),
-        evaluate=_eval_fact_field,
-    ),
-    FieldSpec(
-        "market",
-        "total_shares",
-        "总股本",
-        "market",
-        "shares",
-        "TOTALCAPITAL",
-        True,
-        "当前总股本（股；表达式 TOTALCAPITAL 单位手）",
-        fact_field="total_shares",
-        prefetch=FieldPrefetchSpec(fact_fields=("total_shares",)),
-        evaluate=_eval_fact_field,
     ),
     FieldSpec(
         "market",

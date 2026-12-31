@@ -65,7 +65,7 @@ class _MatchingMarketCapability(OfflineMarketCapability):
                 last=last,
                 open=Decimal("10.00"),
                 previous_close=Decimal("10.00"),
-                change_pct=(last / Decimal("10.00") - 1) * 100,
+                change_rate=last / Decimal("10.00") - 1,
                 bids=scene_ref.bids.get(security, (BookLevel(1, Decimal("9.99"), Decimal(1000)),)) if want_book else (),
                 asks=scene_ref.asks.get(security, (BookLevel(1, Decimal("10.05"), Decimal(1000)),))
                 if want_book
@@ -183,7 +183,7 @@ def _buy_node(
         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": shares, "unit": "shares"}},
         "rule": {
             "priority": priority,
-            "pricing": {"mode": "fixed", "price": price},
+            "pricing": {"mode": "value", "value": {"kind": "constant", "value": float(price), "unit": "yuan"}},
             "confirmation": confirmation,
             "opening_auction": False,
             "closing_auction": False,
@@ -201,7 +201,7 @@ def _sell_node(*, confirmation: str = "manual", priority: int = 1, price: str = 
         "sizing": {"mode": "all", "value": None},
         "rule": {
             "priority": priority,
-            "pricing": {"mode": "fixed", "price": price},
+            "pricing": {"mode": "value", "value": {"kind": "constant", "value": float(price), "unit": "yuan"}},
             "confirmation": confirmation,
             "opening_auction": False,
             "closing_auction": False,
@@ -359,13 +359,18 @@ def test_overview_empty_returns_zero_counts_and_null_trade_ratios(tmp_path: Path
         assert summary["buy_count"] == 0
         assert summary["sell_count"] == 0
         assert summary["trade_count"] == 0
-        assert summary["win_rate_pct"] is None
+        assert summary["trade_win_rate"] is None
         assert summary["avg_trade_pnl"] is None
         assert summary["profit_factor"] is None
-        assert summary["payoff_ratio"] is None
+        assert summary["profit_loss_ratio"] is None
         assert summary["best_trade_pnl"] is None
         assert summary["worst_trade_pnl"] is None
-        assert _d(summary["max_drawdown"]) == Decimal(0)
+        assert _d(summary["max_drawdown_amount"]) == Decimal(0)
+        assert summary["max_drawdown"] is None
+        assert summary["unrealized_return"] is None
+        assert summary["position_ratio"] is None
+        assert summary["total_return"] is None
+        assert summary["fee_drag_ratio"] is None
         assert summary["max_win_streak"] == 0
         assert summary["max_loss_streak"] == 0
         assert summary["open_holding_count"] == 0
@@ -432,13 +437,17 @@ def test_overview_phase1_phase2_analytics_attributions_funnel_and_pagination(tmp
         open_ov = s.call("GET", "overview")
         assert open_ov["summary"]["buy_count"] == 1
         assert open_ov["summary"]["sell_count"] == 0
-        assert open_ov["summary"]["win_rate_pct"] is None
+        assert open_ov["summary"]["trade_win_rate"] is None
         assert _d(open_ov["summary"]["unrealized_pnl"]) == expected_open_unreal
+        assert Decimal(0) < _d(open_ov["summary"]["unrealized_return"]) < Decimal(1)
         assert _d(open_ov["summary"]["today_pnl"]) == expected_open_unreal
-        assert _d(open_ov["summary"]["position_ratio_pct"]) > Decimal(0)
+        assert Decimal(0) < _d(open_ov["summary"]["position_ratio"]) <= Decimal(1)
         assert open_ov["summary"]["occupied_holding_quota"] == 1
         assert open_ov["summary"]["max_holding_quota"] == 3
-        assert open_ov["summary"]["cumulative_return_pct"] is not None
+        assert _d(open_ov["summary"]["quota_utilization"]) == Decimal("0.3333")
+        assert _d(open_ov["summary"]["top3_concentration"]) == Decimal("1.0000")
+        assert open_ov["summary"]["total_return"] is not None
+        assert Decimal(0) < _d(open_ov["summary"]["total_return"]) < Decimal(1)
         assert open_ov["detail_totals"]["open_positions"] == 1
         assert open_ov["detail_totals"]["buy_records"] == 1
 
@@ -446,6 +455,9 @@ def test_overview_phase1_phase2_analytics_attributions_funnel_and_pagination(tmp
         assert pos_page["total"] == 1
         assert pos_page["items"][0]["security"]["code"] == "000001"
         assert pos_page["items"][0]["board"] == "深市主板"
+        assert _d(pos_page["items"][0]["change_rate"]) == Decimal("0.0600")
+        assert _d(pos_page["items"][0]["position_weight"]) == Decimal("1.0000")
+        assert Decimal(0) < _d(pos_page["items"][0]["unrealized_return"]) < Decimal(1)
         assert _d(pos_page["items"][0]["today_pnl"]) == expected_open_unreal
         assert pos_page["items"][0]["workflow_id"] == w_buy
 
@@ -453,6 +465,7 @@ def test_overview_phase1_phase2_analytics_attributions_funnel_and_pagination(tmp
         assert buys_page["total"] == 1
         assert buys_page["items"][0]["status"] == "open"
         assert _d(buys_page["items"][0]["total_pnl"]) == expected_open_unreal
+        assert Decimal(0) < _d(buys_page["items"][0]["return_rate"]) < Decimal(1)
 
         s.clock.at = datetime(2026, 11, 23, 10, 0, tzinfo=BEIJING)
         s.last_price[STOCK] = Decimal("11.00")
@@ -500,13 +513,16 @@ def test_overview_phase1_phase2_analytics_attributions_funnel_and_pagination(tmp
         assert summary["trade_count"] == 4
         assert summary["win_count"] == 1
         assert summary["loss_count"] == 1
-        assert _d(summary["win_rate_pct"]) == Decimal("50.00")
+        assert _d(summary["trade_win_rate"]) == Decimal("0.5000")
         assert _d(summary["best_trade_pnl"]) == win_pnl
         assert _d(summary["worst_trade_pnl"]) < Decimal(0)
         assert _d(summary["profit_factor"]) > Decimal(0)
-        assert _d(summary["payoff_ratio"]) > Decimal(0)
-        assert _d(summary["max_drawdown"]) == abs(_d(summary["worst_trade_pnl"]))
-        assert summary["max_drawdown_pct"] is not None
+        assert _d(summary["profit_loss_ratio"]) > Decimal(0)
+        assert Decimal(0) < _d(summary["avg_win_return"]) < Decimal(1)
+        assert Decimal(-1) < _d(summary["avg_loss_return"]) < Decimal(0)
+        assert _d(summary["max_drawdown_amount"]) == abs(_d(summary["worst_trade_pnl"]))
+        assert summary["max_drawdown"] is not None
+        assert Decimal(0) < _d(summary["max_drawdown"]) < Decimal(1)
         assert summary["max_drawdown_days"] == 1
         assert summary["max_win_streak"] == 1
         assert summary["max_loss_streak"] == 1
@@ -515,23 +531,31 @@ def test_overview_phase1_phase2_analytics_attributions_funnel_and_pagination(tmp
         assert _d(summary["avg_holding_trading_days"]) == Decimal("1.0")
         assert _d(summary["unrealized_pnl"]) == Decimal(0)
         assert _d(summary["total_pnl"]) == _d(summary["realized_pnl"])
-        assert summary["fee_drag_pct"] is not None
+        assert summary["fee_drag_ratio"] is not None
+        assert Decimal(0) < _d(summary["fee_drag_ratio"]) < Decimal(1)
+        assert Decimal(0) < _d(summary["min_commission_ratio"]) <= Decimal(1)
         assert summary["fee_turnover_bps"] is not None
 
         curve = final_ov["equity_curve"]
         assert [c["trading_date"] for c in curve] == ["2026-11-20", "2026-11-23", "2026-11-24"]
         assert _d(curve[1]["cumulative_pnl"]) == win_pnl
+        assert Decimal(0) < _d(curve[1]["cumulative_return"]) < Decimal(1)
         assert _d(curve[2]["cumulative_pnl"]) == _d(summary["realized_pnl"])
-        assert _d(curve[2]["drawdown"]) == _d(summary["max_drawdown"])
-        assert curve[2]["drawdown_pct"] is not None
+        assert _d(curve[2]["drawdown_amount"]) == _d(summary["max_drawdown_amount"])
+        assert curve[2]["drawdown_ratio"] is not None
+        assert Decimal(0) < _d(curve[2]["drawdown_ratio"]) < Decimal(1)
 
         dists = final_ov["distributions"]
         assert sum(b["count"] for b in dists["return_buckets"]) == 2
         assert sum(b["count"] for b in dists["holding_days_buckets"]) == 2
         assert sum(b["count"] for b in dists["session_buckets"]) == 2
         assert sum(b["count"] for b in dists["weekday_buckets"]) == 2
+        assert all(
+            Decimal(0) <= _d(b["win_rate"]) <= Decimal(1) for b in dists["return_buckets"] if b["win_rate"] is not None
+        )
         assert len(dists["monthly_pnl"]) == 1
         assert dists["monthly_pnl"][0]["month"] == "2026-11"
+        assert _d(dists["monthly_pnl"][0]["win_rate"]) == Decimal("0.5000")
 
         funnel = final_ov["execution_funnel"]
         assert funnel["intent_count"] == 5
@@ -539,10 +563,13 @@ def test_overview_phase1_phase2_analytics_attributions_funnel_and_pagination(tmp
         assert funnel["cancelled_plan_count"] == 1
         assert funnel["submitted_order_count"] == 4
         assert funnel["filled_order_count"] == 4
-        assert _d(funnel["fill_rate_pct"]) == Decimal("100.00")
+        assert _d(funnel["fill_rate"]) == Decimal("1.0000")
         assert funnel["slippage_sample_count"] == 4
         assert _d(funnel["buy_slippage_bps"]) < Decimal(0)
-        assert any(c["mode"] == "manual" and c["plan_count"] == 5 for c in funnel["confirmation_stats"])
+        assert any(
+            c["mode"] == "manual" and c["plan_count"] == 5 and _d(c["win_rate"]) == Decimal("0.5000")
+            for c in funnel["confirmation_stats"]
+        )
 
         buys_p1 = s.call("GET", "overview/buys?offset=0&limit=1")
         buys_p2 = s.call("GET", "overview/buys?offset=1&limit=1")
@@ -554,9 +581,11 @@ def test_overview_phase1_phase2_analytics_attributions_funnel_and_pagination(tmp
         closed_worst = s.call("GET", "overview/closed-trades?sort=realized_pnl&order=asc&offset=0&limit=1")
         assert closed_best["total"] == 2
         assert _d(closed_best["items"][0]["realized_pnl"]) == win_pnl
+        assert Decimal(0) < _d(closed_best["items"][0]["return_rate"]) < Decimal(1)
         assert closed_best["items"][0]["buy_workflow_id"] == w_buy
         assert closed_best["items"][0]["sell_workflow_id"] == w_sell_win
         assert _d(closed_worst["items"][0]["realized_pnl"]) == _d(summary["worst_trade_pnl"])
+        assert Decimal(-1) < _d(closed_worst["items"][0]["return_rate"]) < Decimal(0)
         assert s.http.get("overview/closed-trades?sort=best").status_code == 422
         assert s.http.get("overview/closed-trades?sort=worst").status_code == 422
 
@@ -566,7 +595,8 @@ def test_overview_phase1_phase2_analytics_attributions_funnel_and_pagination(tmp
 
         attr_units = s.call("GET", "overview/attributions?dimension=unit")
         assert attr_units["total"] == 1
-        assert _d(attr_units["items"][0]["win_rate_pct"]) == Decimal("50.00")
+        assert _d(attr_units["items"][0]["win_rate"]) == Decimal("0.5000")
+        assert Decimal(-1) < _d(attr_units["items"][0]["avg_return"]) < Decimal(1)
 
         attr_wf = s.call("GET", "overview/attributions?dimension=workflow")
         assert attr_wf["total"] == 3
@@ -658,7 +688,7 @@ def test_overview_range_environment_filters_and_missing_quotes_honest_unknown(tm
                 last=Decimal("10.80"),
                 open=Decimal("10.50"),
                 previous_close=None,
-                change_pct=None,
+                change_rate=None,
                 bids=(),
                 asks=(),
                 book_stamp=st,
@@ -686,7 +716,7 @@ def test_overview_range_environment_filters_and_missing_quotes_honest_unknown(tm
                 last=None,
                 open=Decimal("10.00"),
                 previous_close=Decimal("10.00"),
-                change_pct=None,
+                change_rate=None,
                 bids=(),
                 asks=(),
                 book_stamp=st,
@@ -959,7 +989,7 @@ def test_overview_quote_fetch_provides_cold_start_budget() -> None:
         securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
     ) -> dict[Security, Quote]:
         assert securities == (etf,)
-        assert fields == ("last", "previous_close", "change_pct")
+        assert fields == ("last", "previous_close", "change_rate")
         recorded.append(deadline)
         stamp = Stamp("s1", now, None, now.date(), "offline_market")
         return {
@@ -969,7 +999,7 @@ def test_overview_quote_fetch_provides_cold_start_budget() -> None:
                 last=Decimal("100.123"),
                 open=Decimal("100.100"),
                 previous_close=Decimal("100.100"),
-                change_pct=Decimal("0.023"),
+                change_rate=Decimal("0.00023"),
                 bids=(),
                 asks=(),
                 book_stamp=None,

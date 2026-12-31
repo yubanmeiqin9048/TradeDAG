@@ -19,7 +19,7 @@ from tradedag.trading.models import (
     Batch,
     FeeRule,
     Fill,
-    OrderEvidence,
+    TerminalOrderEvidence,
     UnitConfig,
 )
 
@@ -66,7 +66,7 @@ def test_final_amount_constrains_partial_details_across_reports(
     order = execution.confirm_plan(plan.plan_id)
     now = scene.clock.now()
     fill = Fill("F1", order.order_id, "0001", now.date(), 50, D(detail_amount))
-    detail = OrderEvidence(
+    detail = TerminalOrderEvidence(
         "detail", order.order_id, "0001", now, now.date(), "逐笔凭证", "accepted", None, None, (fill,)
     )
     final = replace(
@@ -135,7 +135,7 @@ def test_isolated_ledger_execution_commit_and_late_remainder(tmp_path: Path, mon
     now = s.clock.now()
     a = Fill("a", o.order_id, "007", now.date(), 100, D(995))
     b = replace(a, fill_id="b", shares=200, amount=D(1998))
-    e = OrderEvidence(
+    e = TerminalOrderEvidence(
         "e1", o.order_id, "007", now, now.date(), "已撤余量并附首笔成交", "remainder_cancelled", 300, 200, (a,)
     )
     apply = ledger.apply_fill

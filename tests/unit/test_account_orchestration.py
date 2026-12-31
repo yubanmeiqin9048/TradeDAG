@@ -393,7 +393,7 @@ def test_outer_orchestration_handles_rejection_and_ondemand_refresh_without_hold
 
         monkeypatch.setattr(wb.collection, "check_resources", spy_check_resources)
 
-        rule = TradeRule(1, Pricing("ask", 1))
+        rule = TradeRule(1, Pricing("counterparty", 1))
         intent1 = Intent(
             "i1",
             "res1",
@@ -510,7 +510,7 @@ def test_query_order_records_blocker_and_pending_rejection_without_synchronous_f
     wb.coordinator.confirm_allocation(preview.allocation_id)
 
     _seed_run(uow, fake_clock.now(), "w-q", "r-q")
-    rule = TradeRule(1, Pricing("ask", 1))
+    rule = TradeRule(1, Pricing("counterparty", 1))
     intent = Intent(
         "i-q",
         "res-q",
@@ -624,7 +624,7 @@ def test_timed_out_rejection_check_reconciles_again_only_for_independent_evidenc
         wb.coordinator.confirm_allocation(preview.allocation_id)
 
         _seed_run(uow, fake_clock.now(), "w-tr", "r-tr")
-        rule = TradeRule(1, Pricing("ask", 1))
+        rule = TradeRule(1, Pricing("counterparty", 1))
         intent = Intent(
             "i-tr",
             "res-tr",
@@ -744,7 +744,7 @@ def test_full_refresh_reports_only_committed_cash_sync(tmp_path: Path, fault: st
 def test_reconcile_order_preserves_retryable_blocker_on_lost_commit_receipt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from tradedag.trading.models import OrderEvidence, Plan
+    from tradedag.trading.models import Plan, TerminalOrderEvidence
 
     uow = MemoryUnitOfWork()
     try:
@@ -770,7 +770,7 @@ def test_reconcile_order_preserves_retryable_blocker_on_lost_commit_receipt(
         wb.coordinator.confirm_allocation(preview.allocation_id)
 
         _seed_run(uow, fake_clock.now(), "w-lost", "r-lost")
-        rule = TradeRule(1, Pricing("ask", 1))
+        rule = TradeRule(1, Pricing("counterparty", 1))
         intent = Intent(
             "i-lost",
             "res-lost",
@@ -806,7 +806,7 @@ def test_reconcile_order_preserves_retryable_blocker_on_lost_commit_receipt(
         wb.coordinator.uow = faulty_uow
         wb.execution.uow = faulty_uow
 
-        rejected_evidence = OrderEvidence(
+        rejected_evidence = TerminalOrderEvidence(
             evidence_id="ev-lost-commit-rej",
             order_id=order.order_id,
             external_order_id=order.external_order_id,

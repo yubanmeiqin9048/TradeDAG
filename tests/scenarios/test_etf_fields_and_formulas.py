@@ -558,7 +558,7 @@ def test_workflow_route_compute_sort_and_substitute_decision_with_etf_fields(tmp
                     "enabled": True,
                     "config": {
                         "kind": "sort",
-                        "method": "single",
+                        "method": "lexicographic",
                         "terms": [
                             {
                                 "value": {

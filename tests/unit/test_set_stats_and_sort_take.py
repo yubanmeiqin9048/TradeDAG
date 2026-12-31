@@ -54,7 +54,7 @@ def _data(src: str, dst: str, src_port: str = "out", dst_port: str = "in") -> Ed
 def test_set_stat_value_graph_validation_covers_all_eight_stats_and_invalid_shapes() -> None:
     up_cond = ConditionGroup(
         "all",
-        (CompareCondition(FieldRefValue("market", "change_pct"), Comparison("gt", ConstantValue(0.0))),),
+        (CompareCondition(FieldRefValue("market", "change_rate"), Comparison("gt", ConstantValue(0.0))),),
     )
     score_ref = FieldRefValue("computed", "score")
     compute = Node(
@@ -98,14 +98,14 @@ def test_set_stat_value_graph_validation_covers_all_eight_stats_and_invalid_shap
 
 
 def test_sort_node_top_n_and_multi_unit_field_validation_and_set_clears_order() -> None:
-    base_sort = SortNode("sort", "single", (SortTerm(value=FieldRefValue("market", "amount")),), top_n=3)
+    base_sort = SortNode("sort", "lexicographic", (SortTerm(value=FieldRefValue("market", "amount")),), top_n=3)
     ok_graph = Graph(
         (_trigger(), _securities(), Node("s1", 200, 0, True, base_sort)),
         (_start("trg", "src"), _data("src", "s1")),
     )
     analyze(ok_graph)
 
-    neg_sort = SortNode("sort", "single", (SortTerm(value=FieldRefValue("market", "amount")),), top_n=-1)
+    neg_sort = SortNode("sort", "lexicographic", (SortTerm(value=FieldRefValue("market", "amount")),), top_n=-1)
     with pytest.raises(Rejected) as exc_neg:
         analyze(
             Graph(
@@ -121,7 +121,7 @@ def test_sort_node_top_n_and_multi_unit_field_validation_and_set_clears_order() 
         200,
         0,
         True,
-        SortNode("sort", "single", (SortTerm(value=FieldRefValue("position", "shares", unit_scope="current")),)),
+        SortNode("sort", "lexicographic", (SortTerm(value=FieldRefValue("position", "shares", unit_scope="current")),)),
     )
     with pytest.raises(Rejected) as exc_multi_field:
         analyze(Graph((_trigger(), pos_multi, unscoped_field_sort), (_start("trg", "pos"), _data("pos", "s_bad"))))
@@ -132,7 +132,7 @@ def test_sort_node_top_n_and_multi_unit_field_validation_and_set_clears_order() 
         200,
         0,
         True,
-        SortNode("sort", "single", (SortTerm(value=ExpressionValue("持仓股数")),)),
+        SortNode("sort", "lexicographic", (SortTerm(value=ExpressionValue("持仓股数")),)),
     )
     with pytest.raises(Rejected) as exc_multi_expr:
         analyze(Graph((_trigger(), pos_multi, unscoped_expr_sort), (_start("trg", "pos"), _data("pos", "s_bad_expr"))))
@@ -145,7 +145,7 @@ def test_sort_node_top_n_and_multi_unit_field_validation_and_set_clears_order() 
         True,
         SortNode(
             "sort",
-            "single",
+            "lexicographic",
             (SortTerm(value=FieldRefValue("position", "shares", unit_scope="fixed", unit_id="u1")),),
         ),
     )
@@ -167,7 +167,11 @@ def test_sort_node_top_n_and_multi_unit_field_validation_and_set_clears_order() 
         ),
     )
     agg_sort = Node(
-        "s_ok_agg", 250, 0, True, SortNode("sort", "single", (SortTerm(value=FieldRefValue("computed", "total_sh")),))
+        "s_ok_agg",
+        250,
+        0,
+        True,
+        SortNode("sort", "lexicographic", (SortTerm(value=FieldRefValue("computed", "total_sh")),)),
     )
     analyze(
         Graph(
@@ -177,7 +181,9 @@ def test_sort_node_top_n_and_multi_unit_field_validation_and_set_clears_order() 
     )
     assert set(unit_ids(agg_compute.config)) == {"u1", "u2"}
 
-    s1 = Node("s1", 200, 0, True, SortNode("sort", "single", (SortTerm(value=FieldRefValue("market", "amount")),)))
+    s1 = Node(
+        "s1", 200, 0, True, SortNode("sort", "lexicographic", (SortTerm(value=FieldRefValue("market", "amount")),))
+    )
     s2 = Node("s2", 200, 100, True, SecuritiesNode("securities", (SEC_B,)))
     union = Node("u", 300, 0, True, SetNode("set", "union"))
     bad_route = Node(
@@ -251,14 +257,14 @@ def _quote(sec: Security, last: float | None, prev: float = 10.0, *, problems: t
 
     now = datetime(2026, 11, 20, 14, 0, tzinfo=BEIJING)
     stamp = Stamp("in-1", now, now, now.date(), "test")
-    pct = (Decimal(str(last)) / Decimal(str(prev)) - 1) * 100 if last is not None and prev else None
+    rate = Decimal(str(last)) / Decimal(str(prev)) - 1 if last is not None and prev else None
     return Quote(
         sec,
         stamp,
         Decimal(str(last)) if last is not None else None,
         Decimal(str(prev)),
         Decimal(str(prev)),
-        pct,
+        rate,
         (),
         (),
         None,
@@ -323,7 +329,7 @@ def test_set_stat_runtime_all_stats_empty_zero_denom_and_public_failure() -> Non
             if score is not None
             else (ComputedValue("up", "上游", "score", None, "number", now, Problem("missing_input", "无分")),)
         )
-        return Member(sec, (), {}, (), None, None, None, None, computed_fields=cfs)
+        return Member(sec, (), (), None, None, None, None, computed_fields=cfs)
 
     rows = (
         _member_with_score(SEC_A, 60.0),
@@ -334,7 +340,7 @@ def test_set_stat_runtime_all_stats_empty_zero_denom_and_public_failure() -> Non
     )
     up_cond = ConditionGroup(
         "all",
-        (CompareCondition(FieldRefValue("market", "change_pct"), Comparison("gt", ConstantValue(0.0))),),
+        (CompareCondition(FieldRefValue("market", "change_rate"), Comparison("gt", ConstantValue(0.0))),),
     )
     score_ref = FieldRefValue("computed", "score")
     cfg = ComputeNode(
@@ -458,9 +464,12 @@ def test_sort_runtime_top_n_skips_unknowns_and_blocks_when_all_incomputable() ->
             sec_c: _quote(sec_c, 20.0),
         }
     )
-    rows = tuple(Member(s, (), {}, (), None, None, None, None) for s in (SEC_A, SEC_B, sec_c, sec_d))
+    rows = tuple(Member(s, (), (), None, None, None, None) for s in (SEC_A, SEC_B, sec_c, sec_d))
     sort_cfg = SortNode(
-        "sort", "single", (SortTerm(value=FieldRefValue("market", "last"), direction="descending"),), top_n=2
+        "sort",
+        "lexicographic",
+        (SortTerm(value=FieldRefValue("market", "last"), direction="descending"),),
+        top_n=2,
     )
     res = calculate_sort(
         svc, "s1", sort_cfg, rows, {}, RoundCache(), Evidence(now + timedelta(minutes=1)), 60, lambda: None
@@ -468,8 +477,26 @@ def test_sort_runtime_top_n_skips_unknowns_and_blocks_when_all_incomputable() ->
     delivered = [m for m in res.members if m.problem is None]
     skipped = [m for m in res.members if m.problem is not None]
     assert not res.all_incomputable
-    assert [(m.security, m.rank) for m in delivered] == [(SEC_B, 1), (sec_c, 2)]
+    assert [(m.security, m.rank, m.score) for m in delivered] == [(SEC_B, 1, 30.0), (sec_c, 2, 20.0)]
     assert [m.security for m in skipped] == [sec_d]
+
+    multi_term_cfg = SortNode(
+        "sort",
+        "lexicographic",
+        (
+            SortTerm(value=FieldRefValue("market", "last"), direction="descending"),
+            SortTerm(value=FieldRefValue("market", "amount"), direction="descending"),
+        ),
+        top_n=2,
+    )
+    res_multi = calculate_sort(
+        svc, "s2", multi_term_cfg, rows, {}, RoundCache(), Evidence(now + timedelta(minutes=1)), 60, lambda: None
+    )
+    delivered_multi = [m for m in res_multi.members if m.problem is None]
+    skipped_multi = [m for m in res_multi.members if m.problem is not None]
+    assert not res_multi.all_incomputable
+    assert [(m.security, m.rank, m.score) for m in delivered_multi] == [(SEC_B, 1, None), (sec_c, 2, None)]
+    assert [m.security for m in skipped_multi] == [sec_d]
 
     all_miss_svc = _mock_service({})
     res_block = calculate_sort(

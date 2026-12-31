@@ -13,7 +13,7 @@ from tradedag_sdk.data import Quote, Stamp
 
 from tests.unit.test_workflow_calculation import SEC, USE, _n, _snap
 from tests.unit.test_workflow_service import _finished, _ready
-from tradedag.formula.models import CompareCondition, Dependencies, FormulaOutputValue
+from tradedag.formula.models import CompareCondition, ConstantValue, Dependencies, FormulaOutputValue
 from tradedag.kernel.types import Problem, Rejected, Security
 from tradedag.sources.models import SourceResult
 from tradedag.workflow.engine import WorkflowEngine
@@ -22,7 +22,6 @@ from tradedag.workflow.graph import InputBinding, PortState, Step
 from tradedag.workflow.models import (
     Comparison,
     ConditionGroup,
-    ConstantOperand,
     Edge,
     Graph,
     ManualSchedule,
@@ -111,7 +110,7 @@ def _setup_multi_port_round(workflow_setup, *, members: tuple[Security, ...], ro
     now = clock.now()
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", now.date(), "ready", members, now, snapshot_id="src-snap"
+        "niulai", "s", now.date(), "complete", members, now, snapshot_id="src-snap"
     )
     wf_id = identity()
     rev_id = identity()
@@ -539,7 +538,7 @@ def test_multiple_downstream_consumers_of_same_port_do_not_increase_external_req
     now = clock.now()
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", now.date(), "ready", (SEC, SEC_B), now, snapshot_id="src-snap"
+        "niulai", "s", now.date(), "complete", (SEC, SEC_B), now, snapshot_id="src-snap"
     )
     market.quote.side_effect = lambda sec, deadline: _make_quote(sec, 10 if sec == SEC else 5, now)
     formulas.snapshot.side_effect = _snap
@@ -564,11 +563,7 @@ def test_multiple_downstream_consumers_of_same_port_do_not_increase_external_req
                             "满足",
                             ConditionGroup(
                                 "all",
-                                (
-                                    CompareCondition(
-                                        FormulaOutputValue(USE, "out"), Comparison("ge", ConstantOperand(8))
-                                    ),
-                                ),
+                                (CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantValue(8))),),
                             ),
                         ),
                     ),

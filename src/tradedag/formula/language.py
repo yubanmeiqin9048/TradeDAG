@@ -29,8 +29,7 @@ HISTORY = {
     "AMOUNT": "amount",
 }
 CURRENT = {
-    "竞价最终价": "auction_price",
-    "竞价未匹配量": "auction_unmatched_shares",
+    "竞价未匹配额": "auction_unmatched_amount",
     "竞价未匹配比": "auction_unmatched_ratio",
     "当日主力净流入": "main_net_inflow",
     "折溢价率": "premium_rate",
@@ -41,7 +40,7 @@ CURRENT = {
     "DYNAINFO(7)": "last",
     "DYNAINFO(8)": "volume_shares",
     "DYNAINFO(10)": "amount",
-    "DYNAINFO(14)": "change_pct",
+    "DYNAINFO(14)": "change_rate",
     "DYNAINFO(15)": "auction_amount",
     "DYNAINFO(54)": "iopv",
 }
@@ -193,12 +192,11 @@ FIELD_SPECS: tuple[FieldSpecMeta, ...] = (
     FieldSpecMeta("开板次数", "extension", "已收盘交易日开板次数，包含回封"),
     FieldSpecMeta("收盘封单额", "extension", "已收盘交易日封单额（元）"),
     FieldSpecMeta("买入以来最高价", "position", "最早剩余买入批次起的不复权最高价"),
-    FieldSpecMeta("竞价最终价", "facts", "9:25 最终撮合价格"),
     FieldSpecMeta(
-        "竞价未匹配量",
+        "竞价未匹配额",
         "facts",
-        "当日 9:25 开盘集合竞价未匹配净量（股/份，买余为正、卖余为负，指数不适用）",
-        ("竞价", "未匹配量", "未匹配", "买压", "卖压"),
+        "当日 9:25 开盘集合竞价未匹配净额（元，买余为正、卖余为负，指数不适用）",
+        ("竞价", "未匹配额", "未匹配", "买压", "卖压"),
     ),
     FieldSpecMeta(
         "竞价未匹配比",
@@ -236,6 +234,92 @@ KEYWORD_SPECS: tuple[tuple[str, str], ...] = (
     ("AND", "且"),
     ("OR", "或"),
     ("NOT", "非"),
+)
+_LANGUAGE_SNIPPETS: tuple[dict[str, Any], ...] = (
+    {
+        "token": "DYNAINFO(3)",
+        "group": "即时行情",
+        "label": "昨收价",
+        "description": "有效昨日收盘价（元）",
+        "keywords": ["昨收", "前收盘价"],
+    },
+    {
+        "token": "DYNAINFO(4)",
+        "group": "即时行情",
+        "label": "开盘价",
+        "description": "当日开盘价（元）",
+        "keywords": ["开盘价", "今开", "开盘"],
+    },
+    {
+        "token": "DYNAINFO(5)",
+        "group": "即时行情",
+        "label": "当日最高价",
+        "description": "当日最高价（元）",
+        "keywords": ["最高价", "最高"],
+    },
+    {
+        "token": "DYNAINFO(6)",
+        "group": "即时行情",
+        "label": "当日最低价",
+        "description": "当日最低价（元）",
+        "keywords": ["最低价", "最低"],
+    },
+    {
+        "token": "DYNAINFO(7)",
+        "group": "即时行情",
+        "label": "最新价",
+        "description": "当前最新成交价（元）",
+        "keywords": ["现价", "最新"],
+    },
+    {
+        "token": "DYNAINFO(8)",
+        "group": "即时行情",
+        "label": "当日成交量（手）",
+        "description": "当日累计成交手数（百股）",
+        "keywords": ["成交量", "总手", "成交股数"],
+    },
+    {
+        "token": "DYNAINFO(10)",
+        "group": "即时行情",
+        "label": "当日成交额",
+        "description": "当日累计成交额（元）",
+        "keywords": ["成交额", "总额"],
+    },
+    {
+        "token": "DYNAINFO(14)",
+        "group": "即时行情",
+        "label": "涨跌幅",
+        "description": "相对昨收涨跌幅（比例口径，0.05 表示 5%）",
+        "keywords": ["涨跌幅", "涨幅"],
+    },
+    {
+        "token": "DYNAINFO(15)",
+        "group": "即时行情",
+        "label": "竞价成交额",
+        "description": "当日 09:25 集合竞价成交额（元）",
+        "keywords": ["开盘金额", "竞价金额", "竞价"],
+    },
+    {
+        "token": "DYNAINFO(54)",
+        "group": "即时行情",
+        "label": "IOPV",
+        "description": "场内 ETF 盘中实时参考净值（元/份），非 ETF 或缺少有效正值时不可计算",
+        "keywords": ["IOPV", "参考净值", "基金净值", "净值"],
+    },
+    {
+        "token": "FINANCE(3)",
+        "group": "证券资料",
+        "label": "品种类型",
+        "description": "沪深品种类型：0 指数、1 主板、3 创业板、4 科创板、7 基金/场内 ETF",
+        "keywords": ["ETF", "场内ETF", "基金", "品种", "主板", "创业板", "科创板"],
+    },
+    {
+        "token": "FINANCE(42)",
+        "group": "证券资料",
+        "label": "上市自然日数",
+        "description": "按自然日计算的上市天数，上市当日为 0",
+        "keywords": ["上市天数", "上市"],
+    },
 )
 PRIORITY = {"OR": 1, "AND": 2, ">": 3, "=": 3, "<>": 3, "<": 3, ">=": 3, "<=": 3, "+": 4, "-": 4, "*": 5, "/": 5}
 RESERVED = (
@@ -283,6 +367,16 @@ def language_catalog() -> dict[str, Any]:
             for spec in FIELD_SPECS
         ],
         "keywords": [{"name": name, "summary": summary} for name, summary in KEYWORD_SPECS],
+        "snippets": [
+            {
+                "token": item["token"],
+                "group": item["group"],
+                "label": item["label"],
+                "description": item["description"],
+                "keywords": list(item["keywords"]),
+            }
+            for item in _LANGUAGE_SNIPPETS
+        ],
     }
 
 

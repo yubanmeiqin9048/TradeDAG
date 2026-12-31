@@ -33,7 +33,7 @@ def _edge(
 
 def _make_quote(sec: Security, now: datetime, last: float, prev: float = 10.0, amount: float | None = None) -> Quote:
     stamp = Stamp("q-1", now, None, now.astimezone(BEIJING).date(), "offline_market")
-    pct = (Decimal(str(last)) / Decimal(str(prev)) - 1) * 100
+    rate = Decimal(str(last)) / Decimal(str(prev)) - 1
     amt = Decimal(str(amount if amount is not None else last * 10000))
     return Quote(
         security=sec,
@@ -41,7 +41,7 @@ def _make_quote(sec: Security, now: datetime, last: float, prev: float = 10.0, a
         last=Decimal(str(last)),
         open=Decimal(str(prev)),
         previous_close=Decimal(str(prev)),
-        change_pct=pct,
+        change_rate=rate,
         bids=(),
         asks=(),
         book_stamp=stamp,
@@ -100,7 +100,7 @@ def test_http_set_stats_denominator_75_vs_60_fixed_weights_and_empty_set(
             "items": [
                 {
                     "kind": "compare",
-                    "left": {"kind": "field", "namespace": "market", "field": "change_pct"},
+                    "left": {"kind": "field", "namespace": "market", "field": "change_rate"},
                     "comparison": {"operator": "gt", "threshold": {"kind": "constant", "value": 0.0}},
                 }
             ],
@@ -243,7 +243,7 @@ def test_http_set_stats_denominator_75_vs_60_fixed_weights_and_empty_set(
                                     "items": [
                                         {
                                             "kind": "compare",
-                                            "left": {"kind": "field", "namespace": "market", "field": "change_pct"},
+                                            "left": {"kind": "field", "namespace": "market", "field": "change_rate"},
                                             "comparison": {
                                                 "operator": "gt",
                                                 "threshold": {"kind": "constant", "value": 0.5},
@@ -575,7 +575,7 @@ def test_http_multi_unit_sort_validation_requires_fixed_unit_or_computed_aggrega
                     "sort_bad",
                     {
                         "kind": "sort",
-                        "method": "single",
+                        "method": "lexicographic",
                         "terms": [
                             {
                                 "value": {
@@ -607,7 +607,7 @@ def test_http_multi_unit_sort_validation_requires_fixed_unit_or_computed_aggrega
                     "sort_fixed",
                     {
                         "kind": "sort",
-                        "method": "single",
+                        "method": "lexicographic",
                         "terms": [
                             {
                                 "value": {

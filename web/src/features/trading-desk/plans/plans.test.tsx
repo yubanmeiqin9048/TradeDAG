@@ -31,7 +31,7 @@ const WAITING: Plan = {
   },
   rule: {
     priority: 0,
-    pricing: { mode: "fixed", price: "10", rank: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+    pricing: { mode: "value", value: { kind: "constant", value: 10, unit: "yuan" }, rank: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
     confirmation: "manual",
     shortage_policy: "best_effort",
     opening_auction: false,

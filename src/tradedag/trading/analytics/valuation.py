@@ -43,9 +43,9 @@ from tradedag.trading.models import (
 )
 
 _ZERO = Decimal(0)
-_HUNDRED = Decimal(100)
 _TEN_THOUSAND = Decimal(10000)
 _CENT = Decimal("0.01")
+_RATE_QUANT = Decimal("0.0001")
 _COST_QUANT = Decimal("0.001")
 _DAYS_QUANT = Decimal("0.1")
 
@@ -60,12 +60,12 @@ _RANGE_DAYS: dict[OverviewRange, int | None] = {
 }
 
 _RETURN_BUCKET_SPECS: tuple[tuple[str, str, Decimal | None, Decimal | None], ...] = (
-    ("lt_-7", "<-7%", None, Decimal(-7)),
-    ("-7_-3", "-7% ~ -3%", Decimal(-7), Decimal(-3)),
-    ("-3_0", "-3% ~ 0%", Decimal(-3), _ZERO),
-    ("0_3", "0% ~ +3%", _ZERO, Decimal(3)),
-    ("3_7", "+3% ~ +7%", Decimal(3), Decimal(7)),
-    ("gt_7", ">+7%", Decimal(7), None),
+    ("lt_-7", "<-7%", None, Decimal("-0.07")),
+    ("-7_-3", "-7% ~ -3%", Decimal("-0.07"), Decimal("-0.03")),
+    ("-3_0", "-3% ~ 0%", Decimal("-0.03"), _ZERO),
+    ("0_3", "0% ~ +3%", _ZERO, Decimal("0.03")),
+    ("3_7", "+3% ~ +7%", Decimal("0.03"), Decimal("0.07")),
+    ("gt_7", ">+7%", Decimal("0.07"), None),
 )
 
 _HOLDING_BUCKET_SPECS: tuple[tuple[str, str], ...] = (
@@ -93,10 +93,10 @@ _WEEKDAY_LABELS: tuple[tuple[str, str], ...] = (
 )
 
 type HeldDaysFn = Callable[[date, date], int]
-type PositionSortKey = Literal["market_value", "unrealized_pnl", "unrealized_pct", "today_pnl", "holding_days"]
+type PositionSortKey = Literal["market_value", "unrealized_pnl", "unrealized_return", "today_pnl", "holding_days"]
 type BuyStatusFilter = Literal["all", "open", "closed"]
-type BuySortKey = Literal["date", "pnl", "pct"]
-type ClosedSortKey = Literal["date", "realized_pnl", "return_pct"]
+type BuySortKey = Literal["date", "pnl", "return_rate"]
+type ClosedSortKey = Literal["date", "realized_pnl", "return_rate"]
 type AttributionSortKey = Literal["total_pnl", "realized_pnl", "win_rate", "trade_count"]
 
 
@@ -286,10 +286,10 @@ class OverviewLedgerSnapshot:
     needed_securities: tuple[Security, ...]
     capital_base: Decimal | None
     equity_curve: tuple[OverviewDailyPnl, ...]
-    max_drawdown: Decimal
-    max_drawdown_pct: Decimal | None
+    max_drawdown_amount: Decimal
+    max_drawdown: Decimal | None
     max_drawdown_days: int
-    current_drawdown: Decimal
+    current_drawdown_amount: Decimal
     distributions: OverviewDistributions
     execution_funnel: OverviewExecutionFunnel
     today_realized_pnl: Decimal
@@ -303,11 +303,11 @@ class _OpenValuation:
     cost: Decimal
     market_value: Decimal | None
     unrealized: Decimal | None
-    unrealized_pct: Decimal | None
+    unrealized_return: Decimal | None
     valuation_reason: str | None
     today_holding_pnl: Decimal | None
     today_pnl_reason: str | None
-    top3_concentration_pct: Decimal | None
+    top3_concentration: Decimal | None
     unit_unrealized: dict[str, Decimal]
     unit_unrealized_reason: dict[str, str]
     unit_open_positions: dict[str, int]
@@ -325,10 +325,10 @@ class _OpenValuation:
     board_open_positions: dict[str, int]
 
 
-def _pct(numerator: Decimal, denominator: Decimal) -> Decimal | None:
+def _rate(numerator: Decimal, denominator: Decimal) -> Decimal | None:
     if denominator <= _ZERO:
         return None
-    return ((numerator * _HUNDRED) / denominator).quantize(_CENT, rounding=ROUND_HALF_UP)
+    return (numerator / denominator).quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
 
 
 def _ratio(numerator: Decimal, denominator: Decimal) -> Decimal | None:
@@ -395,13 +395,13 @@ def _holding_bucket_key(days: int) -> str:
     return "d6p"
 
 
-def _return_bucket_key(ret_pct: Decimal) -> str:
+def _return_bucket_key(ret_rate: Decimal) -> str:
     for key, _, lo, hi in _RETURN_BUCKET_SPECS:
-        if lo is None and hi is not None and ret_pct < hi:
+        if lo is None and hi is not None and ret_rate < hi:
             return key
-        if lo is not None and hi is not None and lo <= ret_pct < hi:
+        if lo is not None and hi is not None and lo <= ret_rate < hi:
             return key
-        if lo is not None and hi is None and ret_pct >= lo:
+        if lo is not None and hi is None and ret_rate >= lo:
             return key
     return "0_3"
 
@@ -415,18 +415,18 @@ def _summarize_bucket(key: str, label: str, items: list[OverviewClosedTrade]) ->
             count=0,
             win_count=0,
             loss_count=0,
-            win_rate_pct=None,
+            win_rate=None,
             total_pnl=_ZERO,
             avg_pnl=None,
-            avg_return_pct=None,
+            avg_return=None,
         )
     wins = sum(1 for t in items if t.realized_pnl > _ZERO)
     losses = sum(1 for t in items if t.realized_pnl < _ZERO)
     total_pnl = sum((t.realized_pnl for t in items), _ZERO)
     avg_pnl = (total_pnl / Decimal(count)).quantize(_CENT, rounding=ROUND_HALF_UP)
-    valid_rets = [t.return_pct for t in items if t.return_pct is not None]
+    valid_rets = [t.return_rate for t in items if t.return_rate is not None]
     avg_ret = (
-        (sum(valid_rets, _ZERO) / Decimal(len(valid_rets))).quantize(_CENT, rounding=ROUND_HALF_UP)
+        (sum(valid_rets, _ZERO) / Decimal(len(valid_rets))).quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
         if valid_rets
         else None
     )
@@ -436,10 +436,10 @@ def _summarize_bucket(key: str, label: str, items: list[OverviewClosedTrade]) ->
         count=count,
         win_count=wins,
         loss_count=losses,
-        win_rate_pct=_pct(Decimal(wins), Decimal(count)),
+        win_rate=_rate(Decimal(wins), Decimal(count)),
         total_pnl=total_pnl,
         avg_pnl=avg_pnl,
-        avg_return_pct=avg_ret,
+        avg_return=avg_ret,
     )
 
 
@@ -577,7 +577,7 @@ def _replay_fifo(
             proceeds=net_proceeds,
             fee=posting.fee,
             realized_pnl=realized_pnl,
-            return_pct=_pct(realized_pnl, posting.cost_removed),
+            return_rate=_rate(realized_pnl, posting.cost_removed),
         )
         all_closed.append(
             _ClosedTradeRecord(
@@ -626,10 +626,10 @@ def _daily_curve(
     cumulative = _ZERO
     peak = _ZERO
     peak_idx = 0
-    max_drawdown = _ZERO
-    max_drawdown_pct: Decimal | None = None
+    max_drawdown_amount = _ZERO
+    max_drawdown: Decimal | None = None
     max_drawdown_days = 0
-    current_drawdown = _ZERO
+    current_drawdown_amount = _ZERO
 
     for idx, day in enumerate(sorted(days_set)):
         day_pnl = daily_realized[day]
@@ -642,28 +642,28 @@ def _daily_curve(
         else:
             dd = peak - cumulative
             dd_days = idx - peak_idx
-        max_drawdown = max(max_drawdown, dd)
+        max_drawdown_amount = max(max_drawdown_amount, dd)
         max_drawdown_days = max(max_drawdown_days, dd_days)
-        current_drawdown = dd
+        current_drawdown_amount = dd
 
-        dd_pct: Decimal | None = None
-        cum_ret_pct: Decimal | None = None
+        dd_ratio: Decimal | None = None
+        cum_ret: Decimal | None = None
         if capital_base is not None and capital_base > _ZERO:
-            cum_ret_pct = _pct(cumulative, capital_base)
+            cum_ret = _rate(cumulative, capital_base)
             peak_equity = capital_base + peak
             if peak_equity > _ZERO:
-                dd_pct = _pct(dd, peak_equity)
-                if dd_pct is not None and (max_drawdown_pct is None or dd_pct > max_drawdown_pct):
-                    max_drawdown_pct = dd_pct
+                dd_ratio = _rate(dd, peak_equity)
+                if dd_ratio is not None and (max_drawdown is None or dd_ratio > max_drawdown):
+                    max_drawdown = dd_ratio
 
         curve.append(
             OverviewDailyPnl(
                 trading_date=day,
                 realized_pnl=day_pnl,
                 cumulative_pnl=cumulative,
-                drawdown=dd,
-                drawdown_pct=dd_pct,
-                cumulative_return_pct=cum_ret_pct,
+                drawdown_amount=dd,
+                drawdown_ratio=dd_ratio,
+                cumulative_return=cum_ret,
                 buy_count=daily_buys[day],
                 sell_count=daily_sells[day],
                 win_count=daily_wins[day],
@@ -672,7 +672,7 @@ def _daily_curve(
                 fees=daily_fees[day],
             )
         )
-    return tuple(curve), max_drawdown, max_drawdown_pct, max_drawdown_days, current_drawdown
+    return tuple(curve), max_drawdown_amount, max_drawdown, max_drawdown_days, current_drawdown_amount
 
 
 def _build_distributions(
@@ -686,8 +686,8 @@ def _build_distributions(
 
     for rec in closed_records:
         t = rec.view
-        if t.return_pct is not None:
-            ret_map[_return_bucket_key(t.return_pct)].append(t)
+        if t.return_rate is not None:
+            ret_map[_return_bucket_key(t.return_rate)].append(t)
         hdays = t.holding_trading_days if t.holding_trading_days is not None else t.holding_days
         if hdays is not None:
             hold_map[_holding_bucket_key(hdays)].append(t)
@@ -741,7 +741,7 @@ def _build_distributions(
                 sell_count=sells,
                 win_count=wins,
                 loss_count=losses,
-                win_rate_pct=_pct(Decimal(wins), Decimal(sells)) if sells > 0 else None,
+                win_rate=_rate(Decimal(wins), Decimal(sells)) if sells > 0 else None,
                 turnover=month_turnover[m],
             )
         )
@@ -774,7 +774,7 @@ def _build_execution_funnel(
             partial_cancelled_order_count=0,
             rejected_order_count=0,
             open_order_count=0,
-            fill_rate_pct=None,
+            fill_rate=None,
             avg_slippage_bps=None,
             buy_slippage_bps=None,
             sell_slippage_bps=None,
@@ -857,7 +857,7 @@ def _build_execution_funnel(
         OverviewSkipReasonStat(
             reason=reason,
             count=cnt,
-            share_pct=_pct(Decimal(cnt), total_skips) or _ZERO,
+            share_ratio=_rate(Decimal(cnt), total_skips) or _ZERO,
         )
         for reason, cnt in raw.skip_reason_counts
     )
@@ -881,14 +881,14 @@ def _build_execution_funnel(
                 submitted_count=conf_submitted[m_lit],
                 filled_order_count=conf_filled[m_lit],
                 closed_trade_count=len(c_trades),
-                win_rate_pct=_pct(Decimal(wins), Decimal(len(c_trades))) if c_trades else None,
+                win_rate=_rate(Decimal(wins), Decimal(len(c_trades))) if c_trades else None,
                 realized_pnl=sum((t.realized_pnl for t in c_trades), _ZERO),
             )
         )
 
     plan_count = sum(conf_plans.values())
     fill_rate = (
-        _pct(Decimal(submitted_filled_shares), Decimal(submitted_plan_shares)) if submitted_plan_shares > 0 else None
+        _rate(Decimal(submitted_filled_shares), Decimal(submitted_plan_shares)) if submitted_plan_shares > 0 else None
     )
 
     return OverviewExecutionFunnel(
@@ -905,7 +905,7 @@ def _build_execution_funnel(
         partial_cancelled_order_count=partial_cancelled_orders,
         rejected_order_count=rejected_orders,
         open_order_count=open_orders,
-        fill_rate_pct=fill_rate,
+        fill_rate=fill_rate,
         avg_slippage_bps=_avg_dec(all_slips),
         buy_slippage_bps=_avg_dec(buy_slips),
         sell_slippage_bps=_avg_dec(sell_slips),
@@ -1035,7 +1035,7 @@ def build_overview_view(
         if all_have_base and base_sum > _ZERO:
             capital_base = base_sum
 
-    curve, max_dd, max_dd_pct, max_dd_days, cur_dd = _daily_curve(scoped_postings, scoped_closed, capital_base)
+    curve, max_dd_amt, max_dd, max_dd_days, cur_dd_amt = _daily_curve(scoped_postings, scoped_closed, capital_base)
     distributions = _build_distributions(scoped_postings, scoped_closed)
     funnel = _build_execution_funnel(funnel_raw, scoped_closed)
     today_realized = sum((rec.view.realized_pnl for rec in scoped_closed if rec.view.trading_date == today), _ZERO)
@@ -1056,10 +1056,10 @@ def build_overview_view(
         needed_securities=needed_securities,
         capital_base=capital_base,
         equity_curve=curve,
+        max_drawdown_amount=max_dd_amt,
         max_drawdown=max_dd,
-        max_drawdown_pct=max_dd_pct,
         max_drawdown_days=max_dd_days,
-        current_drawdown=cur_dd,
+        current_drawdown_amount=cur_dd_amt,
         distributions=distributions,
         execution_funnel=funnel,
         today_realized_pnl=today_realized,
@@ -1184,9 +1184,9 @@ def _value_open_positions(
         quote = quotes.get(sec)
         last_price = quote.last if quote is not None else None
         prev_close = quote.previous_close if quote is not None else None
-        change_pct = quote.change_pct if quote is not None else None
-        if change_pct is None and last_price is not None and prev_close is not None and prev_close > _ZERO:
-            change_pct = _pct(last_price - prev_close, prev_close)
+        change_rate = quote.change_rate if quote is not None else None
+        if change_rate is None and last_price is not None and prev_close is not None and prev_close > _ZERO:
+            change_rate = _rate(last_price - prev_close, prev_close)
 
         if last_price is None:
             reason = market_error or "部分持仓缺少有效现价"
@@ -1199,13 +1199,13 @@ def _value_open_positions(
             board_unrealized_reason.setdefault(board_key, reason)
             pos_mv: Decimal | None = None
             pos_unreal: Decimal | None = None
-            pos_unreal_pct: Decimal | None = None
+            pos_unreal_ret: Decimal | None = None
             pos_today_pnl: Decimal | None = None
             pos_reason: str | None = reason
         else:
             pos_mv = last_price * total_shares
             pos_unreal = pos_mv - cost_qty
-            pos_unreal_pct = _pct(pos_unreal, cost_qty)
+            pos_unreal_ret = _rate(pos_unreal, cost_qty)
             pos_reason = None
             open_mv += pos_mv
             open_unrealized += pos_unreal
@@ -1260,12 +1260,12 @@ def _value_open_positions(
                     cost=cost_qty,
                     last_price=last_price,
                     previous_close=prev_close,
-                    change_pct=change_pct,
+                    change_rate=change_rate,
                     market_value=pos_mv,
-                    position_weight_pct=None,
+                    position_weight=None,
                     today_pnl=pos_today_pnl,
                     unrealized_pnl=pos_unreal,
-                    unrealized_pnl_pct=pos_unreal_pct,
+                    unrealized_return=pos_unreal_ret,
                     earliest_bought_date=earliest_bought,
                     holding_days=holding_days,
                     holding_trading_days=holding_trading_days,
@@ -1281,26 +1281,26 @@ def _value_open_positions(
     if open_holding_count == 0:
         summary_mv: Decimal | None = _ZERO
         summary_unrealized: Decimal | None = _ZERO
-        summary_unrealized_pct: Decimal | None = None
+        summary_unrealized_ret: Decimal | None = None
         summary_today_holding: Decimal | None = _ZERO
-        top3_pct: Decimal | None = None
+        top3_conc: Decimal | None = None
         final_positions: list[OverviewOpenPosition] = []
     elif open_missing_reason is not None:
         summary_mv = None
         summary_unrealized = None
-        summary_unrealized_pct = None
+        summary_unrealized_ret = None
         summary_today_holding = None
-        top3_pct = None
+        top3_conc = None
         final_positions = [pos for pos, _ in raw_positions]
     else:
         summary_mv = open_mv
         summary_unrealized = open_unrealized
-        summary_unrealized_pct = _pct(open_unrealized, open_cost)
+        summary_unrealized_ret = _rate(open_unrealized, open_cost)
         summary_today_holding = None if today_missing_reason is not None else today_holding_total
         mvs_sorted = sorted((mv for _, mv in raw_positions if mv is not None), reverse=True)
-        top3_pct = _pct(sum(mvs_sorted[:3], _ZERO), open_mv) if open_mv > _ZERO else None
+        top3_conc = _rate(sum(mvs_sorted[:3], _ZERO), open_mv) if open_mv > _ZERO else None
         final_positions = [
-            pos.model_copy(update={"position_weight_pct": _pct(mv, open_mv)})
+            pos.model_copy(update={"position_weight": _rate(mv, open_mv)})
             if mv is not None and open_mv > _ZERO
             else pos
             for pos, mv in raw_positions
@@ -1312,11 +1312,11 @@ def _value_open_positions(
         cost=open_cost,
         market_value=summary_mv,
         unrealized=summary_unrealized,
-        unrealized_pct=summary_unrealized_pct,
+        unrealized_return=summary_unrealized_ret,
         valuation_reason=open_missing_reason,
         today_holding_pnl=summary_today_holding,
         today_pnl_reason=today_missing_reason,
-        top3_concentration_pct=top3_pct,
+        top3_concentration=top3_conc,
         unit_unrealized=dict(unit_unrealized),
         unit_unrealized_reason=unit_unrealized_reason,
         unit_open_positions=dict(unit_open_positions),
@@ -1371,32 +1371,36 @@ def _build_summary(
 
     gross_profit = sum(wins, _ZERO)
     gross_loss = abs(sum(losses, _ZERO))
-    win_rate_pct = _pct(Decimal(len(wins)), Decimal(sell_count)) if sell_count > 0 else None
+    trade_win_rate = _rate(Decimal(len(wins)), Decimal(sell_count)) if sell_count > 0 else None
     avg_trade_pnl = (
         (realized_total / Decimal(sell_count)).quantize(_CENT, rounding=ROUND_HALF_UP) if sell_count > 0 else None
     )
-    valid_returns = [t.return_pct for t in closed_views if t.return_pct is not None]
-    avg_trade_return_pct = (
-        (sum(valid_returns, _ZERO) / Decimal(len(valid_returns))).quantize(_CENT, rounding=ROUND_HALF_UP)
+    valid_returns = [t.return_rate for t in closed_views if t.return_rate is not None]
+    avg_trade_return = (
+        (sum(valid_returns, _ZERO) / Decimal(len(valid_returns))).quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
         if valid_returns
         else None
     )
     profit_factor = _ratio(gross_profit, gross_loss) if gross_loss > _ZERO else None
     avg_win = (gross_profit / Decimal(len(wins))).quantize(_CENT, rounding=ROUND_HALF_UP) if wins else None
     avg_loss = (sum(losses, _ZERO) / Decimal(len(losses))).quantize(_CENT, rounding=ROUND_HALF_UP) if losses else None
-    payoff_ratio = (
+    profit_loss_ratio = (
         _ratio(avg_win, abs(avg_loss)) if avg_win is not None and avg_loss is not None and avg_loss < _ZERO else None
     )
 
-    win_rets = [t.return_pct for t in win_trades if t.return_pct is not None]
-    loss_rets = [t.return_pct for t in loss_trades if t.return_pct is not None]
-    avg_win_pct = (
-        (sum(win_rets, _ZERO) / Decimal(len(win_rets))).quantize(_CENT, rounding=ROUND_HALF_UP) if win_rets else None
+    win_rets = [t.return_rate for t in win_trades if t.return_rate is not None]
+    loss_rets = [t.return_rate for t in loss_trades if t.return_rate is not None]
+    avg_win_return = (
+        (sum(win_rets, _ZERO) / Decimal(len(win_rets))).quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
+        if win_rets
+        else None
     )
-    avg_loss_pct = (
-        (sum(loss_rets, _ZERO) / Decimal(len(loss_rets))).quantize(_CENT, rounding=ROUND_HALF_UP) if loss_rets else None
+    avg_loss_return = (
+        (sum(loss_rets, _ZERO) / Decimal(len(loss_rets))).quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
+        if loss_rets
+        else None
     )
-    expectancy_pct = avg_trade_return_pct
+    expectancy_return = avg_trade_return
 
     best_trade_pnl = max((t.realized_pnl for t in closed_views), default=None)
     worst_trade_pnl = min((t.realized_pnl for t in closed_views), default=None)
@@ -1416,31 +1420,31 @@ def _build_summary(
 
     max_win_streak, max_loss_streak, current_streak = _compute_streaks(closed_views)
 
-    fee_drag_pct = _pct(total_fees, gross_profit) if gross_profit > _ZERO else None
+    fee_drag_ratio = _rate(total_fees, gross_profit) if gross_profit > _ZERO else None
     fee_turnover_bps = _bps(total_fees, total_turnover) if total_turnover > _ZERO else None
     min_comm_hits = sum(
         1 for p in postings if p.minimum_commission > _ZERO and p.amount * p.commission_rate < p.minimum_commission
     )
-    min_commission_ratio_pct = _pct(Decimal(min_comm_hits), Decimal(len(postings))) if postings else None
+    min_commission_ratio = _rate(Decimal(min_comm_hits), Decimal(len(postings))) if postings else None
 
     total_cash = sum((u.cash for u in snapshot.units), _ZERO)
     reserved_cash = sum((u.reserved_cash for u in snapshot.units), _ZERO)
     occupied_quota = sum(u.occupied_holding_quota for u in snapshot.units)
     max_quota = sum(u.config.max_holdings for u in snapshot.units)
-    quota_util_pct = _pct(Decimal(occupied_quota), Decimal(max_quota)) if max_quota > 0 else None
+    quota_utilization = _rate(Decimal(occupied_quota), Decimal(max_quota)) if max_quota > 0 else None
     envs = {u.environment for u in snapshot.units}
     mixed_envs = len(envs) > 1
 
     total_equity = total_cash + open_valuation.market_value if open_valuation.market_value is not None else None
-    position_ratio_pct = (
-        _pct(open_valuation.market_value, total_equity)
+    position_ratio = (
+        _rate(open_valuation.market_value, total_equity)
         if open_valuation.market_value is not None and total_equity is not None and total_equity > _ZERO
         else None
     )
 
     total_pnl = realized_total + open_valuation.unrealized if open_valuation.unrealized is not None else None
-    cumulative_return_pct = (
-        _pct(total_pnl, snapshot.capital_base)
+    total_return = (
+        _rate(total_pnl, snapshot.capital_base)
         if total_pnl is not None and snapshot.capital_base is not None and snapshot.capital_base > _ZERO
         else None
     )
@@ -1453,7 +1457,7 @@ def _build_summary(
     return OverviewPerformanceSummary(
         realized_pnl=realized_total,
         unrealized_pnl=open_valuation.unrealized,
-        unrealized_pnl_pct=open_valuation.unrealized_pct,
+        unrealized_return=open_valuation.unrealized_return,
         total_pnl=total_pnl,
         today_realized_pnl=snapshot.today_realized_pnl,
         today_holding_pnl=open_valuation.today_holding_pnl,
@@ -1462,13 +1466,13 @@ def _build_summary(
         total_cash=total_cash,
         reserved_cash=reserved_cash,
         total_equity=total_equity,
-        position_ratio_pct=position_ratio_pct,
+        position_ratio=position_ratio,
         occupied_holding_quota=occupied_quota,
         max_holding_quota=max_quota,
-        quota_utilization_pct=quota_util_pct,
-        top3_concentration_pct=open_valuation.top3_concentration_pct,
+        quota_utilization=quota_utilization,
+        top3_concentration=open_valuation.top3_concentration,
         mixed_environments=mixed_envs,
-        cumulative_return_pct=cumulative_return_pct,
+        total_return=total_return,
         total_fees=total_fees,
         total_turnover=total_turnover,
         buy_count=buy_count,
@@ -1477,30 +1481,30 @@ def _build_summary(
         win_count=len(wins),
         loss_count=len(losses),
         flat_count=flat_count,
-        win_rate_pct=win_rate_pct,
+        trade_win_rate=trade_win_rate,
         avg_trade_pnl=avg_trade_pnl,
-        avg_trade_return_pct=avg_trade_return_pct,
+        avg_trade_return=avg_trade_return,
         profit_factor=profit_factor,
-        payoff_ratio=payoff_ratio,
+        profit_loss_ratio=profit_loss_ratio,
         avg_win=avg_win,
         avg_loss=avg_loss,
-        avg_win_pct=avg_win_pct,
-        avg_loss_pct=avg_loss_pct,
-        expectancy_pct=expectancy_pct,
+        avg_win_return=avg_win_return,
+        avg_loss_return=avg_loss_return,
+        expectancy_return=expectancy_return,
         best_trade_pnl=best_trade_pnl,
         worst_trade_pnl=worst_trade_pnl,
+        max_drawdown_amount=snapshot.max_drawdown_amount,
         max_drawdown=snapshot.max_drawdown,
-        max_drawdown_pct=snapshot.max_drawdown_pct,
         max_drawdown_days=snapshot.max_drawdown_days,
-        current_drawdown=snapshot.current_drawdown,
+        current_drawdown_amount=snapshot.current_drawdown_amount,
         max_win_streak=max_win_streak,
         max_loss_streak=max_loss_streak,
         current_streak=current_streak,
         avg_holding_days=avg_holding_days,
         avg_holding_trading_days=avg_holding_trading_days,
-        fee_drag_pct=fee_drag_pct,
+        fee_drag_ratio=fee_drag_ratio,
         fee_turnover_bps=fee_turnover_bps,
-        min_commission_ratio_pct=min_commission_ratio_pct,
+        min_commission_ratio=min_commission_ratio,
         open_holding_count=open_valuation.holding_count,
         open_cost=open_valuation.cost,
         open_market_value=open_valuation.market_value,
@@ -1515,13 +1519,13 @@ def _attr_metrics(
     wins = [t.realized_pnl for t in closed if t.realized_pnl > _ZERO]
     losses = [t.realized_pnl for t in closed if t.realized_pnl < _ZERO]
     realized = sum((t.realized_pnl for t in closed), _ZERO)
-    win_rate = _pct(Decimal(len(wins)), Decimal(sells)) if sells > 0 else None
+    win_rate = _rate(Decimal(len(wins)), Decimal(sells)) if sells > 0 else None
     gross_profit = sum(wins, _ZERO)
     gross_loss = abs(sum(losses, _ZERO))
     pf = _ratio(gross_profit, gross_loss) if gross_loss > _ZERO else None
-    valid_rets = [t.return_pct for t in closed if t.return_pct is not None]
+    valid_rets = [t.return_rate for t in closed if t.return_rate is not None]
     avg_ret = (
-        (sum(valid_rets, _ZERO) / Decimal(len(valid_rets))).quantize(_CENT, rounding=ROUND_HALF_UP)
+        (sum(valid_rets, _ZERO) / Decimal(len(valid_rets))).quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
         if valid_rets
         else None
     )
@@ -1565,9 +1569,9 @@ def _build_attributions(
                     sell_count=len(u_closed),
                     win_count=wins,
                     loss_count=losses,
-                    win_rate_pct=wr,
+                    win_rate=wr,
                     profit_factor=pf,
-                    avg_return_pct=avg_ret,
+                    avg_return=avg_ret,
                     realized_pnl=realized,
                     unrealized_pnl=unreal,
                     total_pnl=total,
@@ -1636,9 +1640,9 @@ def _build_attributions(
                     sell_count=len(w_closed),
                     win_count=wins,
                     loss_count=losses,
-                    win_rate_pct=wr,
+                    win_rate=wr,
                     profit_factor=pf,
-                    avg_return_pct=avg_ret,
+                    avg_return=avg_ret,
                     realized_pnl=realized,
                     unrealized_pnl=unreal,
                     total_pnl=total,
@@ -1717,9 +1721,9 @@ def _build_attributions(
                         sell_count=len(s_closed),
                         win_count=wins,
                         loss_count=losses,
-                        win_rate_pct=wr,
+                        win_rate=wr,
                         profit_factor=pf,
-                        avg_return_pct=avg_ret,
+                        avg_return=avg_ret,
                         realized_pnl=realized,
                         unrealized_pnl=_ZERO,
                         total_pnl=realized,
@@ -1749,9 +1753,9 @@ def _build_attributions(
                         sell_count=b_closed_cnt,
                         win_count=b_wins,
                         loss_count=b_losses,
-                        win_rate_pct=_pct(Decimal(b_wins), Decimal(b_closed_cnt)) if b_closed_cnt > 0 else None,
+                        win_rate=_rate(Decimal(b_wins), Decimal(b_closed_cnt)) if b_closed_cnt > 0 else None,
                         profit_factor=None,
-                        avg_return_pct=None,
+                        avg_return=None,
                         realized_pnl=b_realized,
                         unrealized_pnl=unreal,
                         total_pnl=total,
@@ -1800,9 +1804,9 @@ def _build_attributions(
                     sell_count=len(b_closed),
                     win_count=wins,
                     loss_count=losses,
-                    win_rate_pct=wr,
+                    win_rate=wr,
                     profit_factor=pf,
-                    avg_return_pct=avg_ret,
+                    avg_return=avg_ret,
                     realized_pnl=realized,
                     unrealized_pnl=unreal,
                     total_pnl=total,
@@ -1855,9 +1859,9 @@ def _build_attributions(
                 sell_count=len(s_closed),
                 win_count=wins,
                 loss_count=losses,
-                win_rate_pct=wr,
+                win_rate=wr,
                 profit_factor=pf,
-                avg_return_pct=avg_ret,
+                avg_return=avg_ret,
                 realized_pnl=realized,
                 unrealized_pnl=unreal,
                 total_pnl=total,
@@ -1976,10 +1980,10 @@ def query_overview_positions(
             order=order,
             tiebreaker=lambda p: (p.security.code, p.unit_id),
         )
-    elif sort == "unrealized_pct":
+    elif sort == "unrealized_return":
         items = _sort_optional_decimal(
             items,
-            lambda p: p.unrealized_pnl_pct,
+            lambda p: p.unrealized_return,
             order=order,
             tiebreaker=lambda p: (p.security.code, p.unit_id),
         )
@@ -2053,7 +2057,7 @@ def _materialize_buy_view(
         realized_pnl=buy.sold_realized_pnl,
         unrealized_pnl=unrealized,
         total_pnl=total_pnl,
-        return_pct=_pct(total_pnl, buy.bought_cost) if total_pnl is not None else None,
+        return_rate=_rate(total_pnl, buy.bought_cost) if total_pnl is not None else None,
         valuation_reason=reason,
     )
 
@@ -2109,7 +2113,7 @@ def query_overview_buys(
                 )
         if tp is None:
             return None
-        return tp if sort == "pnl" else _pct(tp, buy.bought_cost)
+        return tp if sort == "pnl" else _rate(tp, buy.bought_cost)
 
     ordered = _sort_optional_decimal(
         filtered,
@@ -2149,10 +2153,10 @@ def query_overview_closed_trades(
     if sort == "realized_pnl":
         items.sort(key=lambda t: (t.security.code, t.fill_id))
         items.sort(key=lambda t: t.realized_pnl, reverse=(order == "desc"))
-    elif sort == "return_pct":
+    elif sort == "return_rate":
         items = _sort_optional_decimal(
             items,
-            lambda t: t.return_pct,
+            lambda t: t.return_rate,
             order=order,
             tiebreaker=lambda t: (t.security.code, t.fill_id),
         )
@@ -2191,7 +2195,7 @@ def query_overview_attributions(
     elif sort == "win_rate":
         rows = _sort_optional_decimal(
             rows,
-            lambda r: r.win_rate_pct,
+            lambda r: r.win_rate,
             order=order,
             tiebreaker=lambda r: (-r.sell_count, r.label, r.key),
         )

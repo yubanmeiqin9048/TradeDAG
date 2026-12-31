@@ -99,7 +99,7 @@ class MemoryMarketCapability(MarketCapability):
             last=price,
             open=prev,
             previous_close=prev,
-            change_pct=Decimal("2.04"),
+            change_rate=Decimal("0.0204"),
             bids=(BookLevel(1, price, Decimal(1000)),),
             asks=(BookLevel(1, price + Decimal("0.01"), Decimal(1000)),),
             book_stamp=stamp,
@@ -532,7 +532,7 @@ def test_http_morning_write_permission_off_intraday_read_fields_and_delete_guard
         open_workbench(tmp_path, port=9001, clock=clock, plugins=plugins, synchronous="OFF") as app,
         TestClient(app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 5000)) as client,
     ):
-        node_types = {item["kind"]: item for item in _request(client, "GET", "/node-types")}
+        node_types = {item["kind"]: item for item in _request(client, "GET", "/field-catalog")["node_types"]}
         assert "watchlist" in node_types
         assert node_types["watchlist"]["category"] == "fetch"
         assert [p["port_id"] for p in node_types["watchlist"]["ports"]] == ["start", "out"]
@@ -589,7 +589,7 @@ def test_http_morning_write_permission_off_intraday_read_fields_and_delete_guard
                     "enabled": True,
                     "config": {
                         "kind": "sort",
-                        "method": "single",
+                        "method": "lexicographic",
                         "terms": [
                             {
                                 "value": {

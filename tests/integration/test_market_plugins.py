@@ -82,7 +82,7 @@ def _make_market_capability(
                     last=price,
                     open=price,
                     previous_close=Decimal("10.00"),
-                    change_pct=(price / Decimal("10.00") - 1) * 100,
+                    change_rate=price / Decimal("10.00") - 1,
                     bids=(BookLevel(1, price, Decimal(1000)),) if want_book else (),
                     asks=(BookLevel(1, price, Decimal(1000)),) if want_book else (),
                     book_stamp=evidence if want_book else None,
@@ -316,7 +316,9 @@ def _call(http: TestClient, method: str, path: str, body: dict[str, Any] | None 
 
 def _trial_payload(expression: str, subject: dict[str, Any], *, output_name: str = "结果") -> dict[str, Any]:
     target: dict[str, Any] = (
-        {"mode": "holding", "position": subject} if "unit_id" in subject else {"mode": "security", "security": subject}
+        {"mode": "holding", "positions": [subject]}
+        if "unit_id" in subject
+        else {"mode": "security", "securities": [subject]}
     )
     return {
         **target,
@@ -431,7 +433,7 @@ def _create_workflow(http: TestClient, unit_id: str, *, with_sort: bool = True) 
                 "unit_scope": "fixed",
                 "unit_ids": [unit_id],
                 "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 1000, "unit": "shares"}},
-                "rule": {"priority": 0, "confirmation": "manual", "pricing": {"mode": "ask", "rank": 1}},
+                "rule": {"priority": 0, "confirmation": "manual", "pricing": {"mode": "counterparty", "rank": 1}},
             },
         },
     ]
@@ -454,7 +456,7 @@ def _create_workflow(http: TestClient, unit_id: str, *, with_sort: bool = True) 
                 "enabled": True,
                 "config": {
                     "kind": "sort",
-                    "method": "single",
+                    "method": "lexicographic",
                     "terms": [
                         {
                             "value": {"kind": "formula", "use": use, "output": "值"},

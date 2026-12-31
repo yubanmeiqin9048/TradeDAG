@@ -21,12 +21,11 @@ from .models import (
     FormulaInputs,
     FormulaSnapshot,
     FormulaUse,
-    Preset,
     Reference,
     References,
     SavedFormula,
 )
-from .validation import dependencies, enrich_definition, select, validate_parameters
+from .validation import dependencies, enrich_definition, select
 
 type ReferenceLookup = References | Callable[[ReadTx, str], tuple[Reference, ...]]
 
@@ -276,48 +275,6 @@ class FormulaService:
                         ) from exc
             self._store.save_definition(tx, enriched)
             return SavedFormula(enriched, affected)
-
-    def presets(self, formula_id: str) -> tuple[Preset, ...]:
-        """
-        返回指定公式下的命名参数预设副本；运行时不读取此表。
-
-        :param formula_id: 公式稳定标识。
-        :return: 按 preset_id 排序的命名参数预设元组。
-        :raises Rejected: 公式不存在时抛出。
-        """
-        with self._uow.read() as tx:
-            self._require_definition(tx, formula_id)
-            return self._store.list_presets(tx, formula_id)
-
-    def save_preset(self, preset: Preset) -> Preset:
-        """
-        用当前参数规范校验实际值并保存，不更新任何既有工作流节点。
-
-        :param preset: 待保存的参数预设。
-        :return: 已保存的参数预设。
-        :raises Rejected: 标识或名称为空、公式不存在或参数不符合约束时抛出。
-        """
-        if not preset.name.strip() or not preset.preset_id.strip():
-            raise Rejected(Problem("invalid", "预设名称和身份不能为空", formula_id=preset.formula_id))
-        with self._uow.write() as tx:
-            validate_parameters(self._require_definition(tx, preset.formula_id), preset.parameters)
-            self._store.save_preset(tx, preset)
-            return preset
-
-    def delete_preset(self, formula_id: str, preset_id: str) -> Preset:
-        """
-        删除并返回原预设；目标不存在时返回 not_found。
-
-        :param formula_id: 所属公式稳定标识。
-        :param preset_id: 待删除预设的稳定标识。
-        :return: 删除前的参数预设。
-        :raises Rejected: 指定预设不存在时抛出。
-        """
-        with self._uow.write() as tx:
-            deleted = self._store.delete_preset(tx, formula_id, preset_id)
-            if deleted is None:
-                raise Rejected(Problem("not_found", "预设不存在", formula_id=formula_id))
-            return deleted
 
     def list_formulas(self) -> tuple[Definition, ...]:
         """

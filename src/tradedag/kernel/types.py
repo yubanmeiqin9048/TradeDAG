@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, with_config
 from tradedag_sdk.types import (
     BEIJING,
     PRICE_TICK_ETF,
@@ -84,6 +84,60 @@ class Form(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class TerminalCheckView(Form):
+    """
+    终端连接过程中的单项检查结果，分别表达人工登录、账户身份核验与完整账户核对状态。
+    """
+
+    state: Literal["verified", "failed", "unverified", "pending"] = Field(
+        description="检查状态：已通过、失败、未核验或待执行"
+    )
+    reason: str | None = Field(default=None, description="脱敏后的检查说明；通过时为空")
+
+
+class TerminalSessionStatus(Form):
+    """
+    终端会话的连接、人工登录、绑定账户核验与完整账户核对状态，供插件页与状态接口统一展示恢复路径。
+    """
+
+    connection_state: Literal["unselected", "unavailable", "offline", "reconnecting", "connected", "blocked"] = Field(
+        description="终端连接状态：未选用、插件不可用、离线等待用户连接、自动重连中、已连接或身份/核对受阻"
+    )
+    login: TerminalCheckView = Field(description="终端运行与人工登录检查结果")
+    identity: TerminalCheckView = Field(description="绑定账户与交易日的身份核验结果")
+    reconciliation: TerminalCheckView = Field(description="完整账户核对（活动、资金、持仓、冻结）结果")
+    orders_blocked: bool = Field(description="当前是否阻止提交新委托；完整核对通过前固定为 true")
+    checked_at: datetime | None = Field(default=None, description="最近一次当前会话核对时间；尚未核对为空")
+    recovery_action: (
+        Literal["select_plugin", "configure_plugin", "check_login", "verify_account", "connect", "reconcile"] | None
+    ) = Field(default=None, description="建议用户执行的下一步恢复操作；已连接且核对通过时为空")
+    recovery_hint: str | None = Field(default=None, description="面向用户的下一步操作提示；正常时为空")
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class HistoricalApproximations:
+    """
+    历史回测与画布回放的三项显式历史近似开关。
+
+    `book_pricing` 默认开启；`static_facts`（静态行业、所属板块、场内 ETF 当日回转及特殊涨跌停比例近似）与
+    `non_pit_sources`（非时点选股目录近似）默认关闭。
+    """
+
+    book_pricing: Annotated[
+        bool,
+        Field(description="盘口档位定价近似：无历史五档盘口时按最新价结合档位最小报价单位折算限价"),
+    ] = True
+    static_facts: Annotated[
+        bool,
+        Field(description="静态板块/行业与场内 ETF 属性近似：缺失历史当日快照时借用当前静态快照"),
+    ] = False
+    non_pit_sources: Annotated[
+        bool,
+        Field(description="非时点选股目录近似：允许使用非历史时点选股目录并按上市日期不晚于交易日过滤"),
+    ] = False
+
+
 def security_rules_catalog() -> dict[str, Any]:
     """
     导出沪深普通 A 股、场内 ETF、参考指数代码前缀与常用参考指数目录，供前端共享单一事实来源。
@@ -153,6 +207,7 @@ __all__ = [
     "Clock",
     "EntryImpact",
     "Form",
+    "HistoricalApproximations",
     "Page",
     "PositionKey",
     "Problem",
@@ -163,6 +218,8 @@ __all__ = [
     "Side",
     "SortOrder",
     "Subject",
+    "TerminalCheckView",
+    "TerminalSessionStatus",
     "deadline_after",
     "etf_market_for",
     "is_etf_security",

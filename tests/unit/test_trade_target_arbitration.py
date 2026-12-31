@@ -31,7 +31,7 @@ def _intent(
             sizing = TradeSizing("all")
         else:
             sizing = TradeSizing("target_shares", ConstantValue(float(200), "shares"))
-    resolved_rule = rule if rule is not None else TradeRule(priority, Pricing("ask", 1))
+    resolved_rule = rule if rule is not None else TradeRule(priority, Pricing("counterparty", 1))
     return Intent(
         f"{node}-{unit_id}-{code}",
         f"res-{node}",
@@ -230,7 +230,7 @@ def test_partial_sell_t_plus_1_and_shortage_policy() -> None:
         "n_sell",
         action="sell",
         sizing=TradeSizing("fixed_shares", ConstantValue(float(300), "shares")),
-        rule=TradeRule(0, Pricing("bid", 1), shortage_policy="best_effort"),
+        rule=TradeRule(0, Pricing("counterparty", 1), shortage_policy="best_effort"),
     )
     (plan,) = scene.execution.plan_batch(Batch("b-sell-be", "w", "r1", (best_effort,)))
     assert (plan.action, plan.side, plan.current_shares, plan.target_shares, plan.delta_shares, plan.shares) == (
@@ -249,7 +249,7 @@ def test_partial_sell_t_plus_1_and_shortage_policy() -> None:
         "n_sell",
         action="sell",
         sizing=TradeSizing("fixed_shares", ConstantValue(float(300), "shares")),
-        rule=TradeRule(0, Pricing("bid", 1), shortage_policy="skip"),
+        rule=TradeRule(0, Pricing("counterparty", 1), shortage_policy="skip"),
     )
     assert scene.execution.plan_batch(Batch("b-sell-skip", "w", "r2", (skip_intent,))) == ()
     with scene.db.read() as tx:
@@ -261,7 +261,7 @@ def test_same_unit_merge_identical_target_across_buy_and_rebalance() -> None:
     scene = Scene()
     pos = PositionKey("u", Security("SH", "600001"))
     scene.books.holdings = (Position(pos, 1000, 1000, 0, D(10)),)
-    rule = TradeRule(0, Pricing("ask", 1), "manual")
+    rule = TradeRule(0, Pricing("counterparty", 1), "manual")
     buy_i = _intent(
         scene,
         "600001",
@@ -468,7 +468,11 @@ def test_http_addon_buy_rebalance_two_rounds_and_partial_sell_via_memory_termina
         )
         s.call("POST", f"allocations/{preview['allocation_id']}/confirm")
 
-        rule = {"priority": 0, "confirmation": "manual", "pricing": {"mode": "fixed", "price": "10"}}
+        rule = {
+            "priority": 0,
+            "confirmation": "manual",
+            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
+        }
         sec_node = {"kind": "securities", "securities": [{"market": "SZ", "code": "000001"}]}
         buy_cfg = {
             "kind": "trade",
@@ -659,7 +663,11 @@ def test_http_mixed_live_sim_conflict_and_unexecutable_exclusion(tmp_path) -> No
             {"environment": "simulated", "name": "模拟买方", "max_holdings": 2, "initial_cash": "20000"},
         )["unit_id"]
 
-        eq_rule = {"priority": 0, "confirmation": "manual", "pricing": {"mode": "fixed", "price": "10"}}
+        eq_rule = {
+            "priority": 0,
+            "confirmation": "manual",
+            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
+        }
         sec_both = {
             "kind": "securities",
             "securities": [{"market": "SZ", "code": "000001"}, {"market": "SZ", "code": "000002"}],

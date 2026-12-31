@@ -36,9 +36,8 @@ class _AuctionUnmatchedCapability(MarketCapability):
     def __init__(self, clock: Clock) -> None:
         self._clock = clock
         self.calls: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
-        self.unmatched_shares: dict[Security, Decimal | None] = {}
+        self.unmatched_amount: dict[Security, Decimal | None] = {}
         self.unmatched_ratio: dict[Security, Decimal | None] = {}
-        self.auction_price: dict[Security, Decimal | None] = {}
         self.auction_amount: dict[Security, Decimal | None] = {}
         self.field_problems: dict[Security, tuple[Problem, ...]] = {}
 
@@ -59,10 +58,9 @@ class _AuctionUnmatchedCapability(MarketCapability):
             problems = tuple(p for p in self.field_problems.get(sec, ()) if p.field in field_set)
             out[sec] = replace(
                 base,
-                auction_price=self.auction_price.get(sec) if "auction_price" in field_set else None,
                 auction_amount=self.auction_amount.get(sec) if "auction_amount" in field_set else None,
-                auction_unmatched_shares=(
-                    self.unmatched_shares.get(sec) if "auction_unmatched_shares" in field_set else None
+                auction_unmatched_amount=(
+                    self.unmatched_amount.get(sec) if "auction_unmatched_amount" in field_set else None
                 ),
                 auction_unmatched_ratio=(
                     self.unmatched_ratio.get(sec) if "auction_unmatched_ratio" in field_set else None
@@ -127,23 +125,22 @@ def test_market_cache_merges_auction_unmatched_orthogonally_without_false_hits()
     clock = Clock()
     clock.at = datetime(2026, 11, 20, 9, 26, 0, tzinfo=BEIJING)
     cap = _AuctionUnmatchedCapability(clock)
-    cap.auction_price[STOCK] = Decimal("8.08")
     cap.auction_amount[STOCK] = Decimal(1234560)
-    cap.unmatched_shares[STOCK] = Decimal(-35000)
+    cap.unmatched_amount[STOCK] = Decimal(-282800)
     cap.unmatched_ratio[STOCK] = Decimal("-0.035")
     service = MarketService(clock, cap, source="mem")
 
-    first = service.quote_many((STOCK,), clock.now() + timedelta(seconds=10), fields=("last", "auction_price"))
+    first = service.quote_many((STOCK,), clock.now() + timedelta(seconds=10), fields=("last", "auction_amount"))
     q1 = first[STOCK]
     assert isinstance(q1, Quote)
-    assert q1.auction_price == Decimal("8.08")
+    assert q1.auction_amount == Decimal(1234560)
     assert q1.auction_unmatched_ratio is None
     assert len(cap.calls) == 1
 
-    second = service.quote_many((STOCK,), clock.now() + timedelta(seconds=10), fields=("auction_unmatched_shares",))
+    second = service.quote_many((STOCK,), clock.now() + timedelta(seconds=10), fields=("auction_unmatched_amount",))
     q2 = second[STOCK]
     assert isinstance(q2, Quote)
-    assert q2.auction_unmatched_shares == Decimal(-35000)
+    assert q2.auction_unmatched_amount == Decimal(-282800)
     assert len(cap.calls) == 2
 
     clock.at += timedelta(seconds=2)
@@ -156,13 +153,13 @@ def test_market_cache_merges_auction_unmatched_orthogonally_without_false_hits()
     fourth = service.quote_many(
         (STOCK,),
         clock.now() + timedelta(seconds=10),
-        fields=("last", "auction_price", "auction_unmatched_shares", "auction_unmatched_ratio"),
+        fields=("last", "auction_amount", "auction_unmatched_amount", "auction_unmatched_ratio"),
     )
     q4 = fourth[STOCK]
     assert isinstance(q4, Quote)
     assert q4.last == Decimal("8.4")
-    assert q4.auction_price == Decimal("8.08")
-    assert q4.auction_unmatched_shares == Decimal(-35000)
+    assert q4.auction_amount == Decimal(1234560)
+    assert q4.auction_unmatched_amount == Decimal(-282800)
     assert q4.auction_unmatched_ratio == Decimal("-0.035")
     assert len(cap.calls) == 3
 
@@ -172,17 +169,17 @@ def test_market_cache_merges_auction_unmatched_orthogonally_without_false_hits()
     fifth = service.quote_many(
         (STOCK,),
         clock.now() + timedelta(seconds=10),
-        fields=("last", "auction_unmatched_shares", "auction_unmatched_ratio"),
+        fields=("last", "auction_unmatched_amount", "auction_unmatched_ratio"),
     )
     q5 = fifth[STOCK]
     assert isinstance(q5, Quote)
-    assert q5.auction_unmatched_shares == Decimal(-35000)
+    assert q5.auction_unmatched_amount == Decimal(-282800)
     assert q5.auction_unmatched_ratio == Decimal("-0.035")
     assert len(cap.calls) == 4
 
     clock.at += timedelta(seconds=4)
     expired_merged = service.quote_many(
-        (STOCK,), clock.now() + timedelta(seconds=10), fields=("auction_unmatched_shares",)
+        (STOCK,), clock.now() + timedelta(seconds=10), fields=("auction_unmatched_amount",)
     )
     assert isinstance(expired_merged[STOCK], Quote)
     assert len(cap.calls) == 5
@@ -212,18 +209,18 @@ def test_market_cache_preserves_field_read_failed_for_auction_unmatched() -> Non
 def test_field_catalog_and_formula_evaluation_for_auction_unmatched() -> None:
     catalog = field_catalog_contract()
     market_fields = {item["field"]: item for item in catalog["fields"]["market"]}
-    assert market_fields["auction_unmatched_shares"]["label"] == "竞价未匹配量"
-    assert market_fields["auction_unmatched_shares"]["unit"] == "shares"
-    assert market_fields["auction_unmatched_shares"]["expression_token"] == "竞价未匹配量"
+    assert market_fields["auction_unmatched_amount"]["label"] == "竞价未匹配额"
+    assert market_fields["auction_unmatched_amount"]["unit"] == "yuan"
+    assert market_fields["auction_unmatched_amount"]["expression_token"] == "竞价未匹配额"
     assert market_fields["auction_unmatched_ratio"]["label"] == "竞价未匹配比"
     assert market_fields["auction_unmatched_ratio"]["unit"] == "percent"
     assert market_fields["auction_unmatched_ratio"]["expression_token"] == "竞价未匹配比"
-    assert "竞价未匹配量" in catalog["language"]["current_symbols"]
+    assert "竞价未匹配额" in catalog["language"]["current_symbols"]
     assert "竞价未匹配比" in catalog["language"]["current_symbols"]
 
     formulas = cast(Any, None)
     assert (
-        value_spec_is_realtime(FieldRefValue("market", "auction_unmatched_shares"), {}, formulas, frozenset()) is False
+        value_spec_is_realtime(FieldRefValue("market", "auction_unmatched_amount"), {}, formulas, frozenset()) is False
     )
     assert (
         value_spec_is_realtime(FieldRefValue("market", "auction_unmatched_ratio"), {}, formulas, frozenset()) is False
@@ -234,17 +231,17 @@ def test_field_catalog_and_formula_evaluation_for_auction_unmatched() -> None:
     clock = Clock()
     q_sell = replace(
         _quote(clock, STOCK, with_book=False),
-        auction_unmatched_shares=Decimal(-35000),
+        auction_unmatched_amount=Decimal(-282800),
         auction_unmatched_ratio=Decimal("-0.035"),
     )
     q_zero = replace(
         _quote(clock, STOCK, with_book=False),
-        auction_unmatched_shares=Decimal(0),
+        auction_unmatched_amount=Decimal(0),
         auction_unmatched_ratio=Decimal(0),
     )
     q_buy = replace(
         _quote(clock, STOCK, with_book=False),
-        auction_unmatched_shares=Decimal(20000),
+        auction_unmatched_amount=Decimal(161600),
         auction_unmatched_ratio=Decimal("0.04"),
     )
     q_missing = _quote(clock, STOCK, with_book=False)
@@ -259,10 +256,10 @@ def test_field_catalog_and_formula_evaluation_for_auction_unmatched() -> None:
     assert evaluate_expression(expr_ratio, spec, FormulaInputs(STOCK, None, q_zero, None)) == 0.0
     assert evaluate_expression(expr_ratio, spec, FormulaInputs(STOCK, None, q_buy, None)) == 0.0
 
-    expr_shares = compile_expression("竞价未匹配量", spec)
-    assert evaluate_expression(expr_shares, spec, FormulaInputs(STOCK, None, q_sell, None)) == pytest.approx(-35000.0)
-    assert evaluate_expression(expr_shares, spec, FormulaInputs(STOCK, None, q_zero, None)) == pytest.approx(0.0)
-    assert evaluate_expression(expr_shares, spec, FormulaInputs(STOCK, None, q_buy, None)) == pytest.approx(20000.0)
+    expr_amount = compile_expression("竞价未匹配额", spec)
+    assert evaluate_expression(expr_amount, spec, FormulaInputs(STOCK, None, q_sell, None)) == pytest.approx(-282800.0)
+    assert evaluate_expression(expr_amount, spec, FormulaInputs(STOCK, None, q_zero, None)) == pytest.approx(0.0)
+    assert evaluate_expression(expr_amount, spec, FormulaInputs(STOCK, None, q_buy, None)) == pytest.approx(161600.0)
 
     expr_coalesce = compile_expression("COALESCE(竞价未匹配比, 0)", spec)
     assert evaluate_expression(expr_coalesce, spec, FormulaInputs(STOCK, None, q_missing, None)) == pytest.approx(0.0)
@@ -274,21 +271,21 @@ def test_field_catalog_and_formula_evaluation_for_auction_unmatched() -> None:
     definition = Definition(
         "f-auction-imbalance",
         "竞价卖压判断",
-        "卖压:竞价未匹配比 < -3%;\n未匹配量:竞价未匹配量;",
+        "卖压:竞价未匹配比 < -3%;\n未匹配额:竞价未匹配额;",
         (),
-        (Output("卖压", "signal"), Output("未匹配量", "number")),
+        (Output("卖压", "signal"), Output("未匹配额", "number")),
     )
-    use = FormulaUse("f-auction-imbalance", ("卖压", "未匹配量"), {}, spec)
+    use = FormulaUse("f-auction-imbalance", ("卖压", "未匹配额"), {}, spec)
     snap = FormulaSnapshot("snap-1", "r1", definition, use)
     res = evaluate(snap, FormulaInputs(STOCK, None, q_sell, None))
     assert res["卖压"] == 1.0
-    assert res["未匹配量"] == pytest.approx(-35000.0)
+    assert res["未匹配额"] == pytest.approx(-282800.0)
 
 
 class _WorkflowAuctionMarketCapability(OfflineMarketCapability):
     def __init__(self, clock) -> None:
         super().__init__(clock)
-        self.unmatched_shares: dict[Security, Decimal | None] = {}
+        self.unmatched_amount: dict[Security, Decimal | None] = {}
         self.unmatched_ratio: dict[Security, Decimal | None] = {}
         self.quote_problems: dict[Security, tuple[Problem, ...]] = {}
 
@@ -310,8 +307,8 @@ class _WorkflowAuctionMarketCapability(OfflineMarketCapability):
             probs = tuple(p for p in self.quote_problems.get(sec, ()) if p.field in field_set)
             out[sec] = replace(
                 entry,
-                auction_unmatched_shares=(
-                    self.unmatched_shares.get(sec) if "auction_unmatched_shares" in field_set else None
+                auction_unmatched_amount=(
+                    self.unmatched_amount.get(sec) if "auction_unmatched_amount" in field_set else None
                 ),
                 auction_unmatched_ratio=(
                     self.unmatched_ratio.get(sec) if "auction_unmatched_ratio" in field_set else None
@@ -335,11 +332,11 @@ def test_workflow_route_and_trial_batch_with_auction_unmatched(tmp_path: Path) -
         s_zero = Security("SZ", "000001")
         s_buy = Security("SZ", "000002")
 
-        market.unmatched_shares[s_sell] = Decimal(-45000)
+        market.unmatched_amount[s_sell] = Decimal(-450000)
         market.unmatched_ratio[s_sell] = Decimal("-0.045")
-        market.unmatched_shares[s_zero] = Decimal(0)
+        market.unmatched_amount[s_zero] = Decimal(0)
         market.unmatched_ratio[s_zero] = Decimal(0)
-        market.unmatched_shares[s_buy] = Decimal(15000)
+        market.unmatched_amount[s_buy] = Decimal(150000)
         market.unmatched_ratio[s_buy] = Decimal("0.02")
 
         trial = s.call(
@@ -356,17 +353,17 @@ def test_workflow_route_and_trial_batch_with_auction_unmatched(tmp_path: Path) -
                 "definition": {
                     "formula_id": "f-unmatched",
                     "name": "竞价卖压",
-                    "text": "比值:竞价未匹配比;\n净量:竞价未匹配量;\n卖压:竞价未匹配比 < -3%;",
+                    "text": "比值:竞价未匹配比;\n净额:竞价未匹配额;\n卖压:竞价未匹配比 < -3%;",
                     "parameters": [],
                     "outputs": [
                         {"name": "比值", "kind": "number"},
-                        {"name": "净量", "kind": "number"},
+                        {"name": "净额", "kind": "number"},
                         {"name": "卖压", "kind": "signal"},
                     ],
                 },
                 "use": {
                     "formula_id": "f-unmatched",
-                    "outputs": ["比值", "净量", "卖压"],
+                    "outputs": ["比值", "净额", "卖压"],
                     "parameters": {},
                     "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
                 },
@@ -375,10 +372,10 @@ def test_workflow_route_and_trial_batch_with_auction_unmatched(tmp_path: Path) -
         items = {f"{item['subject']['market']}.{item['subject']['code']}": item for item in trial["items"]}
         assert items["SH.600519"]["status"] == "ok"
         assert items["SH.600519"]["outputs"]["比值"] == pytest.approx(-0.045)
-        assert items["SH.600519"]["outputs"]["净量"] == pytest.approx(-45000.0)
+        assert items["SH.600519"]["outputs"]["净额"] == pytest.approx(-450000.0)
         assert items["SH.600519"]["outputs"]["卖压"] == 1.0
         assert items["SH.600519"]["inputs"]["竞价未匹配比"] == pytest.approx(-0.045)
-        assert items["SH.600519"]["inputs"]["竞价未匹配量"] == pytest.approx(-45000.0)
+        assert items["SH.600519"]["inputs"]["竞价未匹配额"] == pytest.approx(-450000.0)
         assert items["SZ.000001"]["status"] == "ok"
         assert items["SZ.000001"]["outputs"]["卖压"] == 0.0
         assert items["SZ.000002"]["status"] == "ok"

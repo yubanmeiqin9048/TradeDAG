@@ -44,7 +44,7 @@ import {
 import { toast } from "@/shared/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 import { useAction } from "@/shared/hooks/use-command";
-import { beijingDateTime, roundDecimal, shortId, yuan } from "@/shared/lib/format";
+import { beijingDateTime, roundDecimal, shortId, unsignedRatioPercent, yuan } from "@/shared/lib/format";
 import { refetchAll } from "@/shared/lib/query";
 import { cn } from "@/shared/lib/utils";
 
@@ -267,7 +267,7 @@ export function BacktestReportListView({
       {runningTasks.length > 0 && (
         <section aria-label="运行中回测任务" className="space-y-2.5">
           {runningTasks.map((task) => {
-            const pctNum = Math.min(100, Math.max(0, Number(task.progress.progress_pct) || 0));
+            const pctNum = Math.min(100, Math.max(0, (Number(task.progress.progress) || 0) * 100));
             const meta = TASK_STATUS_META[task.status];
             const isCancelling = cancelAction.pending && cancellingId === task.report_id;
             return (
@@ -332,7 +332,7 @@ export function BacktestReportListView({
                       <b className="font-semibold text-foreground">
                         {task.progress.completed_days} / {task.progress.total_days}
                       </b>{" "}
-                      日（{roundDecimal(task.progress.progress_pct, 2)}%）
+                      日（{unsignedRatioPercent(task.progress.progress, 2)}）
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

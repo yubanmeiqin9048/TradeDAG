@@ -17,6 +17,7 @@ import type {
   PositionLimitOperation,
   PositionLimitOutcome,
   Pricing,
+  PricingInput,
   PricingSourceKind,
   ReferenceIndexItem,
   ResultStatus,
@@ -30,7 +31,7 @@ import type {
   WatchlistLifetime,
   WatchlistWriteOperation,
 } from "@/shared/api/resources";
-import { getSecurityRules } from "./field-catalog";
+import { fieldLabel, getSecurityRules } from "./field-catalog";
 import type { NodeKind, TradeRule } from "@/features/workflow-editor/lib/graph";
 
 export type Tone = "live" | "warn" | "fail" | "ok" | "mute";
@@ -47,7 +48,7 @@ export const ENVIRONMENT_TRADE_LABEL: Record<TradingEnvironment, string> = {
   simulated: "模拟交易",
 };
 
-export const SERVICE: Record<ServiceStatus["service"] | "advice", string> = {
+export const SERVICE: Record<ServiceStatus["service"], string> = {
   sources: "选股来源",
   market: "行情",
   terminal: "终端",
@@ -217,19 +218,8 @@ export const PRICING_SOURCE_KIND: Record<PricingSourceKind, string> = {
 export const PRICING_MODE_LABEL: Record<Pricing["mode"], string> = {
   counterparty: "对手盘口",
   same_side: "同侧盘口",
-  bid: "买价",
-  ask: "卖价",
-  last: "最新价",
-  fixed: "固定价",
-  previous_close: "有效昨收",
-  open: "当日开盘",
-  upper_limit: "涨停价",
-  lower_limit: "跌停价",
-  field: "引用字段",
-  formula: "公式定价",
+  value: "指定价格",
 };
-
-const PRICING_MODE = PRICING_MODE_LABEL;
 
 export function pricingOffsetLabel(p: {
   offset_mode?: Pricing["offset_mode"];
@@ -248,21 +238,24 @@ export function pricingOffsetLabel(p: {
 }
 
 /** 定价规则的一句话描述，例如“对手 1 档 · 偏移 +2% · 超涨跌停截断”。未启用偏移或截断时不显示。 */
-export function pricingText(p: Pricing): string {
-  let base = PRICING_MODE[p.mode];
+export function pricingText(p?: Pricing | PricingInput | null): string {
+  if (!p) return "—";
+  let base = PRICING_MODE_LABEL[p.mode];
   if (p.mode === "counterparty") base = `对手 ${p.rank ?? 1} 档`;
   else if (p.mode === "same_side") base = `同侧 ${p.rank ?? 1} 档`;
-  else if ((p.mode === "bid" || p.mode === "ask") && p.rank) base = `${base.slice(0, 1)} ${p.rank} 价`;
-  else if (p.mode === "fixed" && p.price) base = `固定价 ${p.price}`;
-  else if (p.mode === "field") {
-    base = p.value?.kind === "field" ? `字段 ${p.value.field}` : "引用字段";
-  } else if (p.mode === "formula") {
-    if (p.value?.kind === "formula") {
-      base = `公式 ${p.value.output ?? p.value.use.formula_id}`;
-    } else if (p.value?.kind === "expression") {
-      base = `表达式 ${p.value.text || "未填"}`;
-    } else {
-      base = "公式定价";
+  else if (p.mode === "value") {
+    const val = p.value;
+    if (val?.kind === "constant") {
+      base = `固定价 ${val.value} 元`;
+    } else if (val?.kind === "field") {
+      const label = fieldLabel(val.namespace, val.field) ?? val.field;
+      base = val.namespace === "market" ? label : `字段 ${label}`;
+    } else if (val?.kind === "formula") {
+      base = `公式 ${val.output || val.use.formula_id}`;
+    } else if (val?.kind === "expression") {
+      base = `表达式 ${val.text || "未填"}`;
+    } else if (val?.kind === "set_stat") {
+      base = "集合统计";
     }
   }
   const parts = [base];
@@ -293,7 +286,7 @@ const RESULT_NOUN: Record<NodeKind, string> = {
 
 export const ORDER_SCOPE_LABEL: Record<OrderScope, string> = {
   current_workflow: "仅本工作流",
-  unit_managed: "单元内受管委托",
+  units: "单元内受管委托",
 };
 
 export const CANCEL_OUTCOME_LABEL: Record<CancelActionOutcome, [string, Tone]> = {

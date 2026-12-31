@@ -20,11 +20,11 @@ from tradedag.trading.models import (
     BookedFill,
     Ledger,
     Order,
-    OrderEvidence,
     OrderFillNotification,
     OrderLifecycleNotification,
     OrderTerminalNotification,
     Plan,
+    TerminalOrderEvidence,
 )
 
 
@@ -42,7 +42,7 @@ def _amount_matches(plan: Plan, shares: int, amount: Decimal) -> bool:
     return amount > 0 and (amount <= limit if plan.side == "buy" else amount >= limit)
 
 
-def _booked_points(reports: tuple[OrderEvidence, ...]) -> set[tuple[int, Decimal]]:
+def _booked_points(reports: tuple[TerminalOrderEvidence, ...]) -> set[tuple[int, Decimal]]:
     quantity, amount = 0, Decimal(0)
     points = {(quantity, amount)}
     seen: set[str] = set()
@@ -59,7 +59,7 @@ def _booked_points(reports: tuple[OrderEvidence, ...]) -> set[tuple[int, Decimal
 
 def _validate_reported_amount_progression(
     plan: Plan,
-    reports: tuple[OrderEvidence, ...],
+    reports: tuple[TerminalOrderEvidence, ...],
     total_shares: int,
     total_amount: Decimal,
     final_shares: int,
@@ -83,7 +83,9 @@ def _validate_reported_amount_progression(
         previous_qty, previous_amount = qty, gross
 
 
-def validate_amounts(plan: Plan, evidence: OrderEvidence, history: tuple[OrderEvidence, ...] = ()) -> None:
+def validate_amounts(
+    plan: Plan, evidence: TerminalOrderEvidence, history: tuple[TerminalOrderEvidence, ...] = ()
+) -> None:
     """
     校验同一份凭证的累计及明细。部分明细之外的差额也须能按本单限价成交。
     """
@@ -113,7 +115,7 @@ def validate_amounts(plan: Plan, evidence: OrderEvidence, history: tuple[OrderEv
     _check((cumulative, amount) in _booked_points((evidence, *history)), "逐笔成交与原单累计金额或限价不符")
 
 
-def same_observation(previous: OrderEvidence, current: OrderEvidence) -> bool:
+def same_observation(previous: TerminalOrderEvidence, current: TerminalOrderEvidence) -> bool:
     """
     比较回报来源和业务事实；观察身份、时点及逐笔返回顺序不参与比较。
     """
@@ -140,7 +142,7 @@ def apply_evidence(
     store: ExecutionStore,
     ledger: Ledger,
     order_id: str,
-    e: OrderEvidence,
+    e: TerminalOrderEvidence,
     now: datetime,
     key: str | None,
     *,

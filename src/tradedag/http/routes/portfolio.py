@@ -63,7 +63,7 @@ async def _ledger(request: Request) -> WorkbenchLedger:
 
 
 async def _coordinator(request: Request) -> PortfolioCoordinator | None:
-    return getattr(request.app.state, "coordinator", None) or getattr(request.app.state, "orchestrator", None)
+    return getattr(request.app.state, "coordinator", None)
 
 
 type LedgerDep = Annotated[WorkbenchLedger, Depends(_ledger)]

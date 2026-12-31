@@ -103,7 +103,7 @@ def _fetch_quotes(
     if not securities:
         return {}, None
     outcome = capture_untrusted(
-        lambda: market.quote_many(securities, now + _QUOTE_TIMEOUT, fields=("last", "previous_close", "change_pct")),
+        lambda: market.quote_many(securities, now + _QUOTE_TIMEOUT, fields=("last", "previous_close", "change_rate")),
         catch_system_exit=False,
     )
     if outcome.failure is not None:

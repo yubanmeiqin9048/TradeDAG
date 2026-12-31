@@ -29,6 +29,7 @@ from tradedag_sdk.market import MarketCapability, StopSignal
 from tests.support.backtest_helpers import BenchClock as _BenchClock
 from tests.support.backtest_helpers import MemoryBacktestSourcesCap, setup_memory_backtest_plugins
 from tests.support.backtest_helpers import build_minute_bars as _build_minute_bars
+from tradedag.formula.models import ConstantValue
 from tradedag.kernel.types import BEIJING, PositionKey, Problem, Security, is_etf_security, is_ordinary_stock
 from tradedag.runtime.workbench import open_workbench
 from tradedag.trading.models import Batch, Lot, Order, OrderActions, Plan, Reservation
@@ -80,7 +81,7 @@ class _MatchingMarketCap(MarketCapability):
                 last=px,
                 open=px,
                 previous_close=px,
-                change_pct=Decimal(0),
+                change_rate=Decimal(0),
                 bids=(),
                 asks=(),
                 book_stamp=None,
@@ -460,7 +461,10 @@ def test_effective_at_causality_open_orders_visibility_and_continuous_1m_ohlc_ma
                             "mode": "fixed_shares",
                             "value": {"kind": "constant", "value": 200, "unit": "shares"},
                         },
-                        "rule": {"priority": 0, "pricing": {"mode": "fixed", "price": "10.00"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
+                        },
                     },
                 },
                 {
@@ -510,7 +514,10 @@ def test_effective_at_causality_open_orders_visibility_and_continuous_1m_ohlc_ma
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "all"},
-                        "rule": {"priority": 0, "pricing": {"mode": "fixed", "price": "10.40"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.4, "unit": "yuan"}},
+                        },
                     },
                 },
             ],
@@ -843,7 +850,10 @@ def test_tick_series_envelope_zero_volume_and_one_word_limit_seal_protection(
                             "mode": "fixed_shares",
                             "value": {"kind": "constant", "value": 200, "unit": "shares"},
                         },
-                        "rule": {"priority": 0, "pricing": {"mode": "fixed", "price": "10.00"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
+                        },
                     },
                 },
                 {
@@ -857,7 +867,13 @@ def test_tick_series_envelope_zero_volume_and_one_word_limit_seal_protection(
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "all"},
-                        "rule": {"priority": 0, "pricing": {"mode": "lower_limit"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "lower_limit"},
+                            },
+                        },
                     },
                 },
                 {
@@ -929,7 +945,13 @@ def test_tick_series_envelope_zero_volume_and_one_word_limit_seal_protection(
                             "mode": "fixed_shares",
                             "value": {"kind": "constant", "value": 100, "unit": "shares"},
                         },
-                        "rule": {"priority": 0, "pricing": {"mode": "upper_limit"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "upper_limit"},
+                            },
+                        },
                     },
                 },
                 {
@@ -946,7 +968,13 @@ def test_tick_series_envelope_zero_volume_and_one_word_limit_seal_protection(
                             "mode": "fixed_shares",
                             "value": {"kind": "constant", "value": 100, "unit": "shares"},
                         },
-                        "rule": {"priority": 0, "pricing": {"mode": "lower_limit"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "lower_limit"},
+                            },
+                        },
                     },
                 },
             ],
@@ -1236,7 +1264,7 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
                         },
                         "rule": {
                             "priority": 0,
-                            "pricing": {"mode": "fixed", "price": "10.20"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.2, "unit": "yuan"}},
                             "opening_auction": True,
                         },
                     },
@@ -1257,7 +1285,7 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
                         },
                         "rule": {
                             "priority": 0,
-                            "pricing": {"mode": "fixed", "price": "10.20"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.2, "unit": "yuan"}},
                             "opening_auction": True,
                         },
                     },
@@ -1285,7 +1313,7 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
                         },
                         "rule": {
                             "priority": 0,
-                            "pricing": {"mode": "fixed", "price": "10.00"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
                             "opening_auction": True,
                         },
                     },
@@ -1347,7 +1375,10 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
                             "mode": "fixed_shares",
                             "value": {"kind": "constant", "value": 200, "unit": "shares"},
                         },
-                        "rule": {"priority": 0, "pricing": {"mode": "fixed", "price": "9.50"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 9.5, "unit": "yuan"}},
+                        },
                     },
                 },
                 {
@@ -1407,7 +1438,10 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
                             "mode": "fixed_shares",
                             "value": {"kind": "constant", "value": 200, "unit": "shares"},
                         },
-                        "rule": {"priority": 0, "pricing": {"mode": "fixed", "price": "9.40"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 9.4, "unit": "yuan"}},
+                        },
                     },
                 },
                 {
@@ -1444,7 +1478,7 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
                         },
                         "rule": {
                             "priority": 0,
-                            "pricing": {"mode": "fixed", "price": "10.40"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.4, "unit": "yuan"}},
                             "closing_auction": True,
                         },
                     },
@@ -1740,7 +1774,10 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
                         },
                         "rule": {
                             "priority": 0,
-                            "pricing": {"mode": "upper_limit"},
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "upper_limit"},
+                            },
                             "opening_auction": True,
                         },
                     },
@@ -1758,7 +1795,10 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
                         "sizing": {"mode": "all"},
                         "rule": {
                             "priority": 0,
-                            "pricing": {"mode": "lower_limit"},
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "lower_limit"},
+                            },
                             "opening_auction": True,
                         },
                     },
@@ -1779,7 +1819,10 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
                         },
                         "rule": {
                             "priority": 0,
-                            "pricing": {"mode": "upper_limit"},
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "upper_limit"},
+                            },
                             "opening_auction": True,
                         },
                     },
@@ -2112,7 +2155,10 @@ def test_slippage_ticks_and_bps_stock_vs_etf_volume_cap_lot_rules_and_cumulative
                             "mode": "fixed_shares",
                             "value": {"kind": "constant", "value": 500, "unit": "shares"},
                         },
-                        "rule": {"priority": 0, "pricing": {"mode": "fixed", "price": "10.10"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.1, "unit": "yuan"}},
+                        },
                     },
                 },
                 {
@@ -2143,7 +2189,10 @@ def test_slippage_ticks_and_bps_stock_vs_etf_volume_cap_lot_rules_and_cumulative
                             "mode": "fixed_shares",
                             "value": {"kind": "constant", "value": 300, "unit": "shares"},
                         },
-                        "rule": {"priority": 0, "pricing": {"mode": "fixed", "price": "3.460"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 3.46, "unit": "yuan"}},
+                        },
                     },
                 },
                 {
@@ -2174,7 +2223,10 @@ def test_slippage_ticks_and_bps_stock_vs_etf_volume_cap_lot_rules_and_cumulative
                             "mode": "fixed_shares",
                             "value": {"kind": "constant", "value": 205, "unit": "shares"},
                         },
-                        "rule": {"priority": 0, "pricing": {"mode": "fixed", "price": "10.10"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.1, "unit": "yuan"}},
+                        },
                     },
                 },
                 {
@@ -2206,7 +2258,13 @@ def test_slippage_ticks_and_bps_stock_vs_etf_volume_cap_lot_rules_and_cumulative
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "all"},
-                        "rule": {"priority": 0, "pricing": {"mode": "lower_limit"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "lower_limit"},
+                            },
+                        },
                     },
                 },
             ],
@@ -2569,7 +2627,7 @@ def test_same_unit_liquidity_sharing_and_odd_lot_sell_cent_rounding(
                         shares=qty,
                         estimated_fee=fee,
                         fee_rule=unit_target.fee_rule,
-                        rule=TradeRule(0, Pricing("fixed", price=Decimal("10.00"))),
+                        rule=TradeRule(0, Pricing("value", value=ConstantValue(10.0, "yuan"))),
                         input_ids=(),
                         generated_at=eff,
                         deadline=eff + timedelta(hours=4),
@@ -2640,7 +2698,10 @@ def test_same_unit_liquidity_sharing_and_odd_lot_sell_cent_rounding(
                         "unit_scope": "inherit",
                         "unit_ids": [],
                         "sizing": {"mode": "all"},
-                        "rule": {"priority": 0, "pricing": {"mode": "fixed", "price": "3.451"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 3.451, "unit": "yuan"}},
+                        },
                     },
                 },
                 {
@@ -2813,7 +2874,10 @@ def test_order_event_loop_chaining_stop_loss_pool_and_timeout_cancel_resubmit(
                             "mode": "fixed_shares",
                             "value": {"kind": "constant", "value": 400, "unit": "shares"},
                         },
-                        "rule": {"priority": 0, "pricing": {"mode": "fixed", "price": "10.10"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.1, "unit": "yuan"}},
+                        },
                     },
                 },
                 {
@@ -2837,7 +2901,10 @@ def test_order_event_loop_chaining_stop_loss_pool_and_timeout_cancel_resubmit(
                             "mode": "fixed_shares",
                             "value": {"kind": "constant", "value": 200, "unit": "shares"},
                         },
-                        "rule": {"priority": 0, "pricing": {"mode": "fixed", "price": "9.80"}},
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 9.8, "unit": "yuan"}},
+                        },
                     },
                 },
                 {
@@ -3466,7 +3533,10 @@ def test_discrete_1130_and_1457_continuous_checkpoints_allow_book_pricing_and_re
                         "rule": {
                             "priority": 0,
                             "closing_auction": True,
-                            "pricing": {"mode": "last"},
+                            "pricing": {
+                                "mode": "value",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            },
                         },
                     },
                 },
@@ -3919,7 +3989,7 @@ def test_standard_mode_subminute_continuous_triggers_preserve_seconds_and_defer_
                         },
                         "rule": {
                             "priority": 0,
-                            "pricing": {"mode": "fixed", "price": "10.50"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.5, "unit": "yuan"}},
                         },
                     },
                 },
@@ -3960,7 +4030,7 @@ def test_standard_mode_subminute_continuous_triggers_preserve_seconds_and_defer_
                         },
                         "rule": {
                             "priority": 0,
-                            "pricing": {"mode": "fixed", "price": "10.50"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.5, "unit": "yuan"}},
                         },
                     },
                 },
@@ -4002,7 +4072,7 @@ def test_standard_mode_subminute_continuous_triggers_preserve_seconds_and_defer_
                         "rule": {
                             "priority": 0,
                             "closing_auction": False,
-                            "pricing": {"mode": "fixed", "price": "3.600"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 3.6, "unit": "yuan"}},
                         },
                     },
                 },

@@ -10,7 +10,6 @@ import {
   type Definition,
   type EntryImpact,
   type FormulaInputRequirement,
-  type Preset,
 } from "@/shared/api/resources";
 import { toast } from "@/shared/ui/toast";
 import { UnsavedGuardProvider } from "@/shared/hooks/use-unsaved-guard";
@@ -86,7 +85,6 @@ it("公式选择同步深链，浏览器返回与前进均保留未确认放弃�
   });
   const second = { ...first, formula_id: "second", name: "公式二" };
   vi.spyOn(api, "formulas").mockResolvedValue(page([first, second]));
-  vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
   vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: KLINE_REQ });
@@ -130,7 +128,6 @@ it("保存共享公式时展示跨工作流的入口预览和本次保存的实�
   vi.spyOn(api, "formulas").mockImplementation(async () => page([definition]));
   vi.spyOn(api, "formulaImpact").mockResolvedValue(entries);
   vi.spyOn(api, "references").mockResolvedValue(page([]));
-  vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
   vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: KLINE_REQ });
   const save = vi.spyOn(api, "saveFormula").mockImplementation(async (draft) => {
@@ -191,7 +188,6 @@ it("支持分类筛选、按输出/参数搜索，以及内置公式只读查阅
 
   vi.spyOn(api, "formulas").mockResolvedValue(page([customDef, builtinDef, archivedDef]));
   vi.spyOn(api, "references").mockResolvedValue(page([]));
-  vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
   vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: KLINE_REQ });
 
@@ -233,33 +229,17 @@ const boardFilter = makeDef({
   input_requirement: NONE_REQ,
 });
 
-it.each(["参数预设", "试算参数"])("%s 可见时才读取共享预设，引用为空时不读取工作流", async (entry) => {
+it("工作流引用可见时才读取引用，引用为空时不读取工作流", async () => {
   const reveal = mockIntersectionObserver();
-  const preset: Preset = {
-    preset_id: "include-star",
-    formula_id: boardFilter.formula_id,
-    name: "含科创板",
-    parameters: { STAR: 0 },
-  };
   vi.spyOn(api, "formulas").mockResolvedValue(page([boardFilter]));
-  const presets = vi.spyOn(api, "presets").mockResolvedValue(page([preset]));
   const references = vi.spyOn(api, "references").mockResolvedValue(page([]));
   const workflows = vi.spyOn(api, "workflows").mockResolvedValue(page([]));
 
   render(<FormulasPage />);
   expect(await screen.findByRole("textbox", { name: "公式文本" })).toBeInTheDocument();
   expect(screen.getByLabelText("试算参数 STAR")).toHaveValue("1");
-  expect(presets).not.toHaveBeenCalled();
   expect(references).not.toHaveBeenCalled();
   expect(workflows).not.toHaveBeenCalled();
-
-  const presetsHeading = screen.getByRole("heading", { name: "参数预设 —" });
-  reveal(entry === "参数预设" ? presetsHeading : screen.getByText(entry));
-  expect(await screen.findByRole("button", { name: "填入试算" })).toBeInTheDocument();
-  expect(presets).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByRole("button", { name: preset.name }));
-  expect(screen.getByLabelText("试算参数 STAR")).toHaveValue("0");
-  expect(references).not.toHaveBeenCalled();
 
   reveal(screen.getByRole("heading", { name: "工作流引用 —" }));
   expect(await screen.findByText("暂无工作流引用")).toBeInTheDocument();
@@ -269,10 +249,10 @@ it.each(["参数预设", "试算参数"])("%s 可见时才读取共享预设，�
 
 it("仅筛选内置公式可只读试算，按是否满足展示结果和输入依据", async () => {
   vi.spyOn(api, "formulas").mockResolvedValue(page([boardFilter]));
-  vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
-  const trial = vi.spyOn(api, "trialFormulaBatch").mockImplementation(async ({ security }): Promise<BatchTrialResponse> => {
+  const trial = vi.spyOn(api, "trialFormulaBatch").mockImplementation(async ({ securities }): Promise<BatchTrialResponse> => {
+    const security = securities?.[0];
     const matched = security?.code === "600000";
     return {
       evaluated_at: NOW,
@@ -309,7 +289,7 @@ it("仅筛选内置公式可只读试算，按是否满足展示结果和输入�
   expect(trial).toHaveBeenLastCalledWith(
     expect.objectContaining({
       mode: "security",
-      security: { market: "SH", code: "688001" },
+      securities: [{ market: "SH", code: "688001" }],
       definition: boardFilter,
       use: {
         formula_id: boardFilter.formula_id,
@@ -329,7 +309,6 @@ it("仅筛选内置公式可只读试算，按是否满足展示结果和输入�
 it("复制后的仅筛选公式保持无命名输出，可编辑、校验和保存", async () => {
   let custom: Definition | undefined;
   vi.spyOn(api, "formulas").mockImplementation(async () => page(custom ? [boardFilter, custom] : [boardFilter]));
-  vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
   const validate = vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: NONE_REQ });
@@ -386,7 +365,6 @@ it("未保存切换时通过 ConfirmDialog 拦截，归档通过更多菜单与 
   vi.spyOn(api, "formulas").mockImplementation(async () => page([alpha, beta]));
   vi.spyOn(api, "formulaImpact").mockResolvedValue([]);
   vi.spyOn(api, "references").mockResolvedValue(page([]));
-  vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
   vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: KLINE_REQ });
   const archiveSpy = vi.spyOn(api, "archiveFormula").mockImplementation(async () => {
@@ -427,7 +405,7 @@ it("未保存切换时通过 ConfirmDialog 拦截，归档通过更多菜单与 
   expect(screen.getAllByRole("button", { name: "复制为新公式" })).toHaveLength(1);
 });
 
-it("在弹窗中新增参数预设并处理失败重试、套用到多输出试算、以及确认删除预设", async () => {
+it("多输出公式支持调整试算参数并展示数值与信号结果", async () => {
   const def = makeDef({
     formula_id: "f-cross",
     name: "均线策略",
@@ -442,28 +420,10 @@ it("在弹窗中新增参数预设并处理失败重试、套用到多输出试�
     ],
     archived: false,
   });
-  let presetItems: Preset[] = [];
-  const presetSaves: Preset[] = [];
 
-  const confirmSpy = vi.spyOn(window, "confirm");
   vi.spyOn(api, "formulas").mockResolvedValue(page([def]));
-  vi.spyOn(api, "presets").mockImplementation(async () => page(presetItems));
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
-
-  vi.spyOn(api, "savePreset").mockImplementation(async (body) => {
-    presetSaves.push(body);
-    if (presetSaves.length === 1) {
-      throw new ApiError(503, { code: "read_failed", message: "数据库写入失败" });
-    }
-    presetItems = [body];
-    return body;
-  });
-  const deletePresetSpy = vi.spyOn(api, "deletePreset").mockImplementation(async (_fid, pid) => {
-    const removed = presetItems.find((p) => p.preset_id === pid)!;
-    presetItems = presetItems.filter((p) => p.preset_id !== pid);
-    return removed;
-  });
   const trialSpy = vi.spyOn(api, "trialFormulaBatch").mockResolvedValue({
     evaluated_at: NOW,
     total: 1,
@@ -486,30 +446,8 @@ it("在弹窗中新增参数预设并处理失败重试、套用到多输出试�
   render(<FormulasPage />);
   expect(await screen.findByDisplayValue("均线策略")).toBeInTheDocument();
 
-  fireEvent.click(screen.getAllByRole("button", { name: "新增预设" })[0]!);
-  const dialog = await screen.findByRole("dialog");
-  fireEvent.change(within(dialog).getByLabelText("预设名称"), { target: { value: "短线灵敏" } });
-
-  const fastInput = within(dialog).getByLabelText("预设参数 FAST");
-  fireEvent.change(fastInput, { target: { value: "999" } });
-  expect(within(dialog).getByText("参数「FAST」需在 1–60 范围内")).toBeInTheDocument();
-
-  fireEvent.change(fastInput, { target: { value: "8" } });
-  fireEvent.change(within(dialog).getByLabelText("预设参数 SLOW"), { target: { value: "30" } });
-
-  fireEvent.click(within(dialog).getByRole("button", { name: "保存预设" }));
-  expect(await within(dialog).findByRole("alert")).toHaveTextContent("数据库写入失败");
-  fireEvent.click(within(dialog).getByRole("button", { name: "重试" }));
-
-  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  expect(presetSaves).toHaveLength(2);
-  expect(presetSaves[1]!.preset_id).toBe(presetSaves[0]!.preset_id);
-
-  expect((await screen.findAllByText("短线灵敏")).length).toBeGreaterThanOrEqual(2);
-  fireEvent.click(screen.getByRole("button", { name: "填入试算" }));
-  expect(screen.getByLabelText("试算参数 FAST")).toHaveValue("8");
-  expect(screen.getByLabelText("试算参数 SLOW")).toHaveValue("30");
-
+  fireEvent.change(screen.getByLabelText("试算参数 FAST"), { target: { value: "8" } });
+  fireEvent.change(screen.getByLabelText("试算参数 SLOW"), { target: { value: "30" } });
   fireEvent.change(screen.getByLabelText("试算证券代码"), { target: { value: "600519" } });
   fireEvent.click(screen.getByRole("button", { name: "试算" }));
 
@@ -518,22 +456,13 @@ it("在弹窗中新增参数预设并处理失败重试、套用到多输出试�
   expect(trialSpy).toHaveBeenCalledWith(
     expect.objectContaining({
       mode: "security",
-      security: { market: "SH", code: "600519" },
+      securities: [{ market: "SH", code: "600519" }],
       use: expect.objectContaining({
         outputs: ["快线", "金叉"],
         parameters: { FAST: constantOperand(8), SLOW: constantOperand(30) },
       }),
     }),
   );
-
-  fireEvent.click(screen.getByRole("button", { name: "删除预设 短线灵敏" }));
-  const delDialog = await screen.findByRole("alertdialog");
-  expect(within(delDialog).getByText("删除参数预设「短线灵敏」？")).toBeInTheDocument();
-  expect(confirmSpy).not.toHaveBeenCalled();
-
-  fireEvent.click(within(delDialog).getByRole("button", { name: "确认删除" }));
-  await waitFor(() => expect(deletePresetSpy).toHaveBeenCalledTimes(1));
-  expect(await screen.findByText("尚无参数预设")).toBeInTheDocument();
 });
 
 it("展示语法速查浮层、带行列定位的校验错误，并在保存失败时按同一公式 id 重试", async () => {
@@ -549,7 +478,6 @@ it("展示语法速查浮层、带行列定位的校验错误，并在保存失�
 
   vi.spyOn(api, "formulas").mockImplementation(async () => page([def]));
   vi.spyOn(api, "formulaImpact").mockResolvedValue([]);
-  vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
 
@@ -600,7 +528,6 @@ it("语法速查支持点击直接插入编辑器光标，且支持 Ctrl+S 保�
   });
   vi.spyOn(api, "formulas").mockResolvedValue(page([def]));
   vi.spyOn(api, "formulaImpact").mockResolvedValue([]);
-  vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
   vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: KLINE_REQ });
@@ -672,7 +599,6 @@ it("试算与引用卡片按公式依赖自适应：无 K 线公式隐藏周期�
   });
 
   vi.spyOn(api, "formulas").mockResolvedValue(page([boardFilter, turnoverDef, dragonDef]));
-  vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(
     page([{ workflow_id: "wf-1", name: "早盘策略", active_revision_id: "rev-1", authorized: false } as never]),
   );
@@ -713,14 +639,14 @@ it("试算与引用卡片按公式依赖自适应：无 K 线公式隐藏周期�
     }
     return page([]);
   });
-  const trialSpy = vi.spyOn(api, "trialFormulaBatch").mockImplementation(async ({ security, use }): Promise<BatchTrialResponse> => ({
+  const trialSpy = vi.spyOn(api, "trialFormulaBatch").mockImplementation(async ({ securities, use }): Promise<BatchTrialResponse> => ({
     evaluated_at: NOW,
     total: 1,
     succeeded: 1,
     not_computable: 0,
     items: [
       {
-        subject: security!,
+        subject: securities![0]!,
         security_name: null,
         status: use?.outputs.length ? "ok" : "matched",
         outputs: use?.outputs.length ? Object.fromEntries(use.outputs.map((o) => [o, 2])) : {},
@@ -785,7 +711,6 @@ it("试算面板支持场内 ETF 单股与股基混排集合输入并拦截范�
     archived: false,
   });
   vi.spyOn(api, "formulas").mockResolvedValue(page([closeDef]));
-  vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
   vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: KLINE_REQ });
@@ -823,7 +748,7 @@ it("试算面板支持场内 ETF 单股与股基混排集合输入并拦截范�
     expect(trialSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         mode: "security",
-        security: { market: "SZ", code: "159915" },
+        securities: [{ market: "SZ", code: "159915" }],
       }),
     ),
   );
@@ -857,7 +782,6 @@ it("语法速查按函数与字段分类检索并插入 DYNAINFO、FINANCE、ZTP
     archived: false,
   });
   vi.spyOn(api, "formulas").mockResolvedValue(page([etfDef]));
-  vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
   vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: KLINE_REQ });
@@ -905,7 +829,6 @@ it("校验通过但保存遇到引用冲突时撤销校验通过态、展示工�
   });
   vi.spyOn(api, "formulas").mockResolvedValue(page([def]));
   vi.spyOn(api, "formulaImpact").mockResolvedValue([]);
-  vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
   vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: KLINE_REQ });

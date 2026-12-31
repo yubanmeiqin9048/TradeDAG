@@ -159,7 +159,6 @@ def _capture_workbench_state(scene: Scene, directory: Path, *, formula_id: str, 
     return {
         "store_id": str(db.store_id),
         "formula": scene.call("GET", f"formulas/{formula_id}"),
-        "presets": scene.call("GET", f"formulas/{formula_id}/presets")["items"],
         "workflows": [
             (w["workflow_id"], w["name"], w["revision_id"], w["paused"], w["archived"])
             for w in scene.call("GET", "workflows")["items"]
@@ -227,16 +226,6 @@ def test_full_domain_persistence_lifecycle_empty_init_reopen_backup_and_restore(
                 "parameters": [{"name": "N", "kind": "number", "default": 5.0, "minimum": 0.0, "maximum": 100.0}],
                 "outputs": [],
                 "archived": False,
-            },
-        )
-        s.call(
-            "PUT",
-            "formulas/life_factor/presets/default_preset",
-            {
-                "preset_id": "default_preset",
-                "formula_id": "life_factor",
-                "name": "默认预设",
-                "parameters": {"N": 8.0},
             },
         )
 
@@ -337,7 +326,6 @@ def test_full_domain_persistence_lifecycle_empty_init_reopen_backup_and_restore(
         assert blocked_refresh["complete"] is False
 
         live_state = _capture_workbench_state(s, live_dir, formula_id="life_factor", order_id=order_id)
-        assert live_state["presets"]
         assert live_state["external_trades"]
         assert live_state["fills"]
         assert live_state["evidence"]

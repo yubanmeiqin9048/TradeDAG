@@ -63,11 +63,9 @@ BUILTIN_FORMULAS: tuple[Definition, ...] = (
     ),
     _formula(
         "builtin-open-auction",
-        "行情技术 · 开盘与竞价涨幅",
-        "{竞价涨幅使用 9:25 最终撮合价，开盘涨幅使用当日实际开盘价；均为相对昨收的比例（0.05 表示 5%）。}\n"
-        "竞价涨幅:竞价最终价/DYNAINFO(3)-1;\n"
-        "开盘涨幅:DYNAINFO(4)/DYNAINFO(3)-1;",
-        ("竞价涨幅", "开盘涨幅"),
+        "行情技术 · 开盘涨幅",
+        "{当日开盘价相对昨收的变化比例（0.05 表示 5%）。}\n开盘涨幅:DYNAINFO(4)/DYNAINFO(3)-1;",
+        ("开盘涨幅",),
     ),
     _formula(
         "builtin-exclude-board",
@@ -98,11 +96,11 @@ BUILTIN_FORMULAS: tuple[Definition, ...] = (
     _formula(
         "builtin-turnover-range",
         "行情技术 · 换手率与放量",
-        "{换手率为比例（0.05 表示 5%）；V 和 CAPITAL 单位手，竞价换手率按 9:25 竞价成交额与竞价最终价折算，"
+        "{换手率为比例（0.05 表示 5%）；V 和 CAPITAL 单位手，竞价换手率按 9:25 竞价成交额与当日开盘价折算，"
         "以当前流通股本统一计算，历史均值不是当时股本口径；"
         "放量倍数为末根对比此前 N 根均值，不含末根，同一当前流通股本口径下换手倍数等于成交量倍数。}\n"
         "实时换手:DYNAINFO(8)/CAPITAL;\n"
-        "竞价换手率:DYNAINFO(15)/(竞价最终价*CAPITAL*100);\n"
+        "竞价换手率:DYNAINFO(15)/(DYNAINFO(4)*CAPITAL*100);\n"
         "末根换手:V/CAPITAL;\n"
         "前期均值:REF(MA(V,N),1)/CAPITAL;\n"
         "放量倍数:V/REF(MA(V,N),1);",

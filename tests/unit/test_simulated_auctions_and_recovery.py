@@ -50,7 +50,7 @@ def _buy_node(
         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": shares, "unit": "shares"}},
         "rule": {
             "priority": priority,
-            "pricing": {"mode": "fixed", "price": price},
+            "pricing": {"mode": "value", "value": {"kind": "constant", "value": float(price), "unit": "yuan"}},
             "confirmation": confirmation,
             "opening_auction": opening_auction,
             "closing_auction": closing_auction,
@@ -76,7 +76,7 @@ def _sell_node(
         "sizing": {"mode": "all", "value": None},
         "rule": {
             "priority": priority,
-            "pricing": {"mode": "fixed", "price": price},
+            "pricing": {"mode": "value", "value": {"kind": "constant", "value": float(price), "unit": "yuan"}},
             "confirmation": confirmation,
             "opening_auction": opening_auction,
             "closing_auction": closing_auction,
@@ -369,6 +369,7 @@ def test_open_auction_boundaries_pre_submit_price_rules_and_continuous_carryover
 def test_auction_unit_volume_sharing_cross_unit_isolation_and_duplicate_suppression(tmp_path: Path) -> None:
     from typing import cast
 
+    from tradedag.formula.models import ConstantValue
     from tradedag.kernel.types import PositionKey
     from tradedag.market.models import MarketUpdate
     from tradedag.trading.execution.service import WorkbenchExecution
@@ -402,7 +403,7 @@ def test_auction_unit_volume_sharing_cross_unit_isolation_and_duplicate_suppress
                 shares=shares,
                 estimated_fee=ledger.cumulative_fee(fee_rule, "buy", Decimal("10.20") * shares, MORNING_STOCK),
                 fee_rule=fee_rule,
-                rule=TradeRule(1, Pricing("fixed", price=Decimal("10.20")), opening_auction=True),
+                rule=TradeRule(1, Pricing("value", value=ConstantValue(10.20, "yuan")), opening_auction=True),
                 input_ids=(),
                 generated_at=now,
                 deadline=_at(DAY1, 9, 25, 0),

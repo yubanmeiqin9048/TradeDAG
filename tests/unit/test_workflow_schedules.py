@@ -111,7 +111,7 @@ def test_next_slot_reports_calendar_unknown_reason() -> None:
 def test_entry_control_has_no_second_layer_workflow_pause_and_aggregates_run_state(workflow_setup) -> None:
     service, uow, sources, _market, _formulas, _ledger, _execution, clock = workflow_setup
     sources.candidates.side_effect = lambda p, s, d, _dl: SourceResult(
-        p, s, d, "ready", (), clock.now(), snapshot_id="s1"
+        p, s, d, "complete", (), clock.now(), snapshot_id="s1"
     )
 
     w = service.create("单层入口控制")
@@ -192,7 +192,7 @@ def test_persistent_permissions_across_four_combinations_edits_day_cross_pause_a
             "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": shares, "unit": "shares"}},
             "rule": {
                 "priority": 1,
-                "pricing": {"mode": "fixed", "price": price},
+                "pricing": {"mode": "value", "value": {"kind": "constant", "value": float(price), "unit": "yuan"}},
                 "confirmation": confirmation,
                 "opening_auction": False,
                 "closing_auction": False,
@@ -422,7 +422,7 @@ def test_effective_deadline_reason_and_window_end_does_not_truncate_admitted_run
             "rule": {
                 "priority": 0,
                 "confirmation": "manual",
-                "pricing": {"mode": "fixed", "price": "10"},
+                "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
                 "pre_submit": True,
             },
         }
@@ -541,12 +541,11 @@ def test_effective_deadline_reason_and_window_end_does_not_truncate_admitted_run
 
 
 def test_copy_rewrites_event_trigger_direct_data_edges(workflow_setup) -> None:
+    from tradedag.formula.models import ConstantValue, FieldRefValue
     from tradedag.workflow.models import (
         CompareCondition,
         Comparison,
         ConditionGroup,
-        ConstantOperand,
-        FieldOperand,
         OrderEventSchedule,
         RouteNode,
         RouteRule,
@@ -559,7 +558,7 @@ def test_copy_rewrites_event_trigger_direct_data_edges(workflow_setup) -> None:
         "现价过滤",
         ConditionGroup(
             "all",
-            (CompareCondition(FieldOperand("market", "last"), Comparison("gt", ConstantOperand(1))),),
+            (CompareCondition(FieldRefValue("market", "last"), Comparison("gt", ConstantValue(1))),),
         ),
     )
     graph = Graph(
@@ -592,7 +591,7 @@ def test_copy_rewrites_event_trigger_direct_data_edges(workflow_setup) -> None:
 def test_idle_tick_and_dispatch_do_not_open_write_transaction(workflow_setup, monkeypatch) -> None:
     service, uow, sources, _market, _formulas, _ledger, _execution, clock = workflow_setup
     sources.candidates.side_effect = lambda p, s, d, _dl: SourceResult(
-        p, s, d, "ready", (), clock.now(), snapshot_id="s1"
+        p, s, d, "complete", (), clock.now(), snapshot_id="s1"
     )
 
     wf = service.create("空闲调度不写库")

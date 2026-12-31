@@ -13,8 +13,7 @@ import { shiftOpen } from "./shared";
 import type { NodeConfigOf, NodeDescriptor, NodeInspectorProps } from "./types";
 
 const METHOD_HINT = {
-  single: "按单个依据和方向排序，生成从 1 开始的连续名次",
-  lexicographic: "同值再比：先比第一项，相同再比下一项；只产生名次，没有综合分",
+  lexicographic: "逐项排序：单项直接给出排序值与名次；多项时先比第一项，相同再比下一项",
   weighted: "加权评分：当前集合内各项归一化后按权重求和得到综合分",
 } as const;
 
@@ -49,8 +48,8 @@ function SortInspector({ config: c, onChange, catalog, editorContext }: NodeInsp
     });
   };
   const weighted = c.method === "weighted";
-  const single = c.method === "single" && c.terms.length <= 1;
-  const showMethodSelector = c.terms.length >= 2 || c.method !== "single";
+  const singleTerm = c.terms.length <= 1 && !weighted;
+  const showMethodSelector = c.terms.length >= 2 || weighted;
   const [open, setOpen] = useState<number | null>(c.terms.length === 1 ? 0 : null);
   const dirSign = (d: SortTerm["direction"]) => (d === "descending" ? "↓" : "↑");
 
@@ -63,7 +62,7 @@ function SortInspector({ config: c, onChange, catalog, editorContext }: NodeInsp
               label="排序方式"
               value={c.method === "weighted" ? "weighted" : "lexicographic"}
               options={[
-                ["lexicographic", "同值再比"],
+                ["lexicographic", "逐项排序"],
                 ["weighted", "加权评分"],
               ]}
               onChange={(method) => {
@@ -88,13 +87,13 @@ function SortInspector({ config: c, onChange, catalog, editorContext }: NodeInsp
             <Item
               key={i}
               index={i}
-              title={single ? "排序依据" : `排序项 ${i + 1}`}
+              title={singleTerm ? "排序依据" : `排序项 ${i + 1}`}
               summary={`${dirSign(t.direction)} ${summaryLabel}${weighted ? ` × ${t.weight}` : ""}`}
-              open={single || open === i}
-              onToggle={() => !single && setOpen(open === i ? null : i)}
+              open={singleTerm || open === i}
+              onToggle={() => !singleTerm && setOpen(open === i ? null : i)}
               removeLabel="删除排序项"
-              onMoveUp={!single && i > 0 ? () => move(i, i - 1) : undefined}
-              onMoveDown={!single && i < c.terms.length - 1 ? () => move(i, i + 1) : undefined}
+              onMoveUp={!singleTerm && i > 0 ? () => move(i, i - 1) : undefined}
+              onMoveDown={!singleTerm && i < c.terms.length - 1 ? () => move(i, i + 1) : undefined}
               onRemove={
                 c.terms.length > 1
                   ? () => {
@@ -102,7 +101,7 @@ function SortInspector({ config: c, onChange, catalog, editorContext }: NodeInsp
                       const nextTerms = c.terms.filter((_, j) => j !== i);
                       onChange({
                         ...c,
-                        method: nextTerms.length <= 1 ? "single" : c.method,
+                        method: nextTerms.length <= 1 ? "lexicographic" : c.method,
                         terms: nextTerms.length <= 1 ? nextTerms.map((x) => ({ ...x, weight: 1 })) : nextTerms,
                       });
                     }
@@ -115,8 +114,8 @@ function SortInspector({ config: c, onChange, catalog, editorContext }: NodeInsp
                 fields={fields}
                 allowSignal={false}
                 allowedKinds={["formula", "field", "expression"]}
-                ariaPrefix={single ? "排序依据" : `排序项 ${i + 1}`}
-                onAddFormulaOutputs={c.method !== "single" ? (outputs) => addForOutputs(i, outputs) : undefined}
+                ariaPrefix={singleTerm ? "排序依据" : `排序项 ${i + 1}`}
+                onAddFormulaOutputs={(outputs) => addForOutputs(i, outputs)}
                 addFormulaOutputsLabel="排序项"
                 onChange={(nextVal) => put(i, { ...t, value: nextVal })}
               />
@@ -151,10 +150,8 @@ function SortInspector({ config: c, onChange, catalog, editorContext }: NodeInsp
         <AddButton
           onClick={() => {
             setOpen(c.terms.length);
-            const nextMethod = c.method === "single" && c.terms.length >= 1 ? "lexicographic" : c.method;
             onChange({
               ...c,
-              method: nextMethod,
               terms: [...c.terms, { value: formulaOperand(), direction: "descending", weight: 1 }],
             });
           }}

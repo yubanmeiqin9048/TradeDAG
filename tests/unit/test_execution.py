@@ -26,11 +26,11 @@ from tradedag.trading.models import (
     Intent,
     Ledger,
     Order,
-    OrderEvidence,
     Plan,
     Position,
     ProjectedAccountHolding,
     Reservation,
+    TerminalOrderEvidence,
     TradingEnvironment,
     Unit,
     UnitConfig,
@@ -241,16 +241,20 @@ class Terminal:
 
     def send(
         self, order_id: str, plan: Plan, deadline: datetime, *, hooks: TerminalDispatchHooks | None = None
-    ) -> OrderEvidence:
+    ) -> TerminalOrderEvidence:
         del hooks
         self.sent.append(order_id)
         raise TimeoutError
 
-    def query(self, order: Order, deadline: datetime, *, hooks: TerminalDispatchHooks | None = None) -> OrderEvidence:
+    def query(
+        self, order: Order, deadline: datetime, *, hooks: TerminalDispatchHooks | None = None
+    ) -> TerminalOrderEvidence:
         del hooks
         raise TimeoutError
 
-    def cancel(self, order: Order, deadline: datetime, *, hooks: TerminalDispatchHooks | None = None) -> OrderEvidence:
+    def cancel(
+        self, order: Order, deadline: datetime, *, hooks: TerminalDispatchHooks | None = None
+    ) -> TerminalOrderEvidence:
         del hooks
         raise TimeoutError
 
@@ -306,7 +310,7 @@ class Scene:
             PositionKey("u", Security("SH", code)),
             side,
             sizing,
-            rule or TradeRule(priority, Pricing("ask", 1)),
+            rule or TradeRule(priority, Pricing("counterparty", 1)),
             self.clock.at + timedelta(minutes=3),
         )
 
@@ -318,7 +322,9 @@ def scene() -> Scene:
 
 def test_batch_selects_higher_priority_and_allocates_including_fees(scene):
     first = scene.intent("600001", "main", 1, shares=2900)
-    lower = scene.intent("600001", "other", 2, TradeRule(2, Pricing("fixed", price=D(9)), "auto"), shares=2900)
+    lower = scene.intent(
+        "600001", "other", 2, TradeRule(2, Pricing("value", value=ConstantValue(9.0, "yuan")), "auto"), shares=2900
+    )
     second = scene.intent("600002", "next", 1, shares=2900)
     batch = Batch("batch", "graph", "run", (lower, second, first))
     a, b = scene.execution.plan_batch(batch)
@@ -382,7 +388,7 @@ def test_atomic_late_fills_after_cancel_total_and_replay(scene):
     now = scene.clock.at
     a = Fill("a", o.order_id, "007", now.date(), 100, D(990))
     b = replace(a, fill_id="b", amount=D(1000))
-    cancelled = OrderEvidence(
+    cancelled = TerminalOrderEvidence(
         "e1", o.order_id, "007", now, now.date(), "柜台成交和撤余凭证", "remainder_cancelled", 200, p.shares - 200, (a,)
     )
     scene.books.fail_fill = True

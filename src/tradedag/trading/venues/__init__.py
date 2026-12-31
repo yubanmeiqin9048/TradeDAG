@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
-from tradedag.trading.models import Order, OrderEvidence, Plan
+from tradedag.trading.models import Order, Plan, TerminalOrderEvidence
 
 
 @dataclass(frozen=True)
@@ -33,7 +33,7 @@ class DispatchOutcome:
     单次场所发单或撤单执行后的结构化返回结果。
     """
 
-    evidence: OrderEvidence
+    evidence: TerminalOrderEvidence
     dispatched: bool = True
 
 
@@ -49,7 +49,7 @@ class ExecutionVenue(Protocol):
         deadline: datetime,
         *,
         hooks: TerminalDispatchHooks | None = None,
-    ) -> OrderEvidence:
+    ) -> TerminalOrderEvidence:
         """
         向执行场所提交固定计划并返回结构化原单证据。
         """
@@ -61,7 +61,7 @@ class ExecutionVenue(Protocol):
         deadline: datetime,
         *,
         hooks: TerminalDispatchHooks | None = None,
-    ) -> OrderEvidence:
+    ) -> TerminalOrderEvidence:
         """
         按原单身份向执行场所查询最新委托及成交证据。
         """
@@ -73,7 +73,7 @@ class ExecutionVenue(Protocol):
         deadline: datetime,
         *,
         hooks: TerminalDispatchHooks | None = None,
-    ) -> OrderEvidence:
+    ) -> TerminalOrderEvidence:
         """
         向执行场所发起单次撤单请求并返回结构化证据。
         """

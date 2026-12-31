@@ -171,7 +171,7 @@ it("交易节点在抬头右侧直接区分人工确认与自动确认，且不�
           sizing: { mode: "fixed_shares", value: { kind: "constant", value: 200, unit: "shares" }, direction: "both", min_delta_unit: "amount", scale_with_position_limit: true, reserve_for_remaining_quota: false },
           rule: {
             priority: 0,
-            pricing: { mode: "counterparty", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+            pricing: { mode: "counterparty", rank: 1, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
             confirmation: "manual",
             shortage_policy: "best_effort",
             opening_auction: false,
@@ -194,7 +194,7 @@ it("交易节点在抬头右侧直接区分人工确认与自动确认，且不�
           sizing: { mode: "all", value: null, direction: "both", min_delta_unit: "amount", scale_with_position_limit: true, reserve_for_remaining_quota: false },
           rule: {
             priority: 0,
-            pricing: { mode: "counterparty", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+            pricing: { mode: "counterparty", rank: 1, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
             confirmation: "auto",
             shortage_policy: "best_effort",
             opening_auction: false,

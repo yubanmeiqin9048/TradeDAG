@@ -2,13 +2,13 @@ import { History, Play, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import type {
-  BacktestApproximations,
   BacktestFineFallback,
   BacktestMatchingMode,
   BacktestSlippageMode,
   BacktestUnitOverride,
   CanvasReplayRequest,
   FeeRule,
+  HistoricalApproximations,
   Unit,
 } from "@/shared/api/resources";
 import { useBacktestDates } from "@/shared/hooks/use-backtest-dates";
@@ -108,7 +108,7 @@ export function extractReferencedUnitIds(graph: Graph): string[] {
       collectValueSpecUnitIds(cfg.value, out);
     } else if (cfg.kind === "trade") {
       if (cfg.unit_scope === "fixed") addIds(cfg.unit_ids);
-      collectValueSpecUnitIds(cfg.rule.pricing.value, out);
+      collectValueSpecUnitIds(cfg.rule.pricing?.value, out);
       collectValueSpecUnitIds(cfg.sizing.value, out);
       collectValueSpecUnitIds(cfg.sizing.min_delta, out);
     } else if (cfg.kind === "route") {
@@ -118,14 +118,7 @@ export function extractReferencedUnitIds(graph: Graph): string[] {
       }
     } else if (cfg.kind === "compute") {
       for (const item of cfg.fields) {
-        if (item.kind === "field") {
-          collectValueSpecUnitIds(item.value, out);
-        } else {
-          for (const param of Object.values(item.use.parameters ?? {})) {
-            collectValueSpecUnitIds(param, out);
-          }
-          collectValueSpecUnitIds(item.fallback, out);
-        }
+        collectValueSpecUnitIds(item.value, out);
       }
     } else if (cfg.kind === "sort") {
       for (const term of cfg.terms) {
@@ -216,7 +209,7 @@ export function ReplayControl({
   const [slippageDirty, setSlippageDirty] = useState(false);
   const [volCapPct, setVolCapPct] = useState("25");
 
-  const [approximations, setApproximations] = useState<BacktestApproximations>({
+  const [approximations, setApproximations] = useState<HistoricalApproximations>({
     book_pricing: true,
     static_facts: false,
     non_pit_sources: false,

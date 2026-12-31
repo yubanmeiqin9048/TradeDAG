@@ -96,7 +96,7 @@ def _make_intent(
     sequence: int = 1,
     batch_size: int | None = None,
 ) -> Intent:
-    resolved_rule = rule or TradeRule(0, Pricing("ask" if action != "sell" else "bid", 1))
+    resolved_rule = rule or TradeRule(0, Pricing("counterparty", 1))
     return Intent(
         f"{node_id}-{unit_id}-{code}-{sequence}",
         f"res-{node_id}",
@@ -443,7 +443,7 @@ def test_planner_zero_limit_blocks_buys_quote_free_and_allows_sells_and_rebalanc
         "n_reb",
         action="rebalance",
         sizing=TradeSizing("target_weight_pct", ConstantValue(0.5, "percent"), scale_with_position_limit=True),
-        rule=TradeRule(0, Pricing("bid", 1)),
+        rule=TradeRule(0, Pricing("counterparty", 1)),
         sequence=1,
     )
     reb_plans = execution.plan_batch(Batch("b-zero-reb", "w", "r2", (reb_down,)))

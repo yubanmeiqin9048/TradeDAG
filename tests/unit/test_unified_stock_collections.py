@@ -110,7 +110,7 @@ def test_merge_three_sources_exclude_holdings_and_reuse_snapshot_across_reopen(t
         unit_sim = _sim_unit(s, "模拟乙", "20000")
         _seed_sim_holding(s, unit_sim, "000002", 400, Decimal("9.50"), date(2026, 11, 18))
 
-        node_types = {item["kind"]: item for item in s.call("GET", "node-types")}
+        node_types = {item["kind"]: item for item in s.call("GET", "field-catalog")["node_types"]}
         assert "strategy_hits" not in node_types
         assert "securities" in node_types
         assert [p["port_id"] for p in node_types["securities"]["ports"]] == ["start", "out"]
@@ -169,7 +169,7 @@ def test_merge_three_sources_exclude_holdings_and_reuse_snapshot_across_reopen(t
                     "sort",
                     {
                         "kind": "sort",
-                        "method": "single",
+                        "method": "lexicographic",
                         "terms": [
                             {
                                 "value": {"kind": "formula", "use": price_use, "output": "价"},
@@ -187,7 +187,7 @@ def test_merge_three_sources_exclude_holdings_and_reuse_snapshot_across_reopen(t
                     "idle_sort",
                     {
                         "kind": "sort",
-                        "method": "single",
+                        "method": "lexicographic",
                         "terms": [
                             {
                                 "value": {"kind": "formula", "use": price_use, "output": "价"},
@@ -344,7 +344,7 @@ def test_securities_multi_branch_holdings_dedup_and_upstream_public_failure_isol
                         "sizing": {"mode": "all", "value": None},
                         "rule": {
                             "priority": 1,
-                            "pricing": {"mode": "fixed", "price": "10"},
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
                             "confirmation": "manual",
                             "opening_auction": False,
                             "closing_auction": False,
@@ -386,7 +386,7 @@ def test_securities_multi_branch_holdings_dedup_and_upstream_public_failure_isol
                     "ok_sort",
                     {
                         "kind": "sort",
-                        "method": "single",
+                        "method": "lexicographic",
                         "terms": [
                             {
                                 "value": {"kind": "formula", "use": price_use, "output": "价"},

@@ -69,7 +69,6 @@ def evaluate_event_trigger(
                 Member(
                     wm.security,
                     wm.source_ids,
-                    {},
                     (),
                     wm.entry_score,
                     wm.entry_rank,
@@ -108,7 +107,6 @@ def evaluate_event_trigger(
             Member(
                 order_event.security,
                 (),
-                {},
                 (),
                 None,
                 None,
@@ -144,7 +142,7 @@ def evaluate_securities(
     """
     evidence.add(Stamp(identity(), now, None, day, "workflow.securities"))
     return tuple(
-        Member(sec, (), {}, (), None, None, None, None).with_name(sec.name or market.cached_name(sec))
+        Member(sec, (), (), None, None, None, None).with_name(sec.name or market.cached_name(sec))
         for sec in sorted(config.securities, key=order_key)
     )
 
@@ -166,7 +164,6 @@ def evaluate_watchlist(
         Member(
             wm.security,
             wm.source_ids,
-            {},
             (),
             None,
             None,
@@ -196,7 +193,7 @@ def evaluate_source(
     unique_members = tuple(sorted(set(data.members), key=order_key))
     source_snapshots[source_ref] = frozenset(unique_members)
     return tuple(
-        Member(sec, (source_ref,), {}, (), None, None, None, None, strategy_hit_count=1).with_name(
+        Member(sec, (source_ref,), (), None, None, None, None, strategy_hit_count=1).with_name(
             sec.name or market.cached_name(sec)
         )
         for sec in unique_members
@@ -227,7 +224,6 @@ def evaluate_positions(
         Member(
             replace(sec, name=names.get(sec)),
             (),
-            {},
             (),
             None,
             None,
@@ -281,7 +277,6 @@ def evaluate_open_orders(
         Member(
             replace(sec, name=order_names.get(sec)),
             (),
-            {},
             (),
             None,
             None,

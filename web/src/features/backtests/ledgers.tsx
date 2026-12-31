@@ -34,7 +34,8 @@ import {
   formatPrice,
   roundDecimal,
   shares,
-  signedPercent,
+  signedRatioPercent,
+  unsignedRatioPercent,
   yuan,
 } from "@/shared/lib/format";
 import { isEtfSecurity } from "@/features/workflow-editor/lib/graph";
@@ -564,10 +565,10 @@ export function BacktestLedgersCard({
                               pnlToneClass(pos.unrealized_pnl, "text-muted-foreground"),
                             )}
                           >
-                            {signedYuan(pos.unrealized_pnl)}（{signedPercent(pos.return_pct)}）
+                            {signedYuan(pos.unrealized_pnl)}（{signedRatioPercent(pos.return_rate)}）
                           </td>
                           <td className="px-3 py-2 text-right font-mono text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-                            {roundDecimal(pos.weight_pct, 2)}%
+                            {unsignedRatioPercent(pos.weight, 2)}
                           </td>
                           <td className="px-4 py-2 text-right font-mono text-xs whitespace-nowrap text-muted-foreground tabular-nums">
                             {pos.held_days} 日

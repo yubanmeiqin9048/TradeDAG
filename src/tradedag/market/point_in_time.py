@@ -1003,7 +1003,7 @@ class PointInTimeMarketData:
                 last=None,
                 open=None,
                 previous_close=previous_close,
-                change_pct=None,
+                change_rate=None,
                 bids=(),
                 asks=(),
                 book_stamp=None,
@@ -1031,6 +1031,26 @@ class PointInTimeMarketData:
             if day_facts is not None and day_facts.opening_auction_unmatched_shares is not None
             else None
         )
+        if is_index_security(security):
+            auction_unmatched_amount: Decimal | None = None
+        elif (
+            day_facts is not None
+            and day_facts.opening_auction_unmatched_amount is not None
+            and day_facts.opening_auction_unmatched_amount.is_finite()
+        ):
+            auction_unmatched_amount = day_facts.opening_auction_unmatched_amount
+        elif day_facts is not None and day_facts.opening_auction_unmatched_shares == 0:
+            auction_unmatched_amount = Decimal(0)
+        elif (
+            auction_price is not None
+            and day_facts is not None
+            and day_facts.opening_auction_unmatched_shares is not None
+        ):
+            auction_unmatched_amount = (auction_price * Decimal(day_facts.opening_auction_unmatched_shares)).quantize(
+                _CENT, rounding=ROUND_HALF_UP
+            )
+        else:
+            auction_unmatched_amount = None
         auction_unmatched_ratio = (
             auction_unmatched_shares / Decimal(auction_shares)
             if auction_unmatched_shares is not None
@@ -1080,8 +1100,8 @@ class PointInTimeMarketData:
             volume_shares = None
             amount = None
 
-        change_pct = (
-            (last_px / previous_close - Decimal(1)) * Decimal(100)
+        change_rate = (
+            last_px / previous_close - Decimal(1)
             if last_px is not None and previous_close is not None and previous_close > 0
             else None
         )
@@ -1103,7 +1123,7 @@ class PointInTimeMarketData:
             last=last_px,
             open=open_px,
             previous_close=previous_close,
-            change_pct=change_pct,
+            change_rate=change_rate,
             bids=(),
             asks=(),
             book_stamp=None,
@@ -1112,12 +1132,11 @@ class PointInTimeMarketData:
             amount=amount,
             low=low_px,
             problems=(),
-            auction_price=auction_price,
             auction_amount=auction_amount,
             main_net_inflow=main_net_inflow,
             flow_stamp=flow_stamp,
             iopv=None,
-            auction_unmatched_shares=auction_unmatched_shares,
+            auction_unmatched_amount=auction_unmatched_amount,
             auction_unmatched_ratio=auction_unmatched_ratio,
         )
 
@@ -2607,7 +2626,7 @@ class PointInTimeSources:
         result = self._backend.candidates_at(plugin_id, strategy_id, trading_date, as_of, real_dl, ephemeral)
         if strategy is not None and not strategy.point_in_time:
             self._usage.record_non_pit_sources()
-            if result.status == "ready" and result.members:
+            if result.status == "complete" and result.members:
                 cache_key = (
                     (plugin_id, strategy_id, trading_date, result.snapshot_id)
                     if result.snapshot_id is not None

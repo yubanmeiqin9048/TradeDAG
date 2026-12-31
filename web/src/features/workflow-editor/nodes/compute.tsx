@@ -6,15 +6,7 @@ import type { AnyNodeConfigOf, NodeDescriptor, NodeInspectorProps } from "./type
 function computedFieldNames(c: AnyNodeConfigOf<"compute">): string[] {
   const names: string[] = [];
   for (const item of c.fields) {
-    if (item.kind === "field") {
-      if (item.name.trim()) names.push(item.name.trim());
-    } else {
-      const aliases = item.aliases ?? {};
-      const outs = item.use.outputs.length
-        ? item.use.outputs.map((o) => aliases[o]?.trim() || o)
-        : ["信号"];
-      names.push(...outs);
-    }
+    if (item.name.trim()) names.push(item.name.trim());
   }
   return names;
 }

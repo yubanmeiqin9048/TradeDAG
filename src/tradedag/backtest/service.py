@@ -36,7 +36,6 @@ from tradedag.backtest.metrics import (
     parse_benchmark_security,
 )
 from tradedag.backtest.models import (
-    BacktestApproximations,
     BacktestAssumptionsSummary,
     BacktestComparisonResponse,
     BacktestConfigPreview,
@@ -86,7 +85,7 @@ from tradedag.backtest.runner import (
 from tradedag.formula.models import Formulas, FormulaSnapshot
 from tradedag.kernel.calendar import XshgCalendar
 from tradedag.kernel.errors import UntrustedBoundary, UntrustedFailure
-from tradedag.kernel.types import ChangeTopic, Page, SortOrder
+from tradedag.kernel.types import ChangeTopic, HistoricalApproximations, Page, SortOrder
 from tradedag.market.historical_cache import HistoricalMarketCache
 from tradedag.market.point_in_time import PointInTimeSourceBackend
 from tradedag.platform.logging import logger
@@ -487,7 +486,7 @@ class BacktestService:
         unit_overrides: Mapping[str, BacktestUnitOverride] | None = None,
         manual_schedules: Mapping[str, Sequence[str]] | None = None,
         matching: BacktestMatchingConfig | None = None,
-        approximations: BacktestApproximations | None = None,
+        approximations: HistoricalApproximations | None = None,
         retain_all_node_traces: bool = False,
     ) -> BacktestReportSummary:
         """

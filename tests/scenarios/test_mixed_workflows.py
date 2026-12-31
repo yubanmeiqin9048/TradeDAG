@@ -14,6 +14,7 @@ from tradedag_sdk.types import PositionKey
 
 from tests.support.scenes import Scene, source
 from tests.support.terminal_fake import position_fact
+from tradedag.formula.models import ConstantValue
 from tradedag.trading.models import FeeRule, Fill, Plan, Pricing, TradeRule
 
 
@@ -40,7 +41,7 @@ def buy_node(
         "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": shares, "unit": "shares"}},
         "rule": {
             "priority": priority,
-            "pricing": {"mode": "fixed", "price": price},
+            "pricing": {"mode": "value", "value": {"kind": "constant", "value": float(price), "unit": "yuan"}},
             "confirmation": confirmation,
             "opening_auction": False,
             "closing_auction": False,
@@ -58,7 +59,7 @@ def sell_node(*, confirmation: str = "manual", priority: int = 1, price: str = "
         "sizing": {"mode": "all", "value": None},
         "rule": {
             "priority": priority,
-            "pricing": {"mode": "fixed", "price": price},
+            "pricing": {"mode": "value", "value": {"kind": "constant", "value": float(price), "unit": "yuan"}},
             "confirmation": confirmation,
             "opening_auction": False,
             "closing_auction": False,
@@ -274,7 +275,7 @@ def _seed_sim_holding(
         shares=shares,
         estimated_fee=fee,
         fee_rule=fee_rule,
-        rule=TradeRule(1, Pricing("fixed", price=price)),
+        rule=TradeRule(1, Pricing("value", value=ConstantValue(float(price), "yuan"))),
         input_ids=(),
         generated_at=datetime.combine(bought, datetime.min.time(), BEIJING),
         deadline=datetime.combine(bought, datetime.max.time(), BEIJING),
@@ -528,7 +529,7 @@ def test_mixed_positions_preserve_unit_identity_and_opposite_side_scopes(tmp_pat
                     "enabled": True,
                     "config": {
                         "kind": "sort",
-                        "method": "single",
+                        "method": "lexicographic",
                         "terms": [
                             {
                                 "value": {"kind": "formula", "use": price_formula, "output": "值"},

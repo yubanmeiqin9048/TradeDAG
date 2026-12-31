@@ -15,7 +15,7 @@ from tradedag.trading.coordinator import TradingCoordinator
 from tradedag.trading.execution._sql import ExecutionStore
 from tradedag.trading.execution.service import WorkbenchExecution, create_execution_origin_store
 from tradedag.trading.ledger import WorkbenchLedger
-from tradedag.trading.models import Allocation, Batch, FeeRule, Fill, OrderEvidence, UnitConfig
+from tradedag.trading.models import Allocation, Batch, FeeRule, Fill, TerminalOrderEvidence, UnitConfig
 from tradedag.trading.venues.terminal import TerminalSession, WorkbenchTerminal
 
 
@@ -257,7 +257,7 @@ def test_same_broker_fill_is_booked_once(original, manual_first):
     occurred_at = now - timedelta(seconds=30)
     control.fills = (replace(control.fills[-1], occurred_at=occurred_at),)
     oid = order.order_id
-    proof = OrderEvidence(
+    proof = TerminalOrderEvidence(
         "manual",
         oid,
         "0007",
@@ -296,7 +296,9 @@ def test_invalid_fill_time_rejected_before_booking(original, invalid_time):
         "after_observation": now + timedelta(seconds=1),
     }[invalid_time]
     fill = Fill("F1", order.order_id, "0007", now.date(), 100, D(995), occurred_at=occurred_at)
-    proof = OrderEvidence("manual", order.order_id, "0007", now, now.date(), "柜台", "accepted", 100, None, (fill,))
+    proof = TerminalOrderEvidence(
+        "manual", order.order_id, "0007", now, now.date(), "柜台", "accepted", 100, None, (fill,)
+    )
     with pytest.raises(Rejected, match="成交时刻"):
         execution.reconcile_order(order.order_id, proof)
     with scene.db.read() as tx:
@@ -308,7 +310,9 @@ def test_conflicting_known_fill_times_do_not_replace_booked_fact(original):
     scene, _, _, _, execution, order, _ = original
     now = scene.clock.now()
     fill = Fill("F1", order.order_id, "0007", now.date(), 100, D(995), occurred_at=now)
-    proof = OrderEvidence("first", order.order_id, "0007", now, now.date(), "柜台", "accepted", 100, None, (fill,))
+    proof = TerminalOrderEvidence(
+        "first", order.order_id, "0007", now, now.date(), "柜台", "accepted", 100, None, (fill,)
+    )
     execution.reconcile_order(order.order_id, proof)
     conflict = replace(fill, occurred_at=now - timedelta(seconds=1))
     with pytest.raises(Rejected, match="同一成交身份"):
@@ -323,7 +327,7 @@ def test_inconsistent_partial_amount_preserves_cash_and_reservation(original, ma
     scene, control, ledger, _account, ex, order, unit = original
     oid, now = order.order_id, scene.clock.now()
     if manual:
-        proof = OrderEvidence(
+        proof = TerminalOrderEvidence(
             "manual",
             oid,
             "0007",
@@ -413,7 +417,7 @@ def test_account_boundary_rejects_inconsistent_plugin_facts(original, monkeypatc
 def test_cancelled_remainder_uses_final_quantity_money_and_deduplicated_details(original):
     scene, _, ledger, _account, ex, order, unit = original
     oid, now = order.order_id, scene.clock.now()
-    report = OrderEvidence("early", oid, "0007", now, now.date(), "历史累计", "accepted", 20, None, (), D(180))
+    report = TerminalOrderEvidence("early", oid, "0007", now, now.date(), "历史累计", "accepted", 20, None, (), D(180))
     ex.reconcile_order(oid, report)
     ex.reconcile_order(oid, replace(report, evidence_id="gross", cumulative_shares=150, cumulative_amount=D(1400)))
     ex.reconcile_order(
@@ -447,7 +451,7 @@ def test_late_detail_cannot_close_order_against_known_cumulative_money(original)
     scene, _, ledger, _account, ex, order, unit = original
     oid, now = order.order_id, scene.clock.now()
     a = Fill("F1", oid, "0007", now.date(), 100, D(900))
-    cumulative = OrderEvidence(
+    cumulative = TerminalOrderEvidence(
         "first", oid, "0007", now, now.date(), "柜台累计及首笔", "accepted", 200, None, (a,), D(1900)
     )
     assert ex.reconcile_order(oid, cumulative).filled_shares == 100

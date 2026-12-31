@@ -20,8 +20,6 @@ from tradedag.workflow.models import (
     REBALANCE_SIZING_MODES,
     SELL_SIZING_MODES,
     CancelNode,
-    ComputedField,
-    ComputedFormulaOutputs,
     ComputedValue,
     ComputeNode,
     ConditionGroup,
@@ -78,24 +76,9 @@ DEFAULT_EXPRESSION_INPUT_SPEC = InputSpec("day", "none", False, 120)
 MEMBER_EVAL_ERROR_CODES: frozenset[str] = frozenset(
     {"missing_input", "history_short", "warmup_short", "division_by_zero", "overflow"}
 )
-LIVE_QUOTE_FIELDS: frozenset[str] = frozenset(
-    {"last", "change_pct", "high", "low", "volume_shares", "amount", "iopv", "premium_rate"}
-)
+LIVE_QUOTE_FIELDS: frozenset[str] = frozenset({"last", "change_rate", "high", "low", "amount", "iopv", "premium_rate"})
 
-_ALL_PRICING_MODES: tuple[PricingMode, ...] = (
-    "counterparty",
-    "same_side",
-    "bid",
-    "ask",
-    "last",
-    "fixed",
-    "previous_close",
-    "open",
-    "upper_limit",
-    "lower_limit",
-    "field",
-    "formula",
-)
+_ALL_PRICING_MODES: tuple[PricingMode, ...] = ("counterparty", "same_side", "value")
 _ALL_ACTIONS: tuple[TradeAction, ...] = ("buy", "sell", "rebalance")
 _ALL_SCHEDULE_MODES: tuple[Literal["manual", "daily", "interval", "watchlist_event", "order_event"], ...] = (
     "manual",
@@ -136,7 +119,6 @@ class FieldPrefetchSpec:
 
     quote_fields: tuple[str, ...] = ()
     fact_fields: tuple[str, ...] = ()
-    history_field: str | None = None
     needs_unit: bool = False
     needs_positions: bool = False
     needs_fills: bool = False
@@ -260,13 +242,9 @@ class FieldSpec:
     description: str = ""
     quote_field: str | None = None
     fact_field: str | None = None
-    history_field: str | None = None
     keywords: tuple[str, ...] = ()
     prefetch: FieldPrefetchSpec = FieldPrefetchSpec()
     evaluate: FieldEvaluator | None = None
-
-
-StaticFieldSpec = FieldSpec
 
 
 @dataclass(frozen=True)
@@ -681,17 +659,11 @@ def compute_node_emitted_fields(node: Node, *, limit: int | None = None) -> tupl
         return ()
     display_name = node.name.strip() or f"计算 {node.node_id[:6]}"
     items = cfg.fields if limit is None else cfg.fields[:limit]
-    emitted: list[ComputedFieldMeta] = []
-    for item in items:
-        if isinstance(item, ComputedField):
-            if item.name.strip():
-                emitted.append(ComputedFieldMeta(node.node_id, display_name, item.name.strip(), item.unit))
-        elif isinstance(item, ComputedFormulaOutputs):
-            for out_name in item.use.outputs:
-                target_name = item.aliases.get(out_name, out_name).strip()
-                if target_name:
-                    emitted.append(ComputedFieldMeta(node.node_id, display_name, target_name, "number"))
-    return tuple(emitted)
+    return tuple(
+        ComputedFieldMeta(node.node_id, display_name, item.name.strip(), item.unit)
+        for item in items
+        if item.name.strip()
+    )
 
 
 def deduplicate_computed_meta(items: tuple[ComputedFieldMeta, ...]) -> tuple[ComputedFieldMeta, ...]:
@@ -801,6 +773,7 @@ def node_output_capabilities(
             source_strategies=upstream.source_strategies,
         )
     if isinstance(cfg, SortNode):
+        active_terms = [t for t in cfg.terms if t.weight]
         return GraphCapabilities(
             has_source=upstream.has_source,
             has_units=upstream.has_units,
@@ -808,7 +781,7 @@ def node_output_capabilities(
             has_watchlist=upstream.has_watchlist,
             watchlist_ids=upstream.watchlist_ids,
             ranked=True,
-            scored=cfg.method != "lexicographic",
+            scored=cfg.method == "weighted" or (cfg.method == "lexicographic" and len(active_terms) == 1),
             has_order_event=upstream.has_order_event,
             computed_fields=upstream.computed_fields,
             holding_unit_ids=upstream.holding_unit_ids,
@@ -1001,9 +974,6 @@ def available_fields(
     return tuple(fields)
 
 
-collect_available_fields = available_fields
-
-
 def node_types_catalog() -> tuple[dict[str, Any], ...]:
     """
     导出 15 类原生工作流节点的分类、输入集合类型、默认端口契约及默认配置模板。
@@ -1028,7 +998,7 @@ def node_types_catalog() -> tuple[dict[str, Any], ...]:
         ),
         ("compute", "计算", "process", stocks, ComputeNode("compute", ())),
         ("set", "集合运算", "process", stocks, SetNode("set", "union")),
-        ("sort", "排序", "process", stocks, SortNode("sort", "single", ())),
+        ("sort", "排序", "process", stocks, SortNode("sort", "lexicographic", ())),
         ("take", "截取", "process", stocks, TakeNode("take", 5)),
         ("watchlist_write", "写入股票池", "action", stocks, WatchlistWriteNode("watchlist_write", "", "add")),
         ("trade", "交易", "action", stocks, default_trade_node("buy")),
@@ -1145,11 +1115,9 @@ __all__ = [
     "FieldResult",
     "FieldSpec",
     "GraphCapabilities",
-    "StaticFieldSpec",
     "WatchlistFieldMeta",
     "available_fields",
     "builtin_expression_tokens",
-    "collect_available_fields",
     "compute_node_emitted_fields",
     "deduplicate_computed_meta",
     "evaluate_field_ref",

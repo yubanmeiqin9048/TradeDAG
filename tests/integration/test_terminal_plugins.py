@@ -212,7 +212,7 @@ class _Scene:
             PositionKey("u", Security("SH", code)),
             side,
             sizing,
-            rule or TradeRule(priority, Pricing("ask", 1)),
+            rule or TradeRule(priority, Pricing("counterparty", 1)),
             self.clock.at + timedelta(minutes=3),
         )
 

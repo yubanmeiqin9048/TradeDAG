@@ -13,7 +13,6 @@ from tradedag_sdk import BookLevel, Quote, Security, Stamp
 from tests.support.scenes import Scene
 from tradedag.backtest._sql import StoredRoundPayload
 from tradedag.backtest.models import (
-    BacktestApproximations,
     BacktestDailyPosition,
     BacktestDividendRecord,
     BacktestMatchingConfig,
@@ -27,7 +26,8 @@ from tradedag.backtest.models import (
     ReplayRoundSummary,
 )
 from tradedag.backtest.runner import RecordedRoundTrace, port_members_from_round
-from tradedag.kernel.types import BEIJING, PositionKey
+from tradedag.formula.models import ConstantValue
+from tradedag.kernel.types import BEIJING, HistoricalApproximations, PositionKey
 from tradedag.platform.db import canonical_json
 from tradedag.platform.db.tx_runtime import write_conn
 from tradedag.trading.analytics.valuation import (
@@ -50,13 +50,13 @@ from tradedag.trading.models import (
     LedgerPosting,
     Lot,
     Order,
-    OrderEvidence,
     OverviewClosedTrade,
     OverviewDistributions,
     OverviewExecutionFunnel,
     Plan,
     Pricing,
     SimulatedMatch,
+    TerminalOrderEvidence,
     TradeRule,
     Unit,
     UnitConfig,
@@ -79,7 +79,6 @@ def _member(sec: Security) -> Member:
     return Member(
         subject=sec,
         source_ids=("s1",),
-        outputs={},
         evaluations=(),
         score=None,
         rank=None,
@@ -113,7 +112,7 @@ def _quote(sec: Security, last: Decimal, prev: Decimal = Decimal(10)) -> Quote:
         last=last,
         open=prev,
         previous_close=prev,
-        change_pct=(last - prev) * Decimal(100) / prev,
+        change_rate=(last - prev) / prev,
         bids=(BookLevel(1, last - Decimal("0.01"), Decimal(100)),),
         asks=(BookLevel(1, last + Decimal("0.01"), Decimal(100)),),
         book_stamp=stamp,
@@ -265,7 +264,7 @@ def _sample_overview_snapshot() -> tuple[OverviewLedgerSnapshot, dict[Security, 
                 proceeds=Decimal(1300),
                 fee=Decimal(0),
                 realized_pnl=Decimal(300),
-                return_pct=Decimal(30),
+                return_rate=Decimal("0.3"),
             ),
             board_key="sh_main",
             buy_filled_at=T0,
@@ -297,7 +296,7 @@ def _sample_overview_snapshot() -> tuple[OverviewLedgerSnapshot, dict[Security, 
                 proceeds=Decimal(900),
                 fee=Decimal(0),
                 realized_pnl=Decimal(-100),
-                return_pct=Decimal(-10),
+                return_rate=Decimal("-0.1"),
             ),
             board_key="sz_main",
             buy_filled_at=T0,
@@ -329,7 +328,7 @@ def _sample_overview_snapshot() -> tuple[OverviewLedgerSnapshot, dict[Security, 
                 proceeds=Decimal(0),
                 fee=Decimal(0),
                 realized_pnl=Decimal(0),
-                return_pct=None,
+                return_rate=None,
             ),
             board_key="chinext",
             buy_filled_at=T0,
@@ -364,10 +363,10 @@ def _sample_overview_snapshot() -> tuple[OverviewLedgerSnapshot, dict[Security, 
         needed_securities=(SEC_A, SEC_B, SEC_C),
         capital_base=Decimal(100000),
         equity_curve=(),
-        max_drawdown=Decimal(0),
-        max_drawdown_pct=None,
+        max_drawdown_amount=Decimal(0),
+        max_drawdown=None,
         max_drawdown_days=0,
-        current_drawdown=Decimal(0),
+        current_drawdown_amount=Decimal(0),
         distributions=OverviewDistributions(
             return_buckets=(),
             holding_days_buckets=(),
@@ -389,7 +388,7 @@ def _sample_overview_snapshot() -> tuple[OverviewLedgerSnapshot, dict[Security, 
             partial_cancelled_order_count=0,
             rejected_order_count=0,
             open_order_count=0,
-            fill_rate_pct=None,
+            fill_rate=None,
             avg_slippage_bps=None,
             buy_slippage_bps=None,
             sell_slippage_bps=None,
@@ -410,7 +409,7 @@ def _sample_overview_snapshot() -> tuple[OverviewLedgerSnapshot, dict[Security, 
 def test_overview_sorting_and_nulls_last() -> None:
     snap, quotes = _sample_overview_snapshot()
 
-    for key in ("market_value", "unrealized_pnl", "unrealized_pct", "today_pnl"):
+    for key in ("market_value", "unrealized_pnl", "unrealized_return", "today_pnl"):
         desc, _ = query_overview_positions(snap, quotes, None, None, sort=key, order="desc")
         asc, _ = query_overview_positions(snap, quotes, None, None, sort=key, order="asc")
         assert [p.security.code for p in desc] == ["600001", "000001", "300001"]
@@ -426,7 +425,7 @@ def test_overview_sorting_and_nulls_last() -> None:
     assert [b.fill_id for b in buys_d_desc] == ["fb3", "fb2", "fb1"]
     assert [b.fill_id for b in buys_d_asc] == ["fb1", "fb2", "fb3"]
 
-    for bkey in ("pnl", "pct"):
+    for bkey in ("pnl", "return_rate"):
         b_desc, _ = query_overview_buys(snap, quotes, None, None, sort=bkey, order="desc")
         b_asc, _ = query_overview_buys(snap, quotes, None, None, sort=bkey, order="asc")
         assert [b.fill_id for b in b_desc] == ["fb1", "fb2", "fb3"]
@@ -442,8 +441,8 @@ def test_overview_sorting_and_nulls_last() -> None:
     assert [c.fill_id for c in c_pnl_desc] == ["fc1", "fc3", "fc2"]
     assert [c.fill_id for c in c_pnl_asc] == ["fc2", "fc3", "fc1"]
 
-    c_ret_desc, total_ret = query_overview_closed_trades(snap, sort="return_pct", order="desc", offset=1, limit=2)
-    c_ret_asc, _ = query_overview_closed_trades(snap, sort="return_pct", order="asc")
+    c_ret_desc, total_ret = query_overview_closed_trades(snap, sort="return_rate", order="desc", offset=1, limit=2)
+    c_ret_asc, _ = query_overview_closed_trades(snap, sort="return_rate", order="asc")
     assert total_ret == 3
     assert [c.fill_id for c in c_ret_desc] == ["fc2", "fc3"]
     assert [c.fill_id for c in c_ret_asc] == ["fc2", "fc1", "fc3"]
@@ -505,7 +504,7 @@ def test_backtest_sorting_and_nulls_last_http(tmp_path: Path) -> None:
         units=(),
         manual_schedules={},
         matching=BacktestMatchingConfig(),
-        approximations=BacktestApproximations(),
+        approximations=HistoricalApproximations(),
         benchmark_security=BENCH_HS300,
         retain_all_node_traces=True,
     )
@@ -843,7 +842,7 @@ def test_execution_sorting_http(tmp_path: Path) -> None:
         store = execution.store
         rule = TradeRule(
             priority=1,
-            pricing=Pricing(mode="fixed", price=Decimal(10)),
+            pricing=Pricing(mode="value", value=ConstantValue(10.0, "yuan")),
             confirmation="manual",
             shortage_policy="skip",
         )
@@ -915,7 +914,7 @@ def test_execution_sorting_http(tmp_path: Path) -> None:
                 )
                 store.save_evidence(
                     tx,
-                    OrderEvidence(
+                    TerminalOrderEvidence(
                         f"ev{idx}",
                         "o1",
                         None,

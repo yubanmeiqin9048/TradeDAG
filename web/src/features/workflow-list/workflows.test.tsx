@@ -11,7 +11,6 @@ import {
   type GraphNode,
   type Member,
   type NodeResult,
-  type NodeType,
   type Plan,
   type Revision,
   type Run,
@@ -27,11 +26,6 @@ import { GraphEditor } from "@/features/workflow-editor";
 import { RunDetail, WorkflowsPage, type NodeCatalog } from "./workflows-page";
 
 const NOW = "2026-11-29T01:30:00+00:00";
-
-function pickNodeTypes(...kinds: string[]): NodeType[] {
-  const wanted = new Set(kinds);
-  return getNodeTypes().filter((t) => wanted.has(t.kind));
-}
 
 const RUN: Run = {
   run_id: "run-0001",
@@ -226,7 +220,6 @@ function historyPage() {
   vi.spyOn(api, "formulas").mockResolvedValue(page([]));
   vi.spyOn(api, "units").mockResolvedValue(page([]));
   vi.spyOn(api, "strategies").mockResolvedValue(CATALOG.strategies);
-  vi.spyOn(api, "nodeTypes").mockResolvedValue(pickNodeTypes("trigger", "source"));
   vi.spyOn(api, "runResults").mockImplementation(async id => page([{
     run_id: id, result_id: id + "-result", node_id: "shared", status: "succeeded",
     total: id === old.run_id ? 3 : 7, skipped_total: 0, input_total: id === old.run_id ? 3 : 7,
@@ -541,7 +534,6 @@ it("轮次结果面板按节点条件差异化展示，并以名称和带市场�
     {
       subject: { market: "SH", code: "600000", name: "浦发银行" },
       source_ids: ["auction_long"],
-      outputs: { [SNAP.snapshot_id]: { 涨幅: 5.2 } },
       evaluations: [{
         port_id: "rule-1",
         status: "matched",
@@ -560,7 +552,6 @@ it("轮次结果面板按节点条件差异化展示，并以名称和带市场�
     {
       subject: { market: "SH", code: "600000", name: "浦发银行" },
       source_ids: ["auction_long"],
-      outputs: { [SNAP.snapshot_id]: { 涨幅: 5.2 } },
       evaluations: [],
       score: 100,
       rank: 1,
@@ -615,7 +606,7 @@ it("轮次结果面板按节点条件差异化展示，并以名称和带市场�
   expect(drawer.getByText("1. 涨幅(5) ↓降序 · 权重 2")).toBeInTheDocument();
   expect(drawer.getByText("名次")).toBeInTheDocument();
   expect(drawer.getByText("综合分")).toBeInTheDocument();
-  expect(drawer.getByText("↓ 权2")).toBeInTheDocument();
+  expect(drawer.getByText("100")).toBeInTheDocument();
   expect(drawer.queryByRole("tab", { name: /未通过/ })).not.toBeInTheDocument();
 });
 
@@ -638,7 +629,9 @@ it("历史公式快照读取失败时保留原始原因及成员数值", async (
       status: "matched",
       condition: { kind: "group", status: "matched", combine: "all", items: [{ kind: "compare", status: "matched", combine: null, items: [], problem: null, measurement: null }], problem: null, measurement: null },
     }],
-    outputs: { [SNAP.snapshot_id]: { 涨幅: 6.8 } }, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
+    score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false,
+    computed_fields: [{ source_node_id: "c1", source_node_name: "计算", name: "涨幅", value: 6.8, unit: "number", problem: null }],
+    open_orders: [], cancel_actions: [],
   }], total: 1, refreshed_at: NOW });
   vi.spyOn(api, "snapshot").mockRejectedValue(new ApiError(503, { code: "read_failed", message: "快照读取失败" }));
   render(<RunDetail run={RUN} graph={{ nodes: [FILTER_NODE], edges: [] }} kindName={k => k} catalog={CATALOG} />);
@@ -664,7 +657,7 @@ it("翻页读取所选节点的成员，切换出口或结果类别从第一页�
   vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
   const stock = (i: number): Member => ({
     subject: { market: "SZ", code: String(i).padStart(6, "0"), name: `成员${i}` }, source_ids: [],
-    evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
+    evaluations: [], score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
   });
   const members = Array.from({length: 101}, (_, i) => stock(i + 1));
   const membersSpy = vi.spyOn(api, "portMembers").mockImplementation(async (_runId, _nodeId, portId, _kind, { offset = 0, limit = 100, order = "asc" }) => {
@@ -723,7 +716,7 @@ it("翻页读取所选节点的成员，切换出口或结果类别从第一页�
 
 const RULE: Plan["rule"] = {
   priority: 0,
-  pricing: { mode: "fixed", price: "10", rank: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+  pricing: { mode: "value", value: constantOperand(10, "yuan"), rank: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
   confirmation: "manual",
   shortage_policy: "best_effort",
   opening_auction: false,
@@ -920,7 +913,6 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   vi.spyOn(api,"strategies").mockResolvedValue(CATALOG.strategies);
   vi.spyOn(api,"formulas").mockResolvedValue(page([]));
   vi.spyOn(api,"runResults").mockResolvedValue(page([]));
-  vi.spyOn(api, "nodeTypes").mockResolvedValue(pickNodeTypes("trigger", "source"));
   const save = vi.spyOn(api,"saveRevision").mockImplementation(async (_wid,body)=>{
     const entry = body.graph.nodes.find(n=>n.config.kind==="trigger")!;
     if (entry.config.kind !== "trigger") throw new Error("缺少入口");
@@ -1151,7 +1143,6 @@ it("节点结果支持在右侧抽屉中宽屏查看成员明细", async () => {
       {
         subject: { market: "SH", code: "600519", name: "贵州茅台" },
         source_ids: [],
-        outputs: { [SNAP.snapshot_id]: { 涨幅: 4.5 } },
         evaluations: [{
           port_id: "rule-1",
           status: "matched",
@@ -1229,7 +1220,6 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
     {
       subject: { market: "SZ", code: "002432", name: "九安医疗" },
       source_ids: ["auction_long"],
-      outputs: { [SNAP.snapshot_id]: { 涨幅: 7.5 } },
       evaluations: [],
       score: 82.284,
       rank: 1,
@@ -1242,7 +1232,6 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
     {
       subject: { market: "SH", code: "600000", name: "浦发银行" },
       source_ids: ["auction_long"],
-      outputs: { [SNAP.snapshot_id]: { 涨幅: 5.2 } },
       evaluations: [],
       score: 71.5,
       rank: 2,
@@ -1510,7 +1499,7 @@ it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草�
     <GraphEditor
       wf={wf}
       revision={revision}
-      nodeTypes={pickNodeTypes("trigger")}
+      nodeTypes={getNodeTypes().filter((t) => t.kind === "trigger")}
       onSaved={() => {}}
       onClose={onClose}
     />,
@@ -1564,7 +1553,6 @@ it("工作流列表总览展示态势指标与筛选，点击进入全屏工作�
   });
   const empty = { items: [], total: 0, refreshed_at: NOW };
   vi.spyOn(api, "workflows").mockResolvedValue({ items: [wf], total: 1, refreshed_at: NOW });
-  vi.spyOn(api, "nodeTypes").mockResolvedValue([]);
   vi.spyOn(api, "units").mockResolvedValue(empty);
   vi.spyOn(api, "strategies").mockResolvedValue([]);
   vi.spyOn(api, "formulas").mockResolvedValue(empty);
@@ -1638,7 +1626,6 @@ it("多入口场景下支持在触发入口抽屉按名称筛选，并在常驻�
   ];
   const empty = { items: [], total: 0, refreshed_at: NOW };
   vi.spyOn(api, "workflows").mockResolvedValue({ items: [wf], total: 1, refreshed_at: NOW });
-  vi.spyOn(api, "nodeTypes").mockResolvedValue([]);
   vi.spyOn(api, "units").mockResolvedValue(empty);
   vi.spyOn(api, "strategies").mockResolvedValue([]);
   vi.spyOn(api, "formulas").mockResolvedValue(empty);
@@ -1844,7 +1831,6 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
     {
       subject: { market: "SH", code: "600059", name: "古越龙山" },
       source_ids: [],
-      outputs: { [SNAP.snapshot_id]: { 涨幅: 14.101 }, [signalSnap.snapshot_id]: { OUT: 1 } },
       evaluations: [{
         port_id: "rule-1",
         status: "matched",
@@ -1871,7 +1857,6 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
     {
       subject: { market: "SH", code: "601919", name: "中远海控" },
       source_ids: [],
-      outputs: { [SNAP.snapshot_id]: { 涨幅: 1.5 }, [signalSnap.snapshot_id]: { OUT: 0 } },
       evaluations: [{
         port_id: "rule-1",
         status: "not_matched",
@@ -1900,7 +1885,6 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
     {
       subject: { market: "SH", code: "600059", name: "古越龙山" },
       source_ids: [],
-      outputs: { [signalSnap.snapshot_id]: { OUT: 1 } },
       evaluations: [],
       score: 85.382,
       rank: 1,
@@ -1972,31 +1956,10 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
   expect(drawer.getAllByLabelText("未求值")[0]).toBeInTheDocument();
   expect(drawer.getAllByLabelText("不可计算")[0]).toBeInTheDocument();
 
-  const passNumCell = drawer.getByText("14.101").closest("td")!;
-  expect(passNumCell.className).not.toContain("text-ok-fg");
-  const failNumCell = drawer.getByText("1.5").closest("td")!;
-  expect(failNumCell.className).toContain("text-fail-fg");
-
-  const yesChip = drawer.getByText("是");
-  expect(drawer.getByText("= 是")).toBeInTheDocument();
-  expect(yesChip.className).toContain("font-sans");
-  expect(yesChip.className).not.toContain("bg-ok");
-  expect(yesChip.className).not.toContain("text-ok-fg");
-  fireEvent.focus(yesChip);
-  expect(await screen.findByRole("tooltip")).toHaveTextContent("是（= 是：未求值）");
-  fireEvent.blur(yesChip);
-  const noChip = drawer.getByText("否");
-  fireEvent.focus(noChip);
-  expect(await screen.findByRole("tooltip")).toHaveTextContent("否（= 是：不可计算）");
-  fireEvent.blur(noChip);
-
   fireEvent.click(drawer.getByRole("button", { name: "下一节点" }));
   await drawer.findByText("执行跳过");
   expect(drawer.queryByRole("tablist", { name: "成员分类" })).not.toBeInTheDocument();
   expect(drawer.queryByText("未通过")).not.toBeInTheDocument();
-  const buyYesChip = drawer.getByText("是");
-  expect(buyYesChip.className).not.toContain("bg-ok");
-  expect(buyYesChip.className).not.toContain("text-ok-fg");
 });
 
 it("多出口结果展示全部出口（含零命中与未连接）并按出口查询成员", async () => {
@@ -2494,7 +2457,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     y: 280,
     enabled: true,
     name: "",
-    config: { kind: "sort", method: "single", terms: [{ value: formulaOperand(priceUse, "价"), direction: "descending", weight: 1 }] },
+    config: { kind: "sort", method: "lexicographic", terms: [{ value: formulaOperand(priceUse, "价"), direction: "descending", weight: 1 }] },
   };
   const edges = [
     { kind: "data" as const, edge_id: "e-src-rt", source_node_id: "src", source_port_id: "out", target_node_id: "rt", target_port_id: "in" },
@@ -2554,7 +2517,6 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
   const hitMember: Member = {
     subject: { unit_id: "u1", security: { market: "SH", code: "600000", name: "浦发银行" } },
     source_ids: ["niulai/auction_long"],
-    outputs: { "snap-price": { 价: 25 } },
     matched_port_id: "r_high",
     stop_reason: "matched_rule",
     evaluations: [
@@ -2649,14 +2611,14 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
       {
         node_id: "src", node_kind: "source", node_name: "选股来源", result_id: "res-src", result_status: "succeeded",
         port_id: "out", member_kind: "delivered", matched_port_id: null, stop_reason: null,
-        evaluations: [], outputs: {}, snapshot_ids: [], rank: null, score: null, shares: null,
+        evaluations: [], snapshot_ids: [], rank: null, score: null, shares: null,
         source_ids: ["niulai/auction_long"], holdings: [], computed_fields: [], unit_ids: [], open_orders: [], cancel_actions: [],
         trade_restricted: false, problem: null,
       },
       {
         node_id: "rt", node_kind: "route", node_name: "条件分流", result_id: "res-rt", result_status: "partial",
         port_id: "r_high", member_kind: "delivered", matched_port_id: "r_high", stop_reason: "matched_rule",
-        evaluations: hitMember.evaluations, outputs: hitMember.outputs, snapshot_ids: ["snap-price"],
+        evaluations: hitMember.evaluations, snapshot_ids: ["snap-price"],
         rank: null, score: null, shares: null, source_ids: ["niulai/auction_long"], holdings: [],
         computed_fields: [], unit_ids: [], open_orders: [], cancel_actions: [],
         trade_restricted: false, problem: null,
@@ -2664,7 +2626,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
       {
         node_id: "take_1", node_kind: "take", node_name: "截取", result_id: "res-take", result_status: "succeeded",
         port_id: "out", member_kind: "delivered", matched_port_id: null, stop_reason: null,
-        evaluations: [], outputs: hitMember.outputs, snapshot_ids: [], rank: null, score: null, shares: null,
+        evaluations: [], snapshot_ids: [], rank: null, score: null, shares: null,
         source_ids: ["niulai/auction_long"], holdings: [], computed_fields: [], unit_ids: [], open_orders: [], cancel_actions: [],
         trade_restricted: false, problem: null,
       },
@@ -2849,7 +2811,6 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
   vi.spyOn(api, "formulas").mockResolvedValue(page([editedFormula]));
   vi.spyOn(api, "strategies").mockResolvedValue(CATALOG.strategies);
   vi.spyOn(api, "units").mockResolvedValue(page(CATALOG.units));
-  vi.spyOn(api, "nodeTypes").mockResolvedValue(pickNodeTypes("trigger", "route"));
   vi.spyOn(api, "runResults").mockResolvedValue(
     page([
       {
@@ -2884,7 +2845,6 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
   const m1: Member = {
     subject: { market: "SH", code: "600009", name: "上海机场" },
     source_ids: [],
-    outputs: { "snap-old": { 价: 22 } },
     matched_port_id: "r1",
     stop_reason: independent ? null : "matched_rule",
     evaluations: [
@@ -2963,7 +2923,6 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
         matched_port_id: port_id,
         stop_reason: m1.stop_reason,
         evaluations: m1.evaluations,
-        outputs: m1.outputs,
         snapshot_ids: ["snap-old"], set_stats: [],
         rank: null,
         score: null,
@@ -3222,7 +3181,6 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
   ];
   const empty = { items: [], total: 0, refreshed_at: NOW };
   vi.spyOn(api, "workflows").mockResolvedValue({ items: [wf], total: 1, refreshed_at: NOW });
-  vi.spyOn(api, "nodeTypes").mockResolvedValue(pickNodeTypes("trigger"));
   vi.spyOn(api, "units").mockResolvedValue(empty);
   vi.spyOn(api, "strategies").mockResolvedValue([]);
   vi.spyOn(api, "formulas").mockResolvedValue(empty);
@@ -3335,7 +3293,6 @@ it("统一编排工作室点击节点直开检查器，双击展开三栏节点�
   };
   const empty = { items: [], total: 0, refreshed_at: NOW };
   vi.spyOn(api, "workflows").mockResolvedValue({ items: [wf], total: 1, refreshed_at: NOW });
-  vi.spyOn(api, "nodeTypes").mockResolvedValue(pickNodeTypes("trigger", "source", "trade", "take"));
   vi.spyOn(api, "units").mockResolvedValue({ items: [unit], total: 1, refreshed_at: NOW });
   vi.spyOn(api, "strategies").mockResolvedValue(CATALOG.strategies);
   vi.spyOn(api, "watchlists").mockResolvedValue([]);

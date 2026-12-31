@@ -27,7 +27,7 @@ from tradedag.kernel.tx import ReadTx, WriteTx
 from tradedag.platform.events import ChangeFeed
 from tradedag.runtime.workbench import open_workbench
 from tradedag.trading.execution._sql import ExecutionStore
-from tradedag.trading.models import Fill, OrderEvidence
+from tradedag.trading.models import Fill, TerminalOrderEvidence
 
 
 async def _wait_sse_topics(stream: AsyncIterator[str], expected: set[str], *, timeout: float = 3.0) -> set[str]:
@@ -572,7 +572,7 @@ def test_noop_writes_full_rollbacks_and_savepoint_rollbacks_emit_zero_notificati
                 assert s.call("GET", f"orders/{oid}/evidence") == evidence_before
                 await assert_silent()
 
-                conflicting_collection_evidence = OrderEvidence(
+                conflicting_collection_evidence = TerminalOrderEvidence(
                     evidence_id="sp-conflict-1",
                     order_id=oid,
                     external_order_id=contract,

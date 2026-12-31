@@ -23,7 +23,11 @@ def trade(
     *,
     shares: int = 200,
 ) -> dict[str, Any]:
-    rule = {"priority": priority, "confirmation": confirmation, "pricing": {"mode": "fixed", "price": "10"}}
+    rule = {
+        "priority": priority,
+        "confirmation": confirmation,
+        "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
+    }
     if not unit:
         return {
             "kind": "trade",
@@ -128,7 +132,7 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(
                     last=last,
                     open=Decimal("10.00"),
                     previous_close=Decimal("10.00"),
-                    change_pct=(last / Decimal("10.00") - 1) * 100,
+                    change_rate=last / Decimal("10.00") - 1,
                     bids=(),
                     asks=(),
                     book_stamp=scene.market_capability._stamp() if want_book else None,
@@ -698,7 +702,7 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
     monkeypatch.setattr(scene.market_capability, "histories", selective_histories)
 
     with scene.open() as s:
-        palette = s.call("GET", "node-types")
+        palette = s.call("GET", "field-catalog")["node_types"]
         kinds = {item["kind"] for item in palette}
         assert "route" in kinds and "filter" not in kinds
 
@@ -792,7 +796,7 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
                         "so",
                         {
                             "kind": "sort",
-                            "method": "single",
+                            "method": "lexicographic",
                             "terms": [{"value": _formula_op(last_use, "值"), "direction": "descending", "weight": 1}],
                         },
                     ),

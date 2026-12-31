@@ -33,14 +33,14 @@ class InputSpec:
 @dataclass(frozen=True)
 class LimitBasis:
     """
-    收盘封板推算依据。价格为未复权元价，比例用百分数，参考价已处理当日权益变动。
+    收盘封板推算依据。价格为未复权元价，比例使用 0..1 小数口径（如 0.10 表示 10%），参考价已处理当日权益变动。
     """
 
     security: Security
     trading_date: date
     previous_date: date
     reference: Decimal
-    ratio_pct: int
+    ratio: Decimal
     upper_limit: Decimal
     close: Decimal
     adjusted: bool
@@ -92,11 +92,13 @@ class BookLevel:
 @dataclass(frozen=True)
 class Quote:
     """
-    实际不复权报价；百分数字段 5 表示 5%。high/low 为当日最高/最低价（元），量额为当日累计股数（或份数）、元。
+    实际不复权报价；change_rate 使用 0..1 比例口径（last / previous_close - 1，0.05 表示 5%）。
+    high/low 为当日最高/最低价（元），量额为当日累计股数（或份数）、元。
     缺值不是零，分次读取单独保留依据。problems 随快照固定字段读取失败，field 为对应 Quote 字段名；
     消费方只检查实际依赖的字段，不能把来源失败降级为正常缺值。
-    竞价为当日 9:25 最终价格及金额（元）；竞价未匹配量为当日 9:25 开盘集合竞价末点未匹配净量（股/份，买余为正、卖余为负），
-    竞价未匹配比为同一末点未匹配净量与已匹配量之比（比例口径，-0.03 表示 -3%，已匹配量为零或指数不适用时为 None）；
+    auction_amount 为当日 09:25 开盘集合竞价成交额（元）；auction_unmatched_amount 为当日 09:25 开盘集合竞价末点未匹配净额
+    （单位元，买余为正、卖余为负，未匹配量为 0 时为 Decimal(0)，指数或缺价格时为 None）；
+    auction_unmatched_ratio 为同一末点未匹配净量与已匹配量之比（比例口径，-0.03 表示 -3%，已匹配量为零或指数不适用时为 None）；
     主力净流入单位元，必须附独立的当日 flow_stamp；
     iopv 为场内 ETF 每份基金实时参考净值（元/份，精确至 0.0001 元），按需读取，非 ETF 或无有效正值时保持 None。
     """
@@ -106,7 +108,7 @@ class Quote:
     last: Decimal | None
     open: Decimal | None
     previous_close: Decimal | None
-    change_pct: Decimal | None
+    change_rate: Decimal | None
     bids: tuple[BookLevel, ...]
     asks: tuple[BookLevel, ...]
     book_stamp: Stamp | None
@@ -115,12 +117,11 @@ class Quote:
     amount: Decimal | None
     low: Decimal | None
     problems: tuple[Problem, ...]
-    auction_price: Decimal | None = None
     auction_amount: Decimal | None = None
     main_net_inflow: Decimal | None = None
     flow_stamp: Stamp | None = None
     iopv: Decimal | None = None
-    auction_unmatched_shares: Decimal | None = None
+    auction_unmatched_amount: Decimal | None = None
     auction_unmatched_ratio: Decimal | None = None
 
 
@@ -342,7 +343,7 @@ class HistoricalDayFacts:
     """
     单个历史交易日的可选逐日增强事实；未知或上游未覆盖的字段保持 None，绝不虚构补值。
 
-    涨跌停与开盘竞价价格单位为元，股本与竞价成交/未匹配量单位为股（或份），日度主力净流入单位为元。
+    涨跌停与开盘竞价价格单位为元，股本与竞价成交/未匹配量单位为股（或份），竞价未匹配净额与日度主力净流入单位为元。
     """
 
     security: Security
@@ -355,6 +356,7 @@ class HistoricalDayFacts:
     opening_auction_price: Decimal | None = None
     opening_auction_shares: int | None = None
     opening_auction_unmatched_shares: int | None = None
+    opening_auction_unmatched_amount: Decimal | None = None
     daily_main_net_inflow: Decimal | None = None
     st: bool | None = None
 

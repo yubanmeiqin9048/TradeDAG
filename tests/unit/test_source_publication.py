@@ -244,7 +244,7 @@ def test_publication_waits_merges_new_members_and_retries_without_exposing_parti
         assert len(calls) == i + 2
     clock.at += timedelta(seconds=10)
     complete = source.candidates(PLUGIN_ID, "alpha", START.date(), END)
-    assert complete.status == "ready" and complete.problem is None and complete.snapshot_id
+    assert complete.status == "complete" and complete.problem is None and complete.snapshot_id
     assert complete.members == securities(*(first + extra))
     assert [security.name for security in complete.members] == ["新名"] * len(first) + ["样本"] * len(extra)
     assert all(member.security.name == "新名" for member in seen_observed[-1])
@@ -286,7 +286,7 @@ def test_complete_empty_list_is_distinct_from_pending_and_failed(setup):
 
     clock.at = pending.next_check_at
     complete = source.candidates(PLUGIN_ID, "alpha", START.date(), deadline)
-    assert complete.status == "ready" and complete.members == () and complete.snapshot_id is not None
+    assert complete.status == "complete" and complete.members == () and complete.snapshot_id is not None
     assert complete.problem is None and source.observation == (END + timedelta(seconds=20), True)
 
 
@@ -347,7 +347,7 @@ def test_partial_progress_and_completed_snapshot_survive_reopen_for_late_consume
     complete = second.candidates(PLUGIN_ID, "alpha", START.date(), END)
     assert captured_observed == [(ObservedMember(Security("SZ", "000001"), START),)]
     assert captured_observed[0][0].security.name == "样本"
-    assert complete.status == "ready" and complete.members == securities("000001", "000002")
+    assert complete.status == "complete" and complete.members == securities("000001", "000002")
     second.close()
 
     clock.at += timedelta(seconds=40)
@@ -383,13 +383,13 @@ def test_late_cold_consumer_cannot_invent_batches_and_new_after_window_read_repl
 
     source = create(read)
     partial = source.candidates(PLUGIN_ID, "alpha", START.date(), END + timedelta(minutes=1))
-    assert partial.status == "pending" and partial.members == () and partial.deadline == END
+    assert partial.status == "pending" and partial.members == () and partial.cutoff == END
     clock.at = END
     with pytest.raises(Rejected) as expired:
-        source.candidates(PLUGIN_ID, "alpha", START.date(), partial.deadline)
+        source.candidates(PLUGIN_ID, "alpha", START.date(), partial.cutoff)
     assert expired.value.problem.code == "timeout" and len(calls) == 1
     complete = source.candidates(PLUGIN_ID, "alpha", START.date(), END + timedelta(minutes=1))
-    assert complete.status == "ready" and complete.members == () and len(calls) == 2
+    assert complete.status == "complete" and complete.members == () and len(calls) == 2
 
 
 def test_late_response_is_not_added_to_shared_progress(disk_setup):
@@ -465,7 +465,7 @@ def test_short_consumer_timeout_preserves_shared_inflight_request_for_other_cons
         finally:
             release.set()
         complete = long.result(timeout=2)
-    assert complete.status == "ready" and len(calls) == 1
+    assert complete.status == "complete" and len(calls) == 1
     cached = source.candidates(PLUGIN_ID, "alpha", START.date(), END + timedelta(minutes=1))
     assert cached.snapshot_id == complete.snapshot_id and len(calls) == 1
 
@@ -503,7 +503,7 @@ def test_other_strategy_can_retry_while_first_waits_for_publication(setup):
             assert entered.wait(2)
             deferred = source.candidates(PLUGIN_ID, "alpha", START.date(), deadline)
             assert deferred.status == "pending" and deferred.members == () and deferred.snapshot_id is None
-            assert deferred.deadline == deadline and deferred.next_check_at == END + timedelta(milliseconds=100)
+            assert deferred.cutoff == deadline and deferred.next_check_at == END + timedelta(milliseconds=100)
             assert calls == ["beta"]
         finally:
             release.set()
@@ -512,8 +512,8 @@ def test_other_strategy_can_retry_while_first_waits_for_publication(setup):
     assert waiting.status == "pending" and waiting.next_check_at == END + timedelta(seconds=10)
     clock.at = deferred.next_check_at
     complete = source.candidates(PLUGIN_ID, "alpha", START.date(), deadline)
-    assert complete.status == "ready" and complete.members == (Security("SZ", "000001"),)
-    assert complete.deadline == deadline and complete.snapshot_id
+    assert complete.status == "complete" and complete.members == (Security("SZ", "000001"),)
+    assert complete.cutoff == deadline and complete.snapshot_id
     assert source.candidates(PLUGIN_ID, "beta", START.date(), deadline) == waiting
     assert calls == ["beta", "alpha"]
 
@@ -553,7 +553,7 @@ def test_different_plugin_day_or_strategy_do_not_reuse_complete_snapshot(setup, 
         clock.at.date(),
         clock.at + timedelta(minutes=1),
     )
-    assert result.status == "ready" and result.members == (Security("SZ", "000002"),)
+    assert result.status == "complete" and result.members == (Security("SZ", "000002"),)
     assert result.snapshot_id != first.snapshot_id and len(calls) == 1
 
 
@@ -744,7 +744,7 @@ def test_external_source_wait_keeps_database_available_and_runs_outside_transact
             finally:
                 release.set()
             result = inflight.result(timeout=5.0)
-        assert result.status == "ready"
+        assert result.status == "complete"
         assert result.members == securities("000001")
     finally:
         service.close()
@@ -756,7 +756,7 @@ def test_complete_empty_snapshot_persists_across_reopen_without_reread(disk_setu
     clock.at = END
     first = create(lambda *_: SourceObservation("complete", members=(), received_at=clock.now(), available_at=END))
     complete = first.candidates(PLUGIN_ID, "alpha", START.date(), END + timedelta(minutes=1))
-    assert complete.status == "ready" and complete.members == () and complete.snapshot_id is not None
+    assert complete.status == "complete" and complete.members == () and complete.snapshot_id is not None
     first.close()
 
     clock.at += timedelta(seconds=30)
@@ -820,7 +820,7 @@ def test_duplicate_securities_and_empty_pending_do_not_increase_first_seen_batch
 
     clock.at = t3
     complete = source.candidates(PLUGIN_ID, "alpha", START.date(), END)
-    assert complete.status == "ready"
+    assert complete.status == "complete"
     assert complete.members == securities("000001", "000002", "000003")
     assert [security.name for security in complete.members] == ["新名", "补充名称", None]
     assert seen_observed[1] == (
@@ -906,7 +906,7 @@ def test_unified_channel_shares_known_response_across_live_trial_and_replay_with
                 clock.now() + timedelta(seconds=30),
                 EphemeralPublications(),
             )
-            assert first.status == "ready"
+            assert first.status == "complete"
             assert first.members == securities("600519", "000001")
             assert first.snapshot_id is not None
             assert replay_reader.modes == ["replay"]
@@ -921,7 +921,7 @@ def test_unified_channel_shares_known_response_across_live_trial_and_replay_with
         )
         try:
             live = second_service.candidates(PLUGIN_ID, "gold_230", day, release_at + timedelta(minutes=5))
-            assert live.status == "ready"
+            assert live.status == "complete"
             assert live.snapshot_id == first.snapshot_id
             assert live.members == securities("600519", "000001")
             assert live.received_at == release_at
@@ -929,7 +929,7 @@ def test_unified_channel_shares_known_response_across_live_trial_and_replay_with
             trial = second_service.candidates_ephemeral(
                 PLUGIN_ID, "gold_230", day, release_at + timedelta(minutes=5), EphemeralPublications()
             )
-            assert trial.status == "ready"
+            assert trial.status == "complete"
             assert trial.snapshot_id == first.snapshot_id
 
             clock.at = datetime(2026, 12, 10, 16, 0, tzinfo=START.tzinfo)
@@ -951,7 +951,7 @@ def test_unified_channel_shares_known_response_across_live_trial_and_replay_with
             assert still_early.next_check_at == release_at
 
             at_release = second_service.candidates_at(PLUGIN_ID, "gold_230", day, release_at, deadline, ephemeral)
-            assert at_release.status == "ready"
+            assert at_release.status == "complete"
             assert at_release.snapshot_id == first.snapshot_id
             assert at_release.members == securities("600519", "000001")
             assert at_release.received_at == release_at
@@ -1016,7 +1016,7 @@ def test_batched_live_completion_archives_actual_available_at_and_non_pit_is_not
 
         clock.at = batch2_at
         complete = service.candidates(PLUGIN_ID, "batched", day, END + timedelta(minutes=5))
-        assert complete.status == "ready"
+        assert complete.status == "complete"
         cached_batched = store.get_snapshot(PLUGIN_ID, "batched", day)
         assert cached_batched is not None
         assert cached_batched.snapshot_id == complete.snapshot_id
@@ -1025,7 +1025,7 @@ def test_batched_live_completion_archives_actual_available_at_and_non_pit_is_not
 
         clock.at = batch2_at + timedelta(seconds=10)
         live_reuse = service.candidates(PLUGIN_ID, "batched", day, END + timedelta(minutes=5))
-        assert live_reuse.status == "ready"
+        assert live_reuse.status == "complete"
         assert live_reuse.snapshot_id == complete.snapshot_id
         assert batched_calls == 2
 
@@ -1037,7 +1037,7 @@ def test_batched_live_completion_archives_actual_available_at_and_non_pit_is_not
         replay_ready = service.candidates_at(
             PLUGIN_ID, "batched", day, batch2_at, clock.now() + timedelta(seconds=30), EphemeralPublications()
         )
-        assert replay_ready.status == "ready"
+        assert replay_ready.status == "complete"
         assert replay_ready.snapshot_id == complete.snapshot_id
         assert replay_ready.members == securities("000001", "000002")
         assert batched_calls == 2
@@ -1050,7 +1050,7 @@ def test_batched_live_completion_archives_actual_available_at_and_non_pit_is_not
             clock.now() + timedelta(seconds=30),
             EphemeralPublications(),
         )
-        assert non_pit.status == "ready"
+        assert non_pit.status == "complete"
         assert store.get_snapshot(PLUGIN_ID, "non_pit", day) is None
     finally:
         service.close()
@@ -1091,7 +1091,7 @@ def test_corrupted_archived_snapshot_degrades_to_miss_and_repairs(tmp_path: Path
             PLUGIN_ID, "alpha", day, END, clock.now() + timedelta(seconds=30), EphemeralPublications()
         )
         assert calls == 1
-        assert res.status == "ready" and res.members == securities("600519")
+        assert res.status == "complete" and res.members == securities("600519")
         repaired = store.get_snapshot(PLUGIN_ID, "alpha", day)
         assert repaired is not None and repaired.available_at == END and repaired.members == securities("600519")
     finally:

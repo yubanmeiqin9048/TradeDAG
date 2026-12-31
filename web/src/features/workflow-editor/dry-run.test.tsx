@@ -272,7 +272,6 @@ describe("GraphEditor 试运行交互", () => {
                       {
                         subject: { market: "SH", code: "600519", name: "贵州茅台" },
                         source_ids: [],
-                        outputs: {},
                         evaluations: [],
                         score: null,
                         rank: null,
@@ -644,7 +643,7 @@ describe("GraphEditor 试运行交互", () => {
       environment: "simulated" as const,
       rule: {
         priority: 1,
-        pricing: { mode: "fixed" as const, price: "1.23", offset_mode: "none" as const, offset_value: "0", clamp_to_limits: false },
+        pricing: { mode: "value" as const, value: { kind: "constant" as const, value: 1.23, unit: "yuan" as const }, offset_mode: "none" as const, offset_value: "0", clamp_to_limits: false },
         confirmation: "manual" as const,
         shortage_policy: "best_effort" as const,
         opening_auction: false,

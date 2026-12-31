@@ -4,8 +4,8 @@ import { Columns3, Play, RotateCcw, X } from "lucide-react";
 import {
   api,
   type DryRunEntryReport,
+  type DryRunEventInput,
   type DryRunEventSample,
-  type DryRunEventSampleInput,
   type DryRunResponse,
   type EventSamplesQuery,
   type Unit,
@@ -142,7 +142,7 @@ export function buildEventSampleInput(
   manualDraft: ManualSampleDraft,
   watchlists: Watchlist[],
   units: Unit[],
-): DryRunEventSampleInput | undefined {
+): DryRunEventInput | undefined {
   if (!entryNode || entryNode.config.kind !== "trigger") return undefined;
   const sched = entryNode.config.schedule;
   if (sched.mode !== "watchlist_event" && sched.mode !== "order_event") return undefined;

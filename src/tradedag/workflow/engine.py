@@ -814,8 +814,8 @@ class WorkflowEngine:
             if now >= evidence.deadline:
                 raise Rejected(Problem("timeout", f"已到{evidence.deadline_reason}"))
             data = env.read_source_candidates(c.plugin_id, c.strategy_id, day, evidence.deadline)
-            if data.deadline is not None and data.deadline < evidence.deadline:
-                evidence.deadline = data.deadline
+            if data.cutoff is not None and data.cutoff < evidence.deadline:
+                evidence.deadline = data.cutoff
                 evidence.deadline_reason = "来源发布截止"
             if env.clock.now() >= evidence.deadline or data.received_at >= evidence.deadline:
                 raise Rejected(Problem("timeout", f"来源响应晚于{evidence.deadline_reason}"))

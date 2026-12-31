@@ -111,6 +111,44 @@ export function signedPercent(value: string | null | undefined, places = 2): str
   return `+${rounded}%`;
 }
 
+/**
+ * 将 0..1 比例口径十进制字符串精确乘以 100（如 "0.125" -> "12.5"），不经过二进制浮点乘法。
+ */
+export function ratioToPercentString(ratio: string | null | undefined): string | null {
+  if (ratio == null || ratio.trim() === "") return null;
+  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(ratio.trim());
+  if (!match) return ratio;
+  const [, sign, intRaw, fracRaw = ""] = match;
+  const paddedFrac = fracRaw.padEnd(2, "0");
+  const shiftedInt = (intRaw + paddedFrac.slice(0, 2)).replace(/^0+(?=\d)/, "");
+  const remFrac = paddedFrac.slice(2);
+  const signPrefix = sign === "-" && (shiftedInt !== "0" || /[1-9]/.test(remFrac)) ? "-" : "";
+  return remFrac ? `${signPrefix}${shiftedInt}.${remFrac}` : `${signPrefix}${shiftedInt}`;
+}
+
+/** 将 0..1 比例格式化为带正负号百分数（如 "0.0525" -> "+5.25%"）。 */
+export function signedRatioPercent(ratio: string | null | undefined, places = 2): string {
+  const pct = ratioToPercentString(ratio);
+  if (pct == null) return UNKNOWN;
+  return signedPercent(pct, places);
+}
+
+/** 将 0..1 比例格式化为无符号百分数（如 "0.625" -> "62.50%"）。 */
+export function unsignedRatioPercent(ratio: string | null | undefined, places = 2): string {
+  const pct = ratioToPercentString(ratio);
+  if (pct == null) return UNKNOWN;
+  return `${roundDecimal(pct, places)}%`;
+}
+
+/** 将 0..1 回撤比例格式化为带负号百分数（非零加 "-"，零显示 "0.00%"）。 */
+export function maxDrawdownPercent(ratio: string | null | undefined, places = 2): string {
+  const pct = ratioToPercentString(ratio);
+  if (pct == null) return UNKNOWN;
+  const rounded = roundDecimal(pct, places);
+  if (/^0+(?:\.0+)?$/.test(rounded.replace(/,/g, ""))) return `${rounded}%`;
+  return rounded.startsWith("-") ? `${rounded}%` : `-${rounded}%`;
+}
+
 export function shares(value: number | null | undefined): string {
   return value === null || value === undefined ? UNKNOWN : value.toLocaleString("zh-CN");
 }

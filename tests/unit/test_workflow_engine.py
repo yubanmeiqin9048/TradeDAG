@@ -83,7 +83,7 @@ def _quote(sec: Security, last: Decimal) -> Quote:
         last=last,
         open=last,
         previous_close=Decimal("10.00"),
-        change_pct=(last / Decimal("10.00") - 1) * 100,
+        change_rate=last / Decimal("10.00") - 1,
         bids=(),
         asks=(),
         book_stamp=stamp,
@@ -170,7 +170,9 @@ class _PureMemoryRoundEnv:
             if isinstance(nxt, Rejected):
                 raise nxt
             return nxt
-        return SourceResult(plugin_id, strategy_id, day, "ready", (), self.clock.now(), deadline, snapshot_id="s-empty")
+        return SourceResult(
+            plugin_id, strategy_id, day, "complete", (), self.clock.now(), deadline, snapshot_id="s-empty"
+        )
 
     def read_watchlist_members(self, watchlist_id: str, *, now: datetime) -> tuple[WatchlistMember, ...]:
         del watchlist_id, now
@@ -408,7 +410,7 @@ def test_workflow_engine_retries_waiting_source_and_propagates_upstream_block() 
                 "demo_src",
                 "alpha",
                 DAY,
-                "ready",
+                "complete",
                 (SEC_A, SEC_B),
                 t_next,
                 t_next + timedelta(minutes=1),

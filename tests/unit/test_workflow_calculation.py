@@ -32,9 +32,7 @@ from tradedag.workflow.models import (
     Comparison,
     ComparisonMeasurement,
     ConditionGroup,
-    ConstantOperand,
     Edge,
-    FormulaOperand,
     Graph,
     Member,
     MemberHolding,
@@ -66,9 +64,9 @@ SEC = Security("SH", "600000")
 
 def test_combine_union_auto_counts_distinct_original_strategies_and_handles_missing_snapshot():
     other = Security("SZ", "000001")
-    a = Member(SEC, ("plugin/a",), {}, (), None, None, None, None, strategy_hit_count=1)
+    a = Member(SEC, ("plugin/a",), (), None, None, None, None, strategy_hit_count=1)
     b = replace(a, subject=replace(SEC, name="浦发银行"), source_ids=("plugin/b",))
-    b_other = Member(other, ("plugin/b",), {}, (), None, None, None, None, strategy_hit_count=1)
+    b_other = Member(other, ("plugin/b",), (), None, None, None, None, strategy_hit_count=1)
     snapshots = {
         "plugin/a": frozenset({SEC}),
         "plugin/b": frozenset({SEC, other}),
@@ -109,10 +107,10 @@ def test_combine_mixed_sources_deduplicates_holdings_and_preserves_difference_th
     sec_b = Security("SZ", "000001", "平安银行")
     h1 = MemberHolding("u1", 300, 200, Decimal("10.50"))
     h2 = MemberHolding("u2", 500, 500, Decimal("11.00"))
-    src_a = Member(sec_a, ("plugin/a",), {}, (), None, None, None, None, strategy_hit_count=2)
-    src_b = Member(sec_b, ("plugin/a",), {}, (), None, None, None, None, strategy_hit_count=1)
-    pos_a_u1 = Member(sec_a, (), {}, (), None, None, None, 300, holdings=(h1,))
-    pos_a_both = Member(sec_a, (), {}, (), None, None, None, 800, holdings=(h1, h2))
+    src_a = Member(sec_a, ("plugin/a",), (), None, None, None, None, strategy_hit_count=2)
+    src_b = Member(sec_b, ("plugin/a",), (), None, None, None, None, strategy_hit_count=1)
+    pos_a_u1 = Member(sec_a, (), (), None, None, None, 300, holdings=(h1,))
+    pos_a_both = Member(sec_a, (), (), None, None, None, 800, holdings=(h1, h2))
 
     merged = combine(
         SetNode("set", "union"),
@@ -219,7 +217,9 @@ def test_set_position_identity_with_original_shares_and_live_deadlines(workflow_
             _n("sort", c),
             _n(
                 "sell",
-                TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), TradeRule(0, Pricing("bid", rank=1))),
+                TradeNode(
+                    "trade", "sell", "inherit", (), TradeSizing("all"), TradeRule(0, Pricing("counterparty", rank=1))
+                ),
             ),
             _n("intersection", SetNode("set", "intersection")),
             _n("difference", SetNode("set", "difference")),
@@ -278,7 +278,7 @@ def _route_config(*conditions, combine: Literal["all", "any"] = "all", show_othe
 
 
 def _filters():
-    config = _route_config(CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantOperand(0), None)))
+    config = _route_config(CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantValue(0), None)))
     return Graph(
         (_n("src", SourceNode("source", "niulai", "s")), _n("first", config), _n("again", config)),
         (Edge("a", "src", "out", "first", "in", "data"), Edge("b", "first", "rule-1", "again", "in", "data")),
@@ -290,7 +290,7 @@ def test_repeated_route_and_sort_publish_independent_results_per_round(workflow_
     svc, _, sources, _, formulas, _, _, clock = workflow_setup
     other = Security("SZ", "000001")
     sources.candidates.side_effect = lambda plugin, strategy, day, deadline: SourceResult(
-        plugin, strategy, day, "ready", (SEC, other), clock.now(), snapshot_id="source-snapshot"
+        plugin, strategy, day, "complete", (SEC, other), clock.now(), snapshot_id="source-snapshot"
     )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
@@ -340,13 +340,13 @@ def test_same_sort_on_different_route_ports_does_not_share_members(workflow_setu
     svc, _, sources, _, formulas, _, _, clock = workflow_setup
     other = Security("SZ", "000001")
     sources.candidates.side_effect = lambda plugin, strategy, day, deadline: SourceResult(
-        plugin, strategy, day, "ready", (SEC, other), clock.now(), snapshot_id="source-snapshot"
+        plugin, strategy, day, "complete", (SEC, other), clock.now(), snapshot_id="source-snapshot"
     )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
     formulas.evaluate.side_effect = lambda snapshot, inputs: {"out": 1 if inputs.subject == SEC else -1}
     source, first, _ = _filters().nodes
-    sort = SortNode("sort", "single", (SortTerm(FormulaOutputValue(USE, "out"), "descending", 1),))
+    sort = SortNode("sort", "lexicographic", (SortTerm(FormulaOutputValue(USE, "out"), "descending", 1),))
     graph = Graph(
         (source, first, _n("left", sort), _n("right", sort)),
         (
@@ -365,7 +365,7 @@ def test_same_sort_on_different_route_ports_does_not_share_members(workflow_setu
 def test_same_snapshot_and_fixed_inputs_reused_only_within_one_round(workflow_setup):
     svc, _, sources, _, formulas, _, _, clock = workflow_setup
     sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
-        p, s, d, "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
+        p, s, d, "complete", (SEC,), clock.now(), snapshot_id="source-snapshot"
     )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
@@ -385,7 +385,7 @@ def test_member_failure_continues_and_records_evidence(workflow_setup, code):
     bad = Security("SZ", "000001")
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", clock.now().date(), "ready", (SEC, bad), clock.now(), snapshot_id="source-snapshot"
+        "niulai", "s", clock.now().date(), "complete", (SEC, bad), clock.now(), snapshot_id="source-snapshot"
     )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
@@ -420,7 +420,7 @@ def test_all_members_incomputable_publishes_route_ports_but_blocks_sort_and_trad
     svc, _, sources, _, formulas, ledger, execution, clock = workflow_setup
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", clock.now().date(), "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
+        "niulai", "s", clock.now().date(), "complete", (SEC,), clock.now(), snapshot_id="source-snapshot"
     )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
@@ -433,9 +433,9 @@ def test_all_members_incomputable_publishes_route_ports_but_blocks_sort_and_trad
             _n("src", SourceNode("source", "niulai", "s")),
             _n(
                 "route",
-                _route_config(CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantOperand(0)))),
+                _route_config(CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantValue(0)))),
             ),
-            _n("sort", SortNode("sort", "single", (SortTerm(FormulaOutputValue(USE, "out"), "descending", 1),))),
+            _n("sort", SortNode("sort", "lexicographic", (SortTerm(FormulaOutputValue(USE, "out"), "descending", 1),))),
             _n("after_sort", TakeNode("take", 1)),
             _n(
                 "buy",
@@ -445,7 +445,7 @@ def test_all_members_incomputable_publishes_route_ports_but_blocks_sort_and_trad
                     "fixed",
                     ("u1",),
                     TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
-                    TradeRule(0, Pricing("ask", rank=1)),
+                    TradeRule(0, Pricing("counterparty", rank=1)),
                 ),
             ),
         ),
@@ -485,8 +485,8 @@ def test_common_failure_does_not_deliver_computed_prefix(
     snapshot = FormulaSnapshot(
         "snapshot", "run", Definition("factor", "值", "out:1;", (), (Output("out", "number"),)), USE
     )
-    rows = tuple(Member(s, (), {}, (), None, None, None, None) for s in (SEC, bad))
-    config = _route_config(CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantOperand(0))))
+    rows = tuple(Member(s, (), (), None, None, None, None) for s in (SEC, bad))
+    config = _route_config(CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantValue(0))))
     evidence = Evidence(service.clock.now() + timedelta(seconds=60))
 
     def evaluate(snap, inputs):
@@ -499,7 +499,7 @@ def test_common_failure_does_not_deliver_computed_prefix(
         calculate_route(service, "route", config, rows, {dump(USE): snapshot}, RoundCache(), evidence, 60, lambda: None)
     assert rejected.value.problem.code == code
     assert service.formulas.evaluate.call_count == 2
-    assert all(not row.outputs and row.evaluations == () for row in rows)
+    assert all(row.evaluations == () for row in rows)
 
 
 @pytest.mark.parametrize("public_failure", [False, True])
@@ -512,8 +512,8 @@ def test_factor_inputs_batch_quotes_after_all_histories(public_failure: bool) ->
         "snapshot", "run", Definition("factor", "值", "out:1;", (), (Output("out", "number"),)), USE
     )
     securities = (SEC, Security("SZ", "000001"))
-    rows = tuple(Member(sec, (), {}, (), None, None, None, None) for sec in securities)
-    config = _route_config(CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantOperand(0))))
+    rows = tuple(Member(sec, (), (), None, None, None, None) for sec in securities)
+    config = _route_config(CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantValue(0))))
     evidence = Evidence(service.clock.now() + timedelta(seconds=60))
     collected = []
 
@@ -597,7 +597,9 @@ def test_partial_sort_take_sell_uses_only_valid_positions(workflow_setup):
             _n("take", TakeNode("take", 1)),
             _n(
                 "sell",
-                TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), TradeRule(0, Pricing("bid", rank=1))),
+                TradeNode(
+                    "trade", "sell", "inherit", (), TradeSizing("all"), TradeRule(0, Pricing("counterparty", rank=1))
+                ),
             ),
         ),
         (
@@ -653,16 +655,16 @@ def test_multi_output_condition_combines_before_other_conditions(workflow_setup,
             inner,
             (
                 CompareCondition(
-                    FormulaOutputValue(replace(selection, outputs=("甲",)), "甲"), Comparison("ge", ConstantOperand(1))
+                    FormulaOutputValue(replace(selection, outputs=("甲",)), "甲"), Comparison("ge", ConstantValue(1))
                 ),
                 CompareCondition(
                     FormulaOutputValue(replace(selection, outputs=("乙",)), "乙"),
-                    Comparison("between", ConstantOperand(-0.5), ConstantOperand(0.5)),
+                    Comparison("between", ConstantValue(-0.5), ConstantValue(0.5)),
                 ),
             ),
         ),
         CompareCondition(
-            FormulaOutputValue(FormulaUse("multi", ("甲",), {}, USE.inputs), "甲"), Comparison("gt", ConstantOperand(2))
+            FormulaOutputValue(FormulaUse("multi", ("甲",), {}, USE.inputs), "甲"), Comparison("gt", ConstantValue(2))
         ),
         combine=outer,
     )
@@ -671,7 +673,7 @@ def test_multi_output_condition_combines_before_other_conditions(workflow_setup,
         (Edge("e", "src", "out", "route", "in", "data"),),
     )
     sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
-        p, s, d, "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
+        p, s, d, "complete", (SEC,), clock.now(), snapshot_id="source-snapshot"
     )
     wid, revision = _ready(svc, graph)
     saved = next(n.config for n in svc.get_revision(wid, revision).graph.nodes if n.node_id == "route")
@@ -694,17 +696,14 @@ def test_multi_output_condition_combines_before_other_conditions(workflow_setup,
     assert member.evaluations[0].port_id == "rule-1"
     assert member.evaluations[0].status == ("matched" if expected else "not_matched")
     assert [item.status for item in member.evaluations[0].condition.items] == [expected_first, expected_second]
-    snapshots = [formulas.get_snapshot(sid) for sid in state.snapshot_ids]
-    snap_a = next(s for s in snapshots if s.use.outputs == ("甲",))
-    snap_b = next(s for s in snapshots if s.use.outputs == ("乙",))
     if inner == "any":
-        assert member.outputs[snap_a.snapshot_id] == {"甲": 1}
-        assert snap_b.snapshot_id not in member.outputs
         assert [it.status for it in member.evaluations[0].condition.items[0].items] == ["matched", "not_evaluated"]
+        assert member.evaluations[0].condition.items[0].items[0].measurement == ComparisonMeasurement(1.0, 1.0, None)
+        assert member.evaluations[0].condition.items[0].items[1].measurement is None
     else:
-        assert member.outputs[snap_a.snapshot_id] == {"甲": 1}
-        assert member.outputs[snap_b.snapshot_id] == {"乙": -1}
         assert [it.status for it in member.evaluations[0].condition.items[0].items] == ["matched", "not_matched"]
+        assert member.evaluations[0].condition.items[0].items[0].measurement == ComparisonMeasurement(1.0, 1.0, None)
+        assert member.evaluations[0].condition.items[0].items[1].measurement == ComparisonMeasurement(-1.0, -0.5, 0.5)
     market.history.assert_not_called()
     market.quote.assert_not_called()
 
@@ -734,11 +733,11 @@ def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_s
             "all",
             (
                 CompareCondition(
-                    FormulaOutputValue(replace(selection, outputs=("甲",)), "甲"), Comparison("eq", ConstantOperand(1))
+                    FormulaOutputValue(replace(selection, outputs=("甲",)), "甲"), Comparison("eq", ConstantValue(1))
                 ),
                 CompareCondition(
                     FormulaOutputValue(replace(selection, outputs=("乙",)), "乙"),
-                    Comparison("between", ConstantOperand(-1), ConstantOperand(0)),
+                    Comparison("between", ConstantValue(-1), ConstantValue(0)),
                 ),
             ),
         ),
@@ -748,7 +747,7 @@ def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_s
         (Edge("a", "src", "out", "first", "in", "data"), Edge("b", "first", "rule-1", "again", "in", "data")),
     )
     sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
-        p, s, d, "ready", (replace(SEC, name="浦发银行"),), clock.now(), snapshot_id="source-snapshot"
+        p, s, d, "complete", (replace(SEC, name="浦发银行"),), clock.now(), snapshot_id="source-snapshot"
     )
     wid, revision = _ready(svc, graph)
     run = svc.trigger(wid, "entry", revision, "run")
@@ -767,7 +766,8 @@ def test_multi_output_range_reuses_one_snapshot_and_preserves_unknown(workflow_s
         assert states["again"].status == "succeeded"
         (member,) = svc.members(states["again"].result_id, port_id="rule-1").items
         assert member.evaluations[0].status == "matched" and member.security.name == "浦发银行"
-        assert {k: v for out_map in member.outputs.values() for k, v in out_map.items()} == {"甲": 1, "乙": -1}
+        assert member.evaluations[0].condition.items[0].items[0].measurement == ComparisonMeasurement(1.0, 1.0, None)
+        assert member.evaluations[0].condition.items[0].items[1].measurement == ComparisonMeasurement(-1.0, -1.0, 0.0)
 
 
 def test_skipped_member_with_older_quote_does_not_expire_retained_member() -> None:
@@ -811,8 +811,8 @@ def test_skipped_member_with_older_quote_does_not_expire_retained_member() -> No
         return {"out": 1}
 
     service.formulas.evaluate.side_effect = evaluate
-    rows = tuple(Member(sec, (), {}, (), None, None, None, None) for sec in (older, SEC))
-    config = _route_config(CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantOperand(0))))
+    rows = tuple(Member(sec, (), (), None, None, None, None) for sec in (older, SEC))
+    config = _route_config(CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantValue(0))))
     evidence = Evidence(now + timedelta(seconds=60))
 
     result = calculate_route(
@@ -831,7 +831,13 @@ def test_route_two_ports_exclusive_match_other_incomputable_and_trade_isolation(
     s_bad = Security("SZ", "000001")
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", clock.now().date(), "ready", (s_hit, s_miss, s_bad), clock.now(), snapshot_id="source-snapshot"
+        "niulai",
+        "s",
+        clock.now().date(),
+        "complete",
+        (s_hit, s_miss, s_bad),
+        clock.now(),
+        snapshot_id="source-snapshot",
     )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
@@ -845,7 +851,7 @@ def test_route_two_ports_exclusive_match_other_incomputable_and_trade_isolation(
     ledger.units.side_effect = lambda tx, ids: tuple(
         Unit(i, UnitConfig(i, 5), False, Decimal(1), Decimal(0), 0, ()) for i in ids
     )
-    route_cfg = _route_config(CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantOperand(10))))
+    route_cfg = _route_config(CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantValue(10))))
     graph = Graph(
         (
             _n("src", SourceNode("source", "niulai", "s")),
@@ -858,7 +864,7 @@ def test_route_two_ports_exclusive_match_other_incomputable_and_trade_isolation(
                     "fixed",
                     ("u1",),
                     TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
-                    TradeRule(1, Pricing("ask", rank=1)),
+                    TradeRule(1, Pricing("counterparty", rank=1)),
                 ),
             ),
             _n(
@@ -869,7 +875,7 @@ def test_route_two_ports_exclusive_match_other_incomputable_and_trade_isolation(
                     "fixed",
                     ("u2",),
                     TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
-                    TradeRule(2, Pricing("ask", rank=1)),
+                    TradeRule(2, Pricing("counterparty", rank=1)),
                 ),
             ),
         ),
@@ -911,7 +917,7 @@ def test_route_unconnected_match_port_stops_fallthrough_and_keeps_members(workfl
     s_miss = Security("SH", "600002")
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", clock.now().date(), "ready", (s_hit, s_miss), clock.now(), snapshot_id="source-snapshot"
+        "niulai", "s", clock.now().date(), "complete", (s_hit, s_miss), clock.now(), snapshot_id="source-snapshot"
     )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
@@ -922,7 +928,7 @@ def test_route_unconnected_match_port_stops_fallthrough_and_keeps_members(workfl
             _n("src", SourceNode("source", "niulai", "s")),
             _n(
                 "route",
-                _route_config(CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantOperand(10)))),
+                _route_config(CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantValue(10)))),
             ),
             _n("other_take", TakeNode("take", 5)),
         ),
@@ -944,7 +950,7 @@ def test_route_empty_input_delivers_succeeded_empty_ports(workflow_setup):
     svc, _, sources, _, formulas, *_, clock = workflow_setup
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", clock.now().date(), "ready", (), clock.now(), snapshot_id="source-snapshot"
+        "niulai", "s", clock.now().date(), "complete", (), clock.now(), snapshot_id="source-snapshot"
     )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
@@ -954,7 +960,7 @@ def test_route_empty_input_delivers_succeeded_empty_ports(workflow_setup):
             _n("src", SourceNode("source", "niulai", "s")),
             _n(
                 "route",
-                _route_config(CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantOperand(10)))),
+                _route_config(CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantValue(10)))),
             ),
             _n("hit_take", TakeNode("take", 5)),
             _n("other_take", TakeNode("take", 5)),
@@ -1019,15 +1025,19 @@ def test_route_two_units_same_stock_judged_independently_by_own_cost(workflow_se
             _n("pos", PositionsNode("positions", ("u1", "u2"))),
             _n(
                 "route",
-                _route_config(CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantOperand(10)))),
+                _route_config(CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantValue(10)))),
             ),
             _n(
                 "sell_profit",
-                TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), TradeRule(1, Pricing("bid", rank=1))),
+                TradeNode(
+                    "trade", "sell", "inherit", (), TradeSizing("all"), TradeRule(1, Pricing("counterparty", rank=1))
+                ),
             ),
             _n(
                 "sell_hold",
-                TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), TradeRule(2, Pricing("bid", rank=1))),
+                TradeNode(
+                    "trade", "sell", "inherit", (), TradeSizing("all"), TradeRule(2, Pricing("counterparty", rank=1))
+                ),
             ),
         ),
         (
@@ -1092,8 +1102,8 @@ def test_kleene_three_valued_logic_for_groups_and_multi_output(
                     ConditionGroup(
                         combine,
                         (
-                            CompareCondition(FormulaOutputValue(use_l, "out"), Comparison("gt", ConstantOperand(5))),
-                            CompareCondition(FormulaOutputValue(use_r, "out"), Comparison("gt", ConstantOperand(5))),
+                            CompareCondition(FormulaOutputValue(use_l, "out"), Comparison("gt", ConstantValue(5))),
+                            CompareCondition(FormulaOutputValue(use_r, "out"), Comparison("gt", ConstantValue(5))),
                         ),
                     ),
                 ),
@@ -1126,11 +1136,11 @@ def test_kleene_three_valued_logic_for_groups_and_multi_output(
                                 (
                                     CompareCondition(
                                         FormulaOutputValue(replace(use_m, outputs=("甲",)), "甲"),
-                                        Comparison("gt", ConstantOperand(5)),
+                                        Comparison("gt", ConstantValue(5)),
                                     ),
                                     CompareCondition(
                                         FormulaOutputValue(replace(use_m, outputs=("乙",)), "乙"),
-                                        Comparison("gt", ConstantOperand(5)),
+                                        Comparison("gt", ConstantValue(5)),
                                     ),
                                 ),
                             ),
@@ -1143,7 +1153,7 @@ def test_kleene_three_valued_logic_for_groups_and_multi_output(
 
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", clock.now().date(), "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
+        "niulai", "s", clock.now().date(), "complete", (SEC,), clock.now(), snapshot_id="source-snapshot"
     )
     graph = Graph(
         (_n("src", SourceNode("source", "niulai", "s")), _n("route", config)),
@@ -1218,25 +1228,25 @@ def test_nested_groups_and_independent_multi_output_combine_roundtrip(workflow_s
                                 FormulaOutputValue(
                                     replace(FormulaUse("f_multi", ("甲", "乙"), {}, USE.inputs), outputs=("甲",)), "甲"
                                 ),
-                                Comparison("gt", ConstantOperand(5)),
+                                Comparison("gt", ConstantValue(5)),
                             ),
                             CompareCondition(
                                 FormulaOutputValue(
                                     replace(FormulaUse("f_multi", ("甲", "乙"), {}, USE.inputs), outputs=("乙",)), "乙"
                                 ),
-                                Comparison("gt", ConstantOperand(5)),
+                                Comparison("gt", ConstantValue(5)),
                             ),
                         ),
                     ),
                     CompareCondition(
                         FormulaOutputValue(FormulaUse("f_backup", ("out",), {}, USE.inputs), "out"),
-                        Comparison("ge", ConstantOperand(10)),
+                        Comparison("ge", ConstantValue(10)),
                     ),
                 ),
             ),
             CompareCondition(
                 FormulaOutputValue(FormulaUse("f_gate", ("out",), {}, USE.inputs), "out"),
-                Comparison("ge", ConstantOperand(8)),
+                Comparison("ge", ConstantValue(8)),
             ),
         ),
     )
@@ -1247,7 +1257,7 @@ def test_nested_groups_and_independent_multi_output_combine_roundtrip(workflow_s
     )
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", clock.now().date(), "ready", (SEC,), clock.now(), snapshot_id="source-snapshot"
+        "niulai", "s", clock.now().date(), "complete", (SEC,), clock.now(), snapshot_id="source-snapshot"
     )
     wid, rev = _ready(svc, graph)
     saved_cfg = next(n.config for n in svc.get_revision(wid, rev).graph.nodes if n.node_id == "route")
@@ -1347,7 +1357,7 @@ def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluat
 
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", now.date(), "ready", (s_short,), now, snapshot_id="snap-only-short"
+        "niulai", "s", now.date(), "complete", (s_short,), now, snapshot_id="snap-only-short"
     )
     config_all = RouteNode(
         "route",
@@ -1358,10 +1368,8 @@ def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluat
                 ConditionGroup(
                     "all",
                     (
-                        CompareCondition(FormulaOutputValue(use_cheap, "out"), Comparison("ge", ConstantOperand(10))),
-                        CompareCondition(
-                            FormulaOutputValue(use_expensive, "out"), Comparison("ge", ConstantOperand(10))
-                        ),
+                        CompareCondition(FormulaOutputValue(use_cheap, "out"), Comparison("ge", ConstantValue(10))),
+                        CompareCondition(FormulaOutputValue(use_expensive, "out"), Comparison("ge", ConstantValue(10))),
                     ),
                 ),
             ),
@@ -1383,10 +1391,10 @@ def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluat
     (m_short,) = svc.port_members(run1.run_id, "route", "other").items
     assert m_short.evaluations[0].status == "not_matched"
     assert [it.status for it in m_short.evaluations[0].condition.items] == ["not_matched", "not_evaluated"]
-    assert len(m_short.outputs) == 1
+    assert m_short.evaluations[0].condition.items[1].measurement is None
 
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", now.date(), "ready", (s_short, s_need), now, snapshot_id="snap-mixed"
+        "niulai", "s", now.date(), "complete", (s_short, s_need), now, snapshot_id="snap-mixed"
     )
     run2 = svc.trigger(wid, "entry", rev, "mixed-short")
     assert _finished(svc, run2.run_id).status == "succeeded"
@@ -1399,13 +1407,13 @@ def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluat
     assert [it.status for it in m_hit.evaluations[0].condition.items] == ["matched", "matched"]
     assert m_other.subject == s_short
     assert [it.status for it in m_other.evaluations[0].condition.items] == ["not_matched", "not_evaluated"]
-    assert len(m_other.outputs) == 1
+    assert m_other.evaluations[0].condition.items[1].measurement is None
 
     market.history.reset_mock()
     market.quote_many.reset_mock()
     market.facts_many.reset_mock()
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", now.date(), "ready", (s_need,), now, snapshot_id="snap-any-short"
+        "niulai", "s", now.date(), "complete", (s_need,), now, snapshot_id="snap-any-short"
     )
     config_any = RouteNode(
         "route",
@@ -1416,10 +1424,8 @@ def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluat
                 ConditionGroup(
                     "any",
                     (
-                        CompareCondition(FormulaOutputValue(use_cheap, "out"), Comparison("ge", ConstantOperand(10))),
-                        CompareCondition(
-                            FormulaOutputValue(use_expensive, "out"), Comparison("ge", ConstantOperand(10))
-                        ),
+                        CompareCondition(FormulaOutputValue(use_cheap, "out"), Comparison("ge", ConstantValue(10))),
+                        CompareCondition(FormulaOutputValue(use_expensive, "out"), Comparison("ge", ConstantValue(10))),
                     ),
                 ),
             ),
@@ -1486,7 +1492,7 @@ def test_high_priority_unknown_stops_lower_rules_while_other_members_continue(wo
     }
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", now.date(), "ready", (s_unknown, s_rule2, s_other), now, snapshot_id="snap-multi-rule"
+        "niulai", "s", now.date(), "complete", (s_unknown, s_rule2, s_other), now, snapshot_id="snap-multi-rule"
     )
     config = RouteNode(
         "route",
@@ -1495,14 +1501,14 @@ def test_high_priority_unknown_stops_lower_rules_while_other_members_continue(wo
                 "rule-1",
                 "一档",
                 ConditionGroup(
-                    "all", (CompareCondition(FormulaOutputValue(use_r1, "out"), Comparison("ge", ConstantOperand(20))),)
+                    "all", (CompareCondition(FormulaOutputValue(use_r1, "out"), Comparison("ge", ConstantValue(20))),)
                 ),
             ),
             RouteRule(
                 "rule-2",
                 "二档",
                 ConditionGroup(
-                    "all", (CompareCondition(FormulaOutputValue(use_r2, "out"), Comparison("ge", ConstantOperand(10))),)
+                    "all", (CompareCondition(FormulaOutputValue(use_r2, "out"), Comparison("ge", ConstantValue(10))),)
                 ),
             ),
         ),
@@ -1576,11 +1582,11 @@ def test_multi_output_short_circuit_skips_expensive_second_output_fetch(workflow
                             (
                                 CompareCondition(
                                     FormulaOutputValue(replace(use_m, outputs=("甲",)), "甲"),
-                                    Comparison("ge", ConstantOperand(10)),
+                                    Comparison("ge", ConstantValue(10)),
                                 ),
                                 CompareCondition(
                                     FormulaOutputValue(replace(use_m, outputs=("乙",)), "乙"),
-                                    Comparison("ge", ConstantOperand(0)),
+                                    Comparison("ge", ConstantValue(0)),
                                 ),
                             ),
                         ),
@@ -1592,7 +1598,7 @@ def test_multi_output_short_circuit_skips_expensive_second_output_fetch(workflow
     )
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", now.date(), "ready", (SEC,), now, snapshot_id="snap-multi-lazy"
+        "niulai", "s", now.date(), "complete", (SEC,), now, snapshot_id="snap-multi-lazy"
     )
     wid, rev = _ready(
         svc,
@@ -1610,7 +1616,8 @@ def test_multi_output_short_circuit_skips_expensive_second_output_fetch(workflow
     group_eval = member.evaluations[0].condition.items[0]
     assert group_eval.status == "not_matched"
     assert [it.status for it in group_eval.items] == ["not_matched", "not_evaluated"]
-    assert list(member.outputs.values()) == [{"甲": 1.0}]
+    assert group_eval.items[0].measurement == ComparisonMeasurement(1.0, 10.0, None)
+    assert group_eval.items[1].measurement is None
 
 
 def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fallthrough(disk_workflow_setup):
@@ -1663,7 +1670,7 @@ def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fa
         "tier-20",
         "高收益止盈",
         ConditionGroup(
-            "all", (CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantOperand(20.0))),)
+            "all", (CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantValue(20.0))),)
         ),
         custom_name=True,
     )
@@ -1671,7 +1678,7 @@ def test_multi_rule_priority_reorder_preserves_port_edges_and_disconnected_no_fa
         "tier-10",
         "收益率 ≥ 10",
         ConditionGroup(
-            "all", (CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantOperand(10.0))),)
+            "all", (CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantValue(10.0))),)
         ),
         custom_name=False,
     )
@@ -1785,7 +1792,11 @@ def test_cross_factor_and_same_formula_different_params_comparison_with_frozen_s
                 "短均大于长均",
                 ConditionGroup(
                     "all",
-                    (CompareCondition(FormulaOperand(ma2, "均线"), Comparison("gt", FormulaOperand(ma4, "均线"))),),
+                    (
+                        CompareCondition(
+                            FormulaOutputValue(ma2, "均线"), Comparison("gt", FormulaOutputValue(ma4, "均线"))
+                        ),
+                    ),
                 ),
             ),
             RouteRule(
@@ -1795,8 +1806,8 @@ def test_cross_factor_and_same_formula_different_params_comparison_with_frozen_s
                     "all",
                     (
                         CompareCondition(
-                            FormulaOperand(close_use, "收盘"),
-                            Comparison("between", FormulaOperand(ma2, "均线"), FormulaOperand(ma4, "均线")),
+                            FormulaOutputValue(close_use, "收盘"),
+                            Comparison("between", FormulaOutputValue(ma2, "均线"), FormulaOutputValue(ma4, "均线")),
                         ),
                     ),
                 ),
@@ -1816,8 +1827,8 @@ def test_cross_factor_and_same_formula_different_params_comparison_with_frozen_s
     assert isinstance(reopened_route, RouteNode)
     rule1_cond = reopened_route.rules[0].condition.items[0]
     assert isinstance(rule1_cond, CompareCondition)
-    assert isinstance(rule1_cond.left, FormulaOperand) and rule1_cond.left.use.parameters == {"N": ConstantValue(2)}
-    assert isinstance(rule1_cond.comparison.threshold, FormulaOperand)
+    assert isinstance(rule1_cond.left, FormulaOutputValue) and rule1_cond.left.use.parameters == {"N": ConstantValue(2)}
+    assert isinstance(rule1_cond.comparison.threshold, FormulaOutputValue)
     assert rule1_cond.comparison.threshold.use.parameters == {"N": ConstantValue(4)}
 
     s_a = Security("SH", "600001")
@@ -1852,7 +1863,7 @@ def test_cross_factor_and_same_formula_different_params_comparison_with_frozen_s
     market.history.side_effect = fake_history
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", now.date(), "ready", (s_a, s_b, s_c, s_d), now, snapshot_id="src-snap"
+        "niulai", "s", now.date(), "complete", (s_a, s_b, s_c, s_d), now, snapshot_id="src-snap"
     )
 
     run = svc.trigger(wid, "entry", rev, "cross-factor-run")
@@ -1869,7 +1880,6 @@ def test_cross_factor_and_same_formula_different_params_comparison_with_frozen_s
     assert [m.subject for m in incomp] == [s_d]
 
     assert golden[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(13.0, 11.75, None)
-    assert len(golden[0].outputs) == 2
     assert band[0].evaluations[0].condition.items[0].measurement == ComparisonMeasurement(12.0, 13.5, None)
     assert band[0].evaluations[1].condition.items[0].measurement == ComparisonMeasurement(12.0, 12.0, 13.5)
     assert other[0].evaluations[1].condition.items[0].measurement == ComparisonMeasurement(10.0, 13.0, 16.0)
@@ -1901,24 +1911,24 @@ def test_between_inverted_runtime_bounds_and_missing_upper_bound(workflow_setup)
 
     spec = InputSpec("day", "none", False, 1)
     inv_cond = CompareCondition(
-        FormulaOperand(FormulaUse("f_val", ("值",), {}, spec), "值"),
+        FormulaOutputValue(FormulaUse("f_val", ("值",), {}, spec), "值"),
         Comparison(
             "between",
-            FormulaOperand(FormulaUse("f_lo", ("值",), {}, spec), "值"),
-            FormulaOperand(FormulaUse("f_hi", ("值",), {}, spec), "值"),
+            FormulaOutputValue(FormulaUse("f_lo", ("值",), {}, spec), "值"),
+            FormulaOutputValue(FormulaUse("f_hi", ("值",), {}, spec), "值"),
         ),
     )
     bad_upper_cond = CompareCondition(
-        FormulaOperand(FormulaUse("f_val", ("值",), {}, spec), "值"),
+        FormulaOutputValue(FormulaUse("f_val", ("值",), {}, spec), "值"),
         Comparison(
             "between",
-            ConstantOperand(10),
-            FormulaOperand(FormulaUse("f_bad", ("值",), {}, spec), "值"),
+            ConstantValue(10),
+            FormulaOutputValue(FormulaUse("f_bad", ("值",), {}, spec), "值"),
         ),
     )
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", clock.now().date(), "ready", (SEC,), clock.now(), snapshot_id="s-snap"
+        "niulai", "s", clock.now().date(), "complete", (SEC,), clock.now(), snapshot_id="s-snap"
     )
 
     g1 = Graph(
@@ -1993,10 +2003,10 @@ def test_invalid_operand_reference_or_compile_error_blocks_save_and_start(workfl
                                 "all",
                                 (
                                     CompareCondition(
-                                        FormulaOperand(FormulaUse("f_left", ("值",), {}, spec), "值"),
+                                        FormulaOutputValue(FormulaUse("f_left", ("值",), {}, spec), "值"),
                                         Comparison(
                                             "gt",
-                                            FormulaOperand(FormulaUse("missing_formula", ("值",), {}, spec), "值"),
+                                            FormulaOutputValue(FormulaUse("missing_formula", ("值",), {}, spec), "值"),
                                         ),
                                     ),
                                 ),
@@ -2029,10 +2039,10 @@ def test_invalid_operand_reference_or_compile_error_blocks_save_and_start(workfl
                                 "all",
                                 (
                                     CompareCondition(
-                                        FormulaOperand(FormulaUse("f_left", ("值",), {}, spec), "值"),
+                                        FormulaOutputValue(FormulaUse("f_left", ("值",), {}, spec), "值"),
                                         Comparison(
                                             "gt",
-                                            FormulaOperand(FormulaUse("f_right", ("值",), {}, spec), "值"),
+                                            FormulaOutputValue(FormulaUse("f_right", ("值",), {}, spec), "值"),
                                         ),
                                     ),
                                 ),
@@ -2094,7 +2104,7 @@ def test_constant_vs_constant_cannot_lift_trade_restriction_at_runtime(workflow_
                 "r1",
                 "均线过滤",
                 ConditionGroup(
-                    "all", (CompareCondition(FormulaOperand(ma_use, "均线"), Comparison("gt", ConstantOperand(0))),)
+                    "all", (CompareCondition(FormulaOutputValue(ma_use, "均线"), Comparison("gt", ConstantValue(0))),)
                 ),
             ),
         ),
@@ -2107,7 +2117,7 @@ def test_constant_vs_constant_cannot_lift_trade_restriction_at_runtime(workflow_
             RouteRule(
                 "r1",
                 "纯常量",
-                ConditionGroup("all", (CompareCondition(ConstantOperand(10), Comparison("gt", ConstantOperand(5))),)),
+                ConditionGroup("all", (CompareCondition(ConstantValue(10), Comparison("gt", ConstantValue(5))),)),
             ),
         ),
         match_mode="exclusive",
@@ -2119,13 +2129,13 @@ def test_constant_vs_constant_cannot_lift_trade_restriction_at_runtime(workflow_
                 "r1",
                 "持有满5天",
                 ConditionGroup(
-                    "all", (CompareCondition(FormulaOperand(held_use, "天数"), Comparison("ge", ConstantOperand(5))),)
+                    "all", (CompareCondition(FormulaOutputValue(held_use, "天数"), Comparison("ge", ConstantValue(5))),)
                 ),
             ),
         ),
         match_mode="exclusive",
     )
-    sell_rule = TradeRule(1, Pricing("previous_close"))
+    sell_rule = TradeRule(1, Pricing("value", value=FieldRefValue("market", "previous_close")))
     graph = Graph(
         (
             _n("pos", PositionsNode("positions", ("u1",))),
@@ -2164,7 +2174,7 @@ def test_independent_route_keeps_unknowns_local_and_traces_all_reasons(workflow_
     only_unknown = Security("SZ", "000001")
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", clock.now().date(), "ready", (SEC, only_unknown), clock.now(), snapshot_id="source-snapshot"
+        "niulai", "s", clock.now().date(), "complete", (SEC, only_unknown), clock.now(), snapshot_id="source-snapshot"
     )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
@@ -2177,7 +2187,7 @@ def test_independent_route_keeps_unknowns_local_and_traces_all_reasons(workflow_
     formulas.evaluate.side_effect = evaluate
 
     def rule(port_id, use, threshold):
-        condition = CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantOperand(threshold)))
+        condition = CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantValue(threshold)))
         return RouteRule(port_id, port_id, ConditionGroup("all", (condition,)))
 
     rules = (rule("a", USE, 1), rule("b", SKIP, 1), rule("c", USE, 2), rule("d", replace(USE, formula_id="bad"), 1))
@@ -2231,8 +2241,8 @@ def test_route_input_total_matched_port_stop_reason_and_empty_input(workflow_set
     formulas.save_formula(Definition("f_close", "收盘价", "价:C;", (), (Output("价", "number"),)))
     formulas.save_formula(Definition("f_ma4", "四日均线", "均:MA(C,4);", (), (Output("均", "number"),)))
     spec = InputSpec("day", "none", False, 10)
-    close_op = FormulaOperand(FormulaUse("f_close", ("价",), {}, spec), "价")
-    ma4_op = FormulaOperand(FormulaUse("f_ma4", ("均",), {}, spec), "均")
+    close_op = FormulaOutputValue(FormulaUse("f_close", ("价",), {}, spec), "价")
+    ma4_op = FormulaOutputValue(FormulaUse("f_ma4", ("均",), {}, spec), "均")
 
     s_hit1 = Security("SH", "600001")
     s_hit2 = Security("SH", "600002")
@@ -2266,7 +2276,7 @@ def test_route_input_total_matched_port_stop_reason_and_empty_input(workflow_set
     market.history.side_effect = fake_history
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", now.date(), "ready", (s_hit1, s_hit2, s_other, s_inc), now, snapshot_id="src-snap"
+        "niulai", "s", now.date(), "complete", (s_hit1, s_hit2, s_other, s_inc), now, snapshot_id="src-snap"
     )
 
     r_main = RouteNode(
@@ -2275,20 +2285,20 @@ def test_route_input_total_matched_port_stop_reason_and_empty_input(workflow_set
             RouteRule(
                 "r1",
                 "高档",
-                ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantOperand(20))),)),
+                ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantValue(20))),)),
             ),
             RouteRule(
                 "r2",
                 "中档",
-                ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantOperand(10))),)),
+                ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantValue(10))),)),
             ),
             RouteRule(
                 "r3",
                 "均线高档",
-                ConditionGroup("all", (CompareCondition(ma4_op, Comparison("ge", ConstantOperand(100))),)),
+                ConditionGroup("all", (CompareCondition(ma4_op, Comparison("ge", ConstantValue(100))),)),
             ),
             RouteRule(
-                "r4", "末档", ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantOperand(9))),))
+                "r4", "末档", ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantValue(9))),))
             ),
         ),
         match_mode="exclusive",
@@ -2300,7 +2310,7 @@ def test_route_input_total_matched_port_stop_reason_and_empty_input(workflow_set
             RouteRule(
                 "n1",
                 "高价确认",
-                ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantOperand(25))),)),
+                ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantValue(25))),)),
             ),
         ),
         match_mode="exclusive",
@@ -2311,7 +2321,7 @@ def test_route_input_total_matched_port_stop_reason_and_empty_input(workflow_set
             RouteRule(
                 "e1",
                 "空输入规则",
-                ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantOperand(1))),)),
+                ConditionGroup("all", (CompareCondition(close_op, Comparison("ge", ConstantValue(1))),)),
             ),
         ),
         match_mode="exclusive",
@@ -2380,8 +2390,8 @@ def test_member_trace_distinguishes_position_units_and_records_union_and_blocked
     formulas.save_formula(Definition("f_held", "持有天数", "天数:持有交易日数;", (), (Output("天数", "number"),)))
     formulas.save_formula(Definition("f_bad", "除零异常", "值:1/0;", (), (Output("值", "number"),)))
     spec = InputSpec("day", "none", False, 1)
-    held_op = FormulaOperand(FormulaUse("f_held", ("天数",), {}, spec), "天数")
-    bad_op = FormulaOperand(FormulaUse("f_bad", ("值",), {}, spec), "值")
+    held_op = FormulaOutputValue(FormulaUse("f_held", ("天数",), {}, spec), "天数")
+    bad_op = FormulaOutputValue(FormulaUse("f_bad", ("值",), {}, spec), "值")
 
     sec = Security("SH", "600000")
     p_u1 = PositionKey("u1", sec)
@@ -2407,7 +2417,7 @@ def test_member_trace_distinguishes_position_units_and_records_union_and_blocked
             RouteRule(
                 "long",
                 "持有满5天",
-                ConditionGroup("all", (CompareCondition(held_op, Comparison("ge", ConstantOperand(5))),)),
+                ConditionGroup("all", (CompareCondition(held_op, Comparison("ge", ConstantValue(5))),)),
             ),
         ),
         match_mode="exclusive",
@@ -2418,7 +2428,7 @@ def test_member_trace_distinguishes_position_units_and_records_union_and_blocked
             RouteRule(
                 "bad",
                 "必然不可计算",
-                ConditionGroup("all", (CompareCondition(bad_op, Comparison("gt", ConstantOperand(0))),)),
+                ConditionGroup("all", (CompareCondition(bad_op, Comparison("gt", ConstantValue(0))),)),
             ),
         ),
         match_mode="exclusive",
@@ -2430,12 +2440,12 @@ def test_member_trace_distinguishes_position_units_and_records_union_and_blocked
             RouteRule(
                 "c1",
                 "纯常量",
-                ConditionGroup("all", (CompareCondition(ConstantOperand(2), Comparison("gt", ConstantOperand(1))),)),
+                ConditionGroup("all", (CompareCondition(ConstantValue(2), Comparison("gt", ConstantValue(1))),)),
             ),
         ),
         match_mode="exclusive",
     )
-    sell_rule = TradeRule(1, Pricing("previous_close"))
+    sell_rule = TradeRule(1, Pricing("value", value=FieldRefValue("market", "previous_close")))
     graph = Graph(
         (
             _n("pos", PositionsNode("positions", ("u1", "u2"))),
@@ -2486,7 +2496,7 @@ def test_route_preserves_original_rank_and_score_take_uses_current_position_and_
     stocks = tuple(Security("SZ", f"{i:06}") for i in range(1, 6))
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", clock.now().date(), "ready", stocks, clock.now(), snapshot_id="src-135"
+        "niulai", "s", clock.now().date(), "complete", stocks, clock.now(), snapshot_id="src-135"
     )
     score_use = FormulaUse("f_score", ("分",), {}, USE.inputs)
     odd_use = FormulaUse("f_odd", ("奇",), {}, USE.inputs)
@@ -2509,7 +2519,7 @@ def test_route_preserves_original_rank_and_score_take_uses_current_position_and_
                 "奇数档",
                 ConditionGroup(
                     "all",
-                    (CompareCondition(FormulaOperand(odd_use, "奇"), Comparison("eq", ConstantOperand(1))),),
+                    (CompareCondition(FormulaOutputValue(odd_use, "奇"), Comparison("eq", ConstantValue(1))),),
                 ),
             ),
         ),
@@ -2522,7 +2532,7 @@ def test_route_preserves_original_rank_and_score_take_uses_current_position_and_
                 "top2",
                 "原名次前二",
                 ConditionGroup(
-                    "all", (CompareCondition(FieldRefValue("sort", "rank"), Comparison("le", ConstantOperand(2))),)
+                    "all", (CompareCondition(FieldRefValue("sort", "rank"), Comparison("le", ConstantValue(2))),)
                 ),
             ),
         ),
@@ -2535,7 +2545,7 @@ def test_route_preserves_original_rank_and_score_take_uses_current_position_and_
                 "high_score",
                 "高评分",
                 ConditionGroup(
-                    "all", (CompareCondition(FieldRefValue("sort", "score"), Comparison("ge", ConstantOperand(30))),)
+                    "all", (CompareCondition(FieldRefValue("sort", "score"), Comparison("ge", ConstantValue(30))),)
                 ),
             ),
         ),
@@ -2544,16 +2554,29 @@ def test_route_preserves_original_rank_and_score_take_uses_current_position_and_
     graph = Graph(
         (
             _n("src", SourceNode("source", "niulai", "s")),
-            _n("sort1", SortNode("sort", "single", (SortTerm(FormulaOutputValue(score_use, "分"), "descending", 1),))),
+            _n(
+                "sort1",
+                SortNode("sort", "lexicographic", (SortTerm(FormulaOutputValue(score_use, "分"), "descending", 1),)),
+            ),
             _n("route_odd", route_odd),
             _n("take2", TakeNode("take", 2)),
             _n("route_rank2", route_rank2),
             _n("route_score30", route_score30),
-            _n("sort2", SortNode("sort", "single", (SortTerm(FormulaOutputValue(score_use, "分"), "descending", 1),))),
+            _n(
+                "sort2",
+                SortNode("sort", "lexicographic", (SortTerm(FormulaOutputValue(score_use, "分"), "descending", 1),)),
+            ),
             _n("route_resorted_rank2", route_rank2),
             _n(
                 "sort_lex",
-                SortNode("sort", "lexicographic", (SortTerm(FormulaOutputValue(score_use, "分"), "descending", 1),)),
+                SortNode(
+                    "sort",
+                    "lexicographic",
+                    (
+                        SortTerm(FormulaOutputValue(score_use, "分"), "descending", 1),
+                        SortTerm(FormulaOutputValue(odd_use, "奇"), "descending", 1),
+                    ),
+                ),
             ),
             _n("route_lex_odd", route_odd),
             _n("take_lex2", TakeNode("take", 2)),
@@ -2635,20 +2658,20 @@ def test_set_operation_clears_rank_and_never_inherits_priority_from_wiring_rule_
     ledger.units.side_effect = lambda tx, ids: tuple(
         Unit(i, UnitConfig(i, 5), False, Decimal(100000), Decimal(0), 0, ()) for i in ids
     )
-    buy_rule = TradeRule(0, Pricing("ask", rank=1))
+    buy_rule = TradeRule(0, Pricing("counterparty", rank=1))
 
     high_rule = RouteRule(
         "r_high",
         "高分档",
         ConditionGroup(
-            "all", (CompareCondition(FormulaOperand(score_use, "分"), Comparison("ge", ConstantOperand(50))),)
+            "all", (CompareCondition(FormulaOutputValue(score_use, "分"), Comparison("ge", ConstantValue(50))),)
         ),
     )
     low_rule = RouteRule(
         "r_low",
         "低分档",
         ConditionGroup(
-            "all", (CompareCondition(FormulaOperand(score_use, "分"), Comparison("le", ConstantOperand(10))),)
+            "all", (CompareCondition(FormulaOutputValue(score_use, "分"), Comparison("le", ConstantValue(10))),)
         ),
     )
 
@@ -2656,11 +2679,14 @@ def test_set_operation_clears_rank_and_never_inherits_priority_from_wiring_rule_
         execution.plan_batch.reset_mock()
         sources.candidates.side_effect = None
         sources.candidates.return_value = SourceResult(
-            "niulai", "s", clock.now().date(), "ready", (s_high, s_low), clock.now(), snapshot_id="src-prio"
+            "niulai", "s", clock.now().date(), "complete", (s_high, s_low), clock.now(), snapshot_id="src-prio"
         )
         nodes = [
             _n("src", SourceNode("source", "niulai", "s")),
-            _n("sort1", SortNode("sort", "single", (SortTerm(FormulaOutputValue(score_use, "分"), "descending", 1),))),
+            _n(
+                "sort1",
+                SortNode("sort", "lexicographic", (SortTerm(FormulaOutputValue(score_use, "分"), "descending", 1),)),
+            ),
             _n("route", RouteNode("route", rules, match_mode="exclusive")),
             _n("union", SetNode("set", "union")),
             _n(
@@ -2684,7 +2710,9 @@ def test_set_operation_clears_rank_and_never_inherits_priority_from_wiring_rule_
             nodes.append(
                 _n(
                     "sort2",
-                    SortNode("sort", "single", (SortTerm(FormulaOutputValue(score_use, "分"), "descending", 1),)),
+                    SortNode(
+                        "sort", "lexicographic", (SortTerm(FormulaOutputValue(score_use, "分"), "descending", 1),)
+                    ),
                 )
             )
             edges.extend(
@@ -2730,9 +2758,11 @@ def test_set_operation_clears_rank_and_never_inherits_priority_from_wiring_rule_
             if calls["high"] == 1:
                 return SourceResult(plugin_id, strategy_id, trading_date, "pending", (), now, next_check_at=now)
             completed.append("high")
-            return SourceResult(plugin_id, strategy_id, trading_date, "ready", (s_high,), now, snapshot_id="snap-high")
+            return SourceResult(
+                plugin_id, strategy_id, trading_date, "complete", (s_high,), now, snapshot_id="snap-high"
+            )
         completed.append("low")
-        return SourceResult(plugin_id, strategy_id, trading_date, "ready", (s_low,), now, snapshot_id="snap-low")
+        return SourceResult(plugin_id, strategy_id, trading_date, "complete", (s_low,), now, snapshot_id="snap-low")
 
     sources.candidates.side_effect = delayed_sources
     g_async = Graph(
@@ -2777,7 +2807,7 @@ def test_sort_all_members_incomputable_blocks_downstream_route_take_and_buy(work
     stocks = tuple(Security("SZ", f"{i:06}") for i in range(1, 4))
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", clock.now().date(), "ready", stocks, clock.now(), snapshot_id="src-all-bad"
+        "niulai", "s", clock.now().date(), "complete", stocks, clock.now(), snapshot_id="src-all-bad"
     )
     formulas.snapshot.side_effect = _snap
     formulas.dependencies.return_value = Dependencies((), (), (), 0)
@@ -2794,7 +2824,7 @@ def test_sort_all_members_incomputable_blocks_downstream_route_take_and_buy(work
                 "top2",
                 "前二",
                 ConditionGroup(
-                    "all", (CompareCondition(FieldRefValue("sort", "rank"), Comparison("le", ConstantOperand(2))),)
+                    "all", (CompareCondition(FieldRefValue("sort", "rank"), Comparison("le", ConstantValue(2))),)
                 ),
             ),
         ),
@@ -2814,7 +2844,7 @@ def test_sort_all_members_incomputable_blocks_downstream_route_take_and_buy(work
                     "fixed",
                     ("u1",),
                     TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
-                    TradeRule(0, Pricing("ask", rank=1)),
+                    TradeRule(0, Pricing("counterparty", rank=1)),
                 ),
             ),
         ),
@@ -2984,11 +3014,11 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
                             (
                                 CompareCondition(
                                     FormulaOutputValue(replace(combo_multi, outputs=("ma",)), "ma"),
-                                    Comparison("ge", ConstantOperand(100.0)),
+                                    Comparison("ge", ConstantValue(100.0)),
                                 ),
                                 CompareCondition(
                                     FormulaOutputValue(replace(combo_multi, outputs=("sig",)), "sig"),
-                                    Comparison("eq", ConstantOperand(1.0)),
+                                    Comparison("eq", ConstantValue(1.0)),
                                 ),
                             ),
                         ),
@@ -3001,8 +3031,8 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
                 ConditionGroup(
                     "all",
                     (
-                        CompareCondition(FormulaOperand(combo_single, "ma"), Comparison("ge", ConstantOperand(10.0))),
-                        CompareCondition(FormulaOperand(pos_use, "ret"), Comparison("ge", ConstantOperand(15.0))),
+                        CompareCondition(FormulaOutputValue(combo_single, "ma"), Comparison("ge", ConstantValue(10.0))),
+                        CompareCondition(FormulaOutputValue(pos_use, "ret"), Comparison("ge", ConstantValue(15.0))),
                     ),
                 ),
             ),
@@ -3012,8 +3042,8 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
                 ConditionGroup(
                     "all",
                     (
-                        CompareCondition(ConstantOperand(1.0), Comparison("gt", ConstantOperand(2.0))),
-                        CompareCondition(FormulaOperand(combo_single, "ma"), Comparison("ge", ConstantOperand(0.0))),
+                        CompareCondition(ConstantValue(1.0), Comparison("gt", ConstantValue(2.0))),
+                        CompareCondition(FormulaOutputValue(combo_single, "ma"), Comparison("ge", ConstantValue(0.0))),
                     ),
                 ),
             ),
@@ -3029,15 +3059,17 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
                 ConditionGroup(
                     "all",
                     (
-                        CompareCondition(FormulaOperand(combo_single, "ma"), Comparison("ge", ConstantOperand(15.0))),
-                        CompareCondition(FormulaOperand(pos_use, "ret"), Comparison("ge", ConstantOperand(20.0))),
+                        CompareCondition(FormulaOutputValue(combo_single, "ma"), Comparison("ge", ConstantValue(15.0))),
+                        CompareCondition(FormulaOutputValue(pos_use, "ret"), Comparison("ge", ConstantValue(20.0))),
                     ),
                 ),
             ),
         ),
         match_mode="exclusive",
     )
-    sort_node = SortNode("sort", "single", (SortTerm(FormulaOutputValue(combo_single, "ma"), "descending", 1.0),))
+    sort_node = SortNode(
+        "sort", "lexicographic", (SortTerm(FormulaOutputValue(combo_single, "ma"), "descending", 1.0),)
+    )
 
     graph = Graph(
         (
@@ -3109,7 +3141,7 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
     s2 = Security("SZ", "000001")
     sources.candidates.side_effect = None
     sources.candidates.return_value = SourceResult(
-        "niulai", "s", now.date(), "ready", (s1, s2), now, snapshot_id="src-snap"
+        "niulai", "s", now.date(), "complete", (s1, s2), now, snapshot_id="src-snap"
     )
 
     history_calls: list[tuple[Security, InputSpec]] = []
@@ -3164,9 +3196,9 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
                 ConditionGroup(
                     "all",
                     (
-                        CompareCondition(FormulaOperand(use_n5_w10, "ma"), Comparison("ge", ConstantOperand(10.0))),
-                        CompareCondition(FormulaOperand(use_n20_w10, "ma"), Comparison("ge", ConstantOperand(25.0))),
-                        CompareCondition(FormulaOperand(use_n5_w20, "ma"), Comparison("ge", ConstantOperand(20.0))),
+                        CompareCondition(FormulaOutputValue(use_n5_w10, "ma"), Comparison("ge", ConstantValue(10.0))),
+                        CompareCondition(FormulaOutputValue(use_n20_w10, "ma"), Comparison("ge", ConstantValue(25.0))),
+                        CompareCondition(FormulaOutputValue(use_n5_w20, "ma"), Comparison("ge", ConstantValue(20.0))),
                     ),
                 ),
             ),
@@ -3194,8 +3226,8 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
     snap = FormulaSnapshot(
         "snap-1", "run-x", Definition("ma", "均线", "ma:1;", (), (Output("ma", "number"),)), use_n5_w10
     )
-    rows = (Member(s1, (), {}, (), None, None, None, None),)
-    cfg = _route_config(CompareCondition(FormulaOperand(use_n5_w10, "ma"), Comparison("ge", ConstantOperand(15.0))))
+    rows = (Member(s1, (), (), None, None, None, None),)
+    cfg = _route_config(CompareCondition(FormulaOutputValue(use_n5_w10, "ma"), Comparison("ge", ConstantValue(15.0))))
     calls_direct = 0
 
     def direct_eval(sn, inp):
@@ -3290,7 +3322,7 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
         m_svc.market.history_many.side_effect = lambda secs, sp, as_of, dl, *, refresh=False: {
             sec: m_svc.market.history(sec, sp, as_of, dl) for sec in secs
         }
-        init_rows = tuple(Member(sec, (), {}, (), None, None, None, None) for sec in (s1, s2))
+        init_rows = tuple(Member(sec, (), (), None, None, None, None) for sec in (s1, s2))
         snaps = {dump(use_n5_w10): snap}
         rc = RoundCache() if shared else None
         ev1 = Evidence(now + timedelta(seconds=60))
@@ -3298,7 +3330,9 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
             m_svc, "r1", cfg, init_rows, snaps, rc if rc is not None else RoundCache(), ev1, 60, lambda: None
         )
         ev2 = Evidence(now + timedelta(seconds=60))
-        sort_cfg = SortNode("sort", "single", (SortTerm(FormulaOutputValue(use_n5_w10, "ma"), "descending", 1.0),))
+        sort_cfg = SortNode(
+            "sort", "lexicographic", (SortTerm(FormulaOutputValue(use_n5_w10, "ma"), "descending", 1.0),)
+        )
         res_sort = calculate_sort(
             m_svc,
             "sort",
@@ -3382,12 +3416,12 @@ def test_round_cache_wider_problem_does_not_poison_narrower_quote_or_facts_looku
             return out
 
         m_svc.market.quote_many.side_effect = quote_many
-        init_rows = (Member(s1, (), {}, (), None, None, None, None),)
+        init_rows = (Member(s1, (), (), None, None, None, None),)
         rc = RoundCache() if shared else None
         r1 = calculate_route(
             m_svc,
             "r1",
-            _route_config(CompareCondition(FormulaOperand(use_q_wide, "v"), Comparison("ge", ConstantOperand(10.0)))),
+            _route_config(CompareCondition(FormulaOutputValue(use_q_wide, "v"), Comparison("ge", ConstantValue(10.0)))),
             init_rows,
             snaps_q,
             rc if rc is not None else RoundCache(),
@@ -3402,7 +3436,9 @@ def test_round_cache_wider_problem_does_not_poison_narrower_quote_or_facts_looku
         r2 = calculate_route(
             m_svc,
             "r2",
-            _route_config(CompareCondition(FormulaOperand(use_q_narrow, "v"), Comparison("ge", ConstantOperand(10.0)))),
+            _route_config(
+                CompareCondition(FormulaOutputValue(use_q_narrow, "v"), Comparison("ge", ConstantValue(10.0)))
+            ),
             r2_input,
             snaps_q,
             rc if rc is not None else RoundCache(),
@@ -3413,7 +3449,9 @@ def test_round_cache_wider_problem_does_not_poison_narrower_quote_or_facts_looku
         r3 = calculate_route(
             m_svc,
             "r3",
-            _route_config(CompareCondition(FormulaOperand(use_q_super, "v"), Comparison("ge", ConstantOperand(10.0)))),
+            _route_config(
+                CompareCondition(FormulaOutputValue(use_q_super, "v"), Comparison("ge", ConstantValue(10.0)))
+            ),
             init_rows,
             snaps_q,
             rc if rc is not None else RoundCache(),
@@ -3478,12 +3516,14 @@ def test_round_cache_wider_problem_does_not_poison_narrower_quote_or_facts_looku
             return out
 
         m_svc.market.facts_many.side_effect = facts_many
-        init_rows = (Member(s1, (), {}, (), None, None, None, None),)
+        init_rows = (Member(s1, (), (), None, None, None, None),)
         rc = RoundCache() if shared else None
         r1 = calculate_route(
             m_svc,
             "r1",
-            _route_config(CompareCondition(FormulaOperand(use_f_wide, "v"), Comparison("ge", ConstantOperand(500.0)))),
+            _route_config(
+                CompareCondition(FormulaOutputValue(use_f_wide, "v"), Comparison("ge", ConstantValue(500.0)))
+            ),
             init_rows,
             snaps_f,
             rc if rc is not None else RoundCache(),
@@ -3499,7 +3539,7 @@ def test_round_cache_wider_problem_does_not_poison_narrower_quote_or_facts_looku
             m_svc,
             "r2",
             _route_config(
-                CompareCondition(FormulaOperand(use_f_narrow, "v"), Comparison("ge", ConstantOperand(500.0)))
+                CompareCondition(FormulaOutputValue(use_f_narrow, "v"), Comparison("ge", ConstantValue(500.0)))
             ),
             r2_input,
             snaps_f,
@@ -3511,7 +3551,9 @@ def test_round_cache_wider_problem_does_not_poison_narrower_quote_or_facts_looku
         r3 = calculate_route(
             m_svc,
             "r3",
-            _route_config(CompareCondition(FormulaOperand(use_f_super, "v"), Comparison("ge", ConstantOperand(500.0)))),
+            _route_config(
+                CompareCondition(FormulaOutputValue(use_f_super, "v"), Comparison("ge", ConstantValue(500.0)))
+            ),
             init_rows,
             snaps_f,
             rc if rc is not None else RoundCache(),
@@ -3535,7 +3577,7 @@ def test_per_unit_flat_filtering_fixed_unit_ref_pure_market_and_read_failure(wor
     from types import SimpleNamespace
 
     from tradedag.trading.models import Position
-    from tradedag.workflow.models import FieldOperand, SecuritiesNode
+    from tradedag.workflow.models import SecuritiesNode
 
     svc, _, _, market, _, ledger, execution, clock = workflow_setup
     sec_a = Security("SZ", "000001", "股票A")
@@ -3565,7 +3607,7 @@ def test_per_unit_flat_filtering_fixed_unit_ref_pure_market_and_read_failure(wor
             Decimal(12),
             Decimal(11),
             Decimal(10),
-            Decimal(2),
+            Decimal("0.20"),
             (),
             (),
             None,
@@ -3582,15 +3624,13 @@ def test_per_unit_flat_filtering_fixed_unit_ref_pure_market_and_read_failure(wor
         "flat",
         "空仓",
         ConditionGroup(
-            "all", (CompareCondition(FieldOperand("position", "shares"), Comparison("eq", ConstantOperand(0))),)
+            "all", (CompareCondition(FieldRefValue("position", "shares"), Comparison("eq", ConstantValue(0))),)
         ),
     )
     market_rule = RouteRule(
         "mkt",
         "现价大于5",
-        ConditionGroup(
-            "all", (CompareCondition(FieldOperand("market", "last"), Comparison("gt", ConstantOperand(5))),)
-        ),
+        ConditionGroup("all", (CompareCondition(FieldRefValue("market", "last"), Comparison("gt", ConstantValue(5))),)),
     )
     g = Graph(
         (
@@ -3605,7 +3645,7 @@ def test_per_unit_flat_filtering_fixed_unit_ref_pure_market_and_read_failure(wor
                     "inherit",
                     (),
                     TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
-                    TradeRule(0, Pricing("ask", rank=1)),
+                    TradeRule(0, Pricing("counterparty", rank=1)),
                 ),
             ),
         ),
@@ -3637,28 +3677,28 @@ def test_per_unit_flat_filtering_fixed_unit_ref_pure_market_and_read_failure(wor
         "可卖为零",
         ConditionGroup(
             "all",
-            (CompareCondition(FieldOperand("position", "sellable_shares"), Comparison("eq", ConstantOperand(0))),),
+            (CompareCondition(FieldRefValue("position", "sellable_shares"), Comparison("eq", ConstantValue(0))),),
         ),
     )
     cost_check = RouteRule(
         "cost",
         "成本检查",
         ConditionGroup(
-            "all", (CompareCondition(FieldOperand("position", "cost_price"), Comparison("gt", ConstantOperand(0))),)
+            "all", (CompareCondition(FieldRefValue("position", "cost_price"), Comparison("gt", ConstantValue(0))),)
         ),
     )
     return_check = RouteRule(
         "ret",
         "收益检查",
         ConditionGroup(
-            "all", (CompareCondition(FieldOperand("position", "return_pct"), Comparison("gt", ConstantOperand(-1))),)
+            "all", (CompareCondition(FieldRefValue("position", "return_pct"), Comparison("gt", ConstantValue(-1))),)
         ),
     )
     days_check = RouteRule(
         "days",
         "持有日数检查",
         ConditionGroup(
-            "all", (CompareCondition(FieldOperand("position", "held_days"), Comparison("ge", ConstantOperand(0))),)
+            "all", (CompareCondition(FieldRefValue("position", "held_days"), Comparison("ge", ConstantValue(0))),)
         ),
     )
     g_flat_fields = Graph(
@@ -3693,8 +3733,8 @@ def test_per_unit_flat_filtering_fixed_unit_ref_pure_market_and_read_failure(wor
             "all",
             (
                 CompareCondition(
-                    FieldOperand("position", "shares", unit_scope="fixed", unit_id="uA"),
-                    Comparison("eq", ConstantOperand(0)),
+                    FieldRefValue("position", "shares", unit_scope="fixed", unit_id="uA"),
+                    Comparison("eq", ConstantValue(0)),
                 ),
             ),
         ),
@@ -3711,7 +3751,7 @@ def test_per_unit_flat_filtering_fixed_unit_ref_pure_market_and_read_failure(wor
                     "fixed",
                     ("uB",),
                     TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
-                    TradeRule(0, Pricing("ask", rank=1)),
+                    TradeRule(0, Pricing("counterparty", rank=1)),
                 ),
             ),
         ),
@@ -3739,14 +3779,14 @@ def test_trade_member_units_fixed_scope_ignores_upstream_unit_attribution() -> N
     from tradedag.workflow.nodes.actions import trade_member_units
 
     sec = Security("SZ", "000001", "平安银行")
-    member_with_ua = Member(sec, (), {}, (), None, None, None, 100, unit_ids=("uA",))
+    member_with_ua = Member(sec, (), (), None, None, None, 100, unit_ids=("uA",))
     fixed_buy_ub = TradeNode(
         "trade",
         "buy",
         "fixed",
         ("uB",),
         TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
-        TradeRule(0, Pricing("ask", rank=1)),
+        TradeRule(0, Pricing("counterparty", rank=1)),
     )
     fixed_buy_both = TradeNode(
         "trade",
@@ -3754,7 +3794,7 @@ def test_trade_member_units_fixed_scope_ignores_upstream_unit_attribution() -> N
         "fixed",
         ("uA", "uB"),
         TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
-        TradeRule(0, Pricing("ask", rank=1)),
+        TradeRule(0, Pricing("counterparty", rank=1)),
     )
     inherit_buy = TradeNode(
         "trade",
@@ -3762,7 +3802,7 @@ def test_trade_member_units_fixed_scope_ignores_upstream_unit_attribution() -> N
         "inherit",
         (),
         TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
-        TradeRule(0, Pricing("ask", rank=1)),
+        TradeRule(0, Pricing("counterparty", rank=1)),
     )
 
     assert trade_member_units(fixed_buy_ub, member_with_ua) == ("uB",)
@@ -3809,8 +3849,8 @@ def test_combine_index_by_security_merges_open_orders_and_unit_ids() -> None:
         submitted_at=datetime(2026, 11, 20, 9, 36, tzinfo=BEIJING),
         wait_seconds=6.0,
     )
-    row_1 = Member(sec, (), {}, (), None, None, None, None, open_orders=(order_u1,))
-    row_2 = Member(sec, (), {}, (), None, None, None, None, open_orders=(order_u2,))
+    row_1 = Member(sec, (), (), None, None, None, None, open_orders=(order_u1,))
+    row_2 = Member(sec, (), (), None, None, None, None, open_orders=(order_u2,))
 
     merged = combine(SetNode("set", "union"), (("in", (row_1, row_2)),))
     assert len(merged) == 1
@@ -3822,7 +3862,6 @@ def test_route_uses_position_fields_detects_formula_condition_parameters(workflo
     from tradedag_sdk.data import InputSpec
 
     from tradedag.formula.models import FormulaOutputValue, FormulaUse
-    from tradedag.workflow.models import ConstantOperand, FieldOperand
     from tradedag.workflow.nodes.route import route_uses_position_fields
 
     _svc, _uow, _sources, _market, formulas, _ledger, _execution, _clock = workflow_setup
@@ -3831,12 +3870,12 @@ def test_route_uses_position_fields_detects_formula_condition_parameters(workflo
             FormulaUse(
                 "f_param",
                 ("v",),
-                {"p": FieldOperand("position", "shares", unit_scope="current")},
+                {"p": FieldRefValue("position", "shares", unit_scope="current")},
                 InputSpec("day", "none", False, 1),
             ),
             "v",
         ),
-        Comparison("gt", ConstantOperand(0)),
+        Comparison("gt", ConstantValue(0)),
     )
     nested_fc = CompareCondition(
         FormulaOutputValue(
@@ -3848,7 +3887,7 @@ def test_route_uses_position_fields_detects_formula_condition_parameters(workflo
                         FormulaUse(
                             "f_inner",
                             ("x",),
-                            {"inner_p": FieldOperand("position", "shares", unit_scope="current")},
+                            {"inner_p": FieldRefValue("position", "shares", unit_scope="current")},
                             InputSpec("day", "none", False, 1),
                         ),
                         "x",
@@ -3858,7 +3897,7 @@ def test_route_uses_position_fields_detects_formula_condition_parameters(workflo
             ),
             "v",
         ),
-        Comparison("gt", ConstantOperand(0)),
+        Comparison("gt", ConstantValue(0)),
     )
     direct_route = RouteNode("route", (RouteRule("r1", "直参", ConditionGroup("all", (direct_fc,))),))
     nested_route = RouteNode("route", (RouteRule("r2", "嵌套参", ConditionGroup("all", (nested_fc,))),))
@@ -3871,8 +3910,8 @@ def test_evaluate_leaf_fetches_history_many_once_and_classifies_history_short(wo
     sec_ok = SEC
     sec_short = Security("SZ", "000001")
     rows = (
-        Member(sec_ok, (), {}, (), None, None, None, None),
-        Member(sec_short, (), {}, (), None, None, None, None),
+        Member(sec_ok, (), (), None, None, None, None),
+        Member(sec_short, (), (), None, None, None, None),
     )
     definition = Definition("batch_hist", "批量历史", "out:C;", (), (Output("out", "number"),))
     snap = FormulaSnapshot("snap-batch-hist", "r1", definition, replace(USE, formula_id="batch_hist"))

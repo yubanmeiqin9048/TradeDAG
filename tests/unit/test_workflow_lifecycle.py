@@ -38,7 +38,7 @@ def test_pending_waits_per_round_without_blocking_another_graph(workflow_setup):
             p,
             s,
             d,
-            "pending" if s == "wait" and clock.now() == now else "ready",
+            "pending" if s == "wait" and clock.now() == now else "complete",
             (),
             clock.now(),
             min(deadline, now + timedelta(minutes=3)) if s == "wait" else deadline,
@@ -87,7 +87,7 @@ def test_late_read_and_failed_join_never_deliver_partial_members(workflow_setup)
             p,
             s,
             d,
-            "ready",
+            "complete",
             (Security("SZ", "000001"),),
             clock.now(),
             min(deadline, now + timedelta(minutes=3)) if s == "late" else deadline,
@@ -122,7 +122,7 @@ def test_archiving_interrupts_active_run(workflow_setup):
     def read(p, s, d, deadline):
         entered.set()
         assert release.wait(3)
-        return SourceResult(p, s, d, "ready", (), clock.now(), snapshot_id="source-snapshot")
+        return SourceResult(p, s, d, "complete", (), clock.now(), snapshot_id="source-snapshot")
 
     sources.candidates.side_effect = read
     wid, rev = _ready(svc, Graph((_node("a", "a"),), ()))
@@ -143,7 +143,7 @@ def test_restart_keeps_entry_controls_and_interrupts_active_run(disk_workflow_se
     def read(p, s, d, deadline):
         entered.set()
         assert release.wait(3)
-        return SourceResult(p, s, d, "ready", (), clock.now(), snapshot_id="source-snapshot")
+        return SourceResult(p, s, d, "complete", (), clock.now(), snapshot_id="source-snapshot")
 
     sources.candidates.side_effect = read
     wid, rev = _ready(svc, Graph((_node("a", "a"),), ()), authorized=True)
@@ -201,7 +201,7 @@ def test_unauthorized_trade_results_appear_while_observer_waits(workflow_setup):
             p,
             s,
             d,
-            "pending" if pending else "ready",
+            "pending" if pending else "complete",
             () if pending else (Security("SZ", "000001"),),
             clock.now(),
             deadline,
@@ -216,7 +216,7 @@ def test_unauthorized_trade_results_appear_while_observer_waits(workflow_setup):
         "fixed",
         ("u",),
         TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
-        TradeRule(0, Pricing("ask", rank=1)),
+        TradeRule(0, Pricing("counterparty", rank=1)),
     )
     nodes = (
         _node("a", "fast"),
@@ -400,7 +400,7 @@ def test_rounds_reusing_persisted_source_snapshot_produce_independent_results_an
                 "fixed",
                 ("u",),
                 TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
-                TradeRule(0, Pricing("ask", rank=1)),
+                TradeRule(0, Pricing("counterparty", rank=1)),
             ),
         )
         wid, rev = _ready(

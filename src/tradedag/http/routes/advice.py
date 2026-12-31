@@ -77,6 +77,6 @@ def get_today_position_advice(advice: AdviceDep, clock: ClockDep) -> TodayPositi
         available_at=result.available_at,
         received_at=result.received_at,
         next_check_at=result.next_check_at,
-        deadline=result.deadline,
+        cutoff=result.cutoff,
         problem=result.problem,
     )

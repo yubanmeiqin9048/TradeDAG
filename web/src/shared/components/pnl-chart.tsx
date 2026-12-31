@@ -4,7 +4,7 @@ import { useId, useMemo, useState } from "react";
 import type { OverviewDailyPnl } from "@/shared/api/resources";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/shared/lib/decimal";
-import { roundDecimal, signedPercent, yuan } from "@/shared/lib/format";
+import { maxDrawdownPercent, signedRatioPercent, yuan } from "@/shared/lib/format";
 import { cn } from "@/shared/lib/utils";
 
 export type PnlChartMode = "cumulative" | "daily" | "drawdown";
@@ -38,7 +38,7 @@ function pnlClass(value: string): string {
 }
 
 function signedPct(value: string): string {
-  return signedPercent(value, 2);
+  return signedRatioPercent(value, 2);
 }
 
 export function PnlChart({
@@ -61,7 +61,7 @@ export function PnlChart({
         raw: d,
         cum: Number(d.cumulative_pnl),
         day: Number(d.realized_pnl),
-        dd: -Math.abs(Number(d.drawdown)),
+        dd: -Math.abs(Number(d.drawdown_amount)),
       })),
     [data],
   );
@@ -152,9 +152,9 @@ export function PnlChart({
             累计{" "}
             <b className={cn("font-semibold", pnlClass(active.cumulative_pnl))}>{signedYuan(active.cumulative_pnl)}</b>{" "}
             元
-            {active.cumulative_return_pct && (
-              <span className={cn("ml-1", pnlClass(active.cumulative_return_pct))}>
-                ({signedPct(active.cumulative_return_pct)})
+            {active.cumulative_return && (
+              <span className={cn("ml-1", pnlClass(active.cumulative_return))}>
+                ({signedPct(active.cumulative_return)})
               </span>
             )}
           </span>
@@ -167,11 +167,11 @@ export function PnlChart({
             <span>额 {yuan(active.turnover)}</span>
             <span>费 {yuan(active.fees)}</span>
           </div>
-          {isNonZeroDecimal(active.drawdown) ? (
+          {isNonZeroDecimal(active.drawdown_amount) ? (
             <span>
-              距峰回撤 <b className="font-semibold text-loss-fg">-{yuan(active.drawdown)}</b> 元
-              {active.drawdown_pct && (
-                <span className="ml-1 text-loss-fg">(-{roundDecimal(active.drawdown_pct, 2)}%)</span>
+              距峰回撤 <b className="font-semibold text-loss-fg">-{yuan(active.drawdown_amount)}</b> 元
+              {active.drawdown_ratio && (
+                <span className="ml-1 text-loss-fg">({maxDrawdownPercent(active.drawdown_ratio, 2)})</span>
               )}
             </span>
           ) : (

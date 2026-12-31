@@ -89,13 +89,11 @@ function getLanguageIndex(): LanguageIndex {
       name: kw.name,
       summary: kw.summary,
     }));
-    const snippets: FieldSnippet[] = catalog.fields.market
-      .filter((spec) => spec.expression_token.startsWith("DYNAINFO(") || spec.expression_token.startsWith("FINANCE("))
-      .map((spec) => ({
-        label: spec.expression_token,
-        detail: `${spec.expression_token.startsWith("FINANCE(") ? "证券资料" : "即时行情"} · ${spec.label}（${spec.description}）`,
-        keywords: [spec.label, ...spec.keywords],
-      }));
+    const snippets: FieldSnippet[] = catalog.language.snippets.map((spec) => ({
+      label: spec.token,
+      detail: `${spec.group} · ${spec.label}（${spec.description}）`,
+      keywords: [spec.label, ...spec.keywords],
+    }));
     const functionMap = new Map(functions.map((spec) => [up(spec.name), spec]));
     const fieldMap = new Map(fields.map((spec) => [up(spec.name), spec]));
     const keywordMap = new Map(keywords.map((kw) => [up(kw.name), kw]));

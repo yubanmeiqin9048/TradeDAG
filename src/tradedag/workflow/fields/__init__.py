@@ -60,12 +60,10 @@ FieldPrefetchSpec = registry.FieldPrefetchSpec
 FieldResult = registry.FieldResult
 FieldSpec = registry.FieldSpec
 GraphCapabilities = registry.GraphCapabilities
-StaticFieldSpec = registry.StaticFieldSpec
 WatchlistFieldMeta = registry.WatchlistFieldMeta
 
 available_fields = registry.available_fields
 builtin_expression_tokens = registry.builtin_expression_tokens
-collect_available_fields = registry.collect_available_fields
 compute_node_emitted_fields = registry.compute_node_emitted_fields
 deduplicate_computed_meta = registry.deduplicate_computed_meta
 evaluate_computed_field = context_fields.evaluate_computed_field
@@ -121,11 +119,9 @@ __all__ = [
     "FieldResult",
     "FieldSpec",
     "GraphCapabilities",
-    "StaticFieldSpec",
     "WatchlistFieldMeta",
     "available_fields",
     "builtin_expression_tokens",
-    "collect_available_fields",
     "compute_node_emitted_fields",
     "deduplicate_computed_meta",
     "evaluate_computed_field",

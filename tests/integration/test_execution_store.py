@@ -55,13 +55,13 @@ from tradedag.trading.models import (
     Fill,
     Intent,
     Order,
-    OrderEvidence,
     OrderOrigin,
     Plan,
     PlanCancellationConflict,
     PlanningSkip,
     ReconciliationCheck,
     ReconciliationChecks,
+    TerminalOrderEvidence,
     UnitConfig,
 )
 from tradedag.trading.venues.terminal import CapturedActivity, TerminalSession
@@ -87,7 +87,7 @@ NOW = datetime(2026, 11, 20, 10, 0, tzinfo=BEIJING)
 STOCK_A = Security("SH", "600001")
 STOCK_B = Security("SH", "600002")
 FEE = FeeRule(D("0.001"), D(5), D(0), D("0.001"), D("0.00025"), D(5))
-RULE = TradeRule(1, Pricing("ask", 1), "manual")
+RULE = TradeRule(1, Pricing("counterparty", 1), "manual")
 
 EXPECTED_EXECUTION_TABLES = (
     "ex_batch",
@@ -236,16 +236,20 @@ class _TerminalStub:
 
     def send(
         self, order_id: str, plan: Plan, deadline: datetime, *, hooks: TerminalDispatchHooks | None = None
-    ) -> OrderEvidence:
+    ) -> TerminalOrderEvidence:
         del plan, deadline, hooks
         self.sent.append(order_id)
         raise TimeoutError
 
-    def query(self, order: Order, deadline: datetime, *, hooks: TerminalDispatchHooks | None = None) -> OrderEvidence:
+    def query(
+        self, order: Order, deadline: datetime, *, hooks: TerminalDispatchHooks | None = None
+    ) -> TerminalOrderEvidence:
         del order, deadline, hooks
         raise TimeoutError
 
-    def cancel(self, order: Order, deadline: datetime, *, hooks: TerminalDispatchHooks | None = None) -> OrderEvidence:
+    def cancel(
+        self, order: Order, deadline: datetime, *, hooks: TerminalDispatchHooks | None = None
+    ) -> TerminalOrderEvidence:
         del order, deadline, hooks
         raise TimeoutError
 
@@ -1170,7 +1174,7 @@ def test_execution_store_fills_evidence_commands_manual_and_resource_rejections(
 
         fill_a = BookedFill("local-f1", order_a.order_id, "EXT-1", day1, 100, D(1000), "F001")
         fill_b = BookedFill("local-f2", order_b.order_id, "EXT-2", day1, 100, D(1000), "F002")
-        ev_a = OrderEvidence(
+        ev_a = TerminalOrderEvidence(
             "ev-1",
             order_a.order_id,
             "EXT-1",
@@ -1182,7 +1186,9 @@ def test_execution_store_fills_evidence_commands_manual_and_resource_rejections(
             None,
             (Fill("F001", order_a.order_id, "EXT-1", day1, 100, D(1000)),),
         )
-        ev_b = OrderEvidence("ev-2", order_b.order_id, "EXT-2", NOW, day1, "终端回报", "accepted", 100, None, ())
+        ev_b = TerminalOrderEvidence(
+            "ev-2", order_b.order_id, "EXT-2", NOW, day1, "终端回报", "accepted", 100, None, ()
+        )
 
         with uow.write() as tx:
             store.save_fill(tx, fill_a)
@@ -1250,7 +1256,9 @@ def test_execution_store_fills_evidence_commands_manual_and_resource_rejections(
             assert store.has_pending_resource_rejection(tx) is False
 
         published.clear()
-        ev_c = OrderEvidence("ev-sp", order_c.order_id, "EXT-3", NOW, day2, "保存点回滚", "unknown", None, None, ())
+        ev_c = TerminalOrderEvidence(
+            "ev-sp", order_c.order_id, "EXT-3", NOW, day2, "保存点回滚", "unknown", None, None, ()
+        )
         with uow.write() as tx:
             with pytest.raises(RuntimeError), tx.savepoint("rollback_ev"):
                 store.save_evidence(tx, ev_c)
@@ -1304,7 +1312,7 @@ def test_evidence_atomic_fill_rollback_dedup_late_fills_non_finality_and_notific
             orig_apply(*cast(tuple, args))
             raise RuntimeError("模拟记账中途故障")
 
-        ev_partial = OrderEvidence(
+        ev_partial = TerminalOrderEvidence(
             "ev-partial",
             order.order_id,
             "0007",
@@ -1397,7 +1405,7 @@ def test_observe_collection_savepoint_rollback_and_callback_free_rejection_deman
         with uow.read() as tx:
             rev_before = resource_revision(tx)
         published.clear()
-        rejected_ev = OrderEvidence(
+        rejected_ev = TerminalOrderEvidence(
             "ev-rej",
             order.order_id,
             "0007",
@@ -1423,7 +1431,7 @@ def test_observe_collection_savepoint_rollback_and_callback_free_rejection_deman
 
         published.clear()
         rev_reconciled = obs.resource_revision
-        contradiction = OrderEvidence(
+        contradiction = TerminalOrderEvidence(
             "ev-conflict",
             order.order_id,
             "0007",
@@ -1478,7 +1486,7 @@ def test_cancel_order_runs_terminal_outside_tx_and_preserves_remainder_on_unknow
 
         def cancel_outside_tx(
             _order: Order, _deadline: datetime, *, hooks: TerminalDispatchHooks | None = None
-        ) -> OrderEvidence:
+        ) -> TerminalOrderEvidence:
             del hooks
             nonlocal cancel_calls
             cancel_calls += 1
@@ -1532,7 +1540,7 @@ def test_execution_read_tx_pending_overview_queries_and_collection_handles_rejec
             PositionKey(unit.unit_id, STOCK_B),
             "buy",
             TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
-            TradeRule(1, Pricing("ask", 1), "auto"),
+            TradeRule(1, Pricing("counterparty", 1), "auto"),
             NOW + timedelta(minutes=2),
         )
         p_pend, p_auto = execution.plan_batch(Batch("b-1", "wf-1", "run-1", (i_pend, i_auto)))
@@ -1656,7 +1664,7 @@ def test_collection_handles_resource_rejection_demand_after_releasing_lock(
         ord_rej = execution.confirm_plan(p_rej.plan_id, hooks=hooks)
         assert ord_rej.external_order_id is not None
         day = clock.now().date()
-        rejected_ev = OrderEvidence(
+        rejected_ev = TerminalOrderEvidence(
             "ev-col-rej",
             ord_rej.order_id,
             ord_rej.external_order_id,
@@ -1671,7 +1679,7 @@ def test_collection_handles_resource_rejection_demand_after_releasing_lock(
         )
         orig_order_ev = terminal.order_evidence_from_activity
 
-        def fake_order_evidence(order: Order, activity: CapturedActivity) -> OrderEvidence:
+        def fake_order_evidence(order: Order, activity: CapturedActivity) -> TerminalOrderEvidence:
             if order.order_id == ord_rej.order_id:
                 return rejected_ev
             return orig_order_ev(order, activity)

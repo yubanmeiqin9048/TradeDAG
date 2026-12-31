@@ -14,6 +14,7 @@ from tradedag_sdk import Security
 from tradedag_sdk.types import PositionKey, Problem, Rejected, Side
 
 from tests.support.memory_uow import MemoryUnitOfWork
+from tradedag.formula.models import ConstantValue
 from tradedag.kernel.tx import ReadTx, TransactionError, UnitOfWork, WriteTx
 from tradedag.kernel.types import ChangeTopic
 from tradedag.market.models import MarketData
@@ -34,10 +35,10 @@ from tradedag.trading.models import (
     FeeRule,
     Fill,
     Order,
-    OrderEvidence,
     Plan,
     ReconciliationCheck,
     ReconciliationChecks,
+    TerminalOrderEvidence,
     UnitConfig,
     difference_blocker,
 )
@@ -90,10 +91,10 @@ class _Evidence:
         assert deadline > NOW
         return self.snapshot
 
-    def query(self, order: Order, deadline: datetime) -> OrderEvidence:
+    def query(self, order: Order, deadline: datetime) -> TerminalOrderEvidence:
         assert deadline > NOW
         fill = Fill("identified", order.order_id, "ext", NOW.date(), 100, D(1000))
-        return OrderEvidence(
+        return TerminalOrderEvidence(
             "ev", order.order_id, "ext", NOW, NOW.date(), "离线原单回报", "remainder_cancelled", 100, 200, (fill,)
         )
 
@@ -209,7 +210,7 @@ def _plan(uid: str, side: Side, shares: int = 300, price: str = "10", fee: str =
         shares,
         D(fee),
         rule,
-        TradeRule(1, Pricing("fixed", price=D(price))),
+        TradeRule(1, Pricing("value", value=ConstantValue(float(price), "yuan"))),
         (),
         NOW,
         NOW + timedelta(minutes=5),

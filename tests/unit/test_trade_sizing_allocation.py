@@ -96,7 +96,7 @@ def _intent(
     batch_size: int | None = None,
     max_buy_count: int | None = None,
 ) -> Intent:
-    resolved_rule = rule if rule is not None else TradeRule(0, Pricing("ask", 1))
+    resolved_rule = rule if rule is not None else TradeRule(0, Pricing("counterparty", 1))
     return Intent(
         f"{node}-{unit_id}-{code}-{sequence}",
         f"res-{node}",
@@ -409,7 +409,7 @@ def test_sell_fixed_amount_position_pct_sellable_pct_and_oddlot() -> None:
                     "n_sell",
                     action="sell",
                     sizing=TradeSizing("fixed_amount", value=ConstantValue(3000.0, "yuan")),
-                    rule=TradeRule(0, Pricing("bid", 1)),
+                    rule=TradeRule(0, Pricing("counterparty", 1)),
                 ),
             ),
         )
@@ -430,7 +430,7 @@ def test_sell_fixed_amount_position_pct_sellable_pct_and_oddlot() -> None:
                     "n_sell",
                     action="sell",
                     sizing=TradeSizing("position_pct", value=ConstantValue(0.5, "percent")),
-                    rule=TradeRule(0, Pricing("bid", 1), shortage_policy="best_effort"),
+                    rule=TradeRule(0, Pricing("counterparty", 1), shortage_policy="best_effort"),
                 ),
             ),
         )
@@ -452,7 +452,7 @@ def test_sell_fixed_amount_position_pct_sellable_pct_and_oddlot() -> None:
                         "n_sell",
                         action="sell",
                         sizing=TradeSizing("position_pct", value=ConstantValue(0.5, "percent")),
-                        rule=TradeRule(0, Pricing("bid", 1), shortage_policy="skip"),
+                        rule=TradeRule(0, Pricing("counterparty", 1), shortage_policy="skip"),
                     ),
                 ),
             )
@@ -472,7 +472,7 @@ def test_sell_fixed_amount_position_pct_sellable_pct_and_oddlot() -> None:
                     "n_sell",
                     action="sell",
                     sizing=TradeSizing("sellable_pct", value=ConstantValue(0.5, "percent")),
-                    rule=TradeRule(0, Pricing("bid", 1)),
+                    rule=TradeRule(0, Pricing("counterparty", 1)),
                 ),
             ),
         )
@@ -493,7 +493,7 @@ def test_sell_fixed_amount_position_pct_sellable_pct_and_oddlot() -> None:
                     "n_reb",
                     action="rebalance",
                     sizing=TradeSizing("target_shares", value=ConstantValue(200.0, "shares")),
-                    rule=TradeRule(0, Pricing("bid", 1)),
+                    rule=TradeRule(0, Pricing("counterparty", 1)),
                 ),
             ),
         )
@@ -514,7 +514,7 @@ def test_sell_fixed_amount_position_pct_sellable_pct_and_oddlot() -> None:
                     "n_sell",
                     action="sell",
                     sizing=TradeSizing("all"),
-                    rule=TradeRule(0, Pricing("bid", 1)),
+                    rule=TradeRule(0, Pricing("counterparty", 1)),
                 ),
             ),
         )
@@ -545,7 +545,7 @@ def test_rebalance_valuation_direction_and_min_delta_full_delta_trigger() -> Non
                     "n_reb",
                     action="rebalance",
                     sizing=TradeSizing("target_value", value=ConstantValue(15_000.0, "yuan")),
-                    rule=TradeRule(0, Pricing("ask", 1)),
+                    rule=TradeRule(0, Pricing("counterparty", 1)),
                 ),
             ),
         )
@@ -574,7 +574,7 @@ def test_rebalance_valuation_direction_and_min_delta_full_delta_trigger() -> Non
                         min_delta=ConstantValue(0.01, "percent"),
                         min_delta_unit="weight_pct",
                     ),
-                    rule=TradeRule(0, Pricing("bid", 1)),
+                    rule=TradeRule(0, Pricing("counterparty", 1)),
                 ),
             ),
         )
@@ -607,7 +607,7 @@ def test_rebalance_valuation_direction_and_min_delta_full_delta_trigger() -> Non
                             min_delta=ConstantValue(0.01, "percent"),
                             min_delta_unit="weight_pct",
                         ),
-                        rule=TradeRule(0, Pricing("bid", 1)),
+                        rule=TradeRule(0, Pricing("counterparty", 1)),
                     ),
                 ),
             )
@@ -633,7 +633,7 @@ def test_rebalance_valuation_direction_and_min_delta_full_delta_trigger() -> Non
                         sizing=TradeSizing(
                             "target_shares", value=ConstantValue(3000.0, "shares"), direction="buy_only"
                         ),
-                        rule=TradeRule(0, Pricing("bid", 1)),
+                        rule=TradeRule(0, Pricing("counterparty", 1)),
                     ),
                 ),
             )
@@ -655,7 +655,7 @@ def test_rebalance_valuation_direction_and_min_delta_full_delta_trigger() -> Non
                         sizing=TradeSizing(
                             "target_shares", value=ConstantValue(5000.0, "shares"), direction="sell_only"
                         ),
-                        rule=TradeRule(0, Pricing("ask", 1)),
+                        rule=TradeRule(0, Pricing("counterparty", 1)),
                     ),
                 ),
             )

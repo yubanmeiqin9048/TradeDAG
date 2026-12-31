@@ -79,7 +79,7 @@ def test_planning_and_reading_use_local_positions_cash_and_market(tmp_path: Path
                 "positions": {"kind": "positions", "unit_ids": [unit]},
                 "sort": {
                     "kind": "sort",
-                    "method": "single",
+                    "method": "lexicographic",
                     "terms": [
                         {
                             "value": {"kind": "formula", "use": use, "output": "值"},
@@ -102,9 +102,9 @@ def test_planning_and_reading_use_local_positions_cash_and_market(tmp_path: Path
         (member,) = scene.call("GET", f"runs/{rid}/nodes/sort/ports/out/members")["items"]
         assert [h["unit_id"] for h in member["holdings"]] == [unit] and member["score"] == 8
         plans = {plan["side"]: plan for plan in scene.call("GET", "plans")["items"]}
-        assert {side: (plan["shares"], plan["limit_price"]) for side, plan in plans.items()} == {
-            "buy": (200, "10"),
-            "sell": (100, "10"),
+        assert {side: (plan["shares"], Decimal(plan["limit_price"])) for side, plan in plans.items()} == {
+            "buy": (200, Decimal(10)),
+            "sell": (100, Decimal(10)),
         }
         assert "auction_long" in scene.requests
         for plan in plans.values():

@@ -1,5 +1,5 @@
 """
-行情来源能力 v7 公开契约；全量采用纯批量原语，当日涨跌停价统一归入辅助事实（`SecurityFacts`），插件自行处理分批、分页、串行与重试，返回标准数据模型。
+行情来源能力 v8 公开契约；全量采用纯批量原语，当日涨跌停价统一归入辅助事实（`SecurityFacts`），插件自行处理分批、分页、串行与重试，返回标准数据模型。
 """
 
 from __future__ import annotations
@@ -36,12 +36,12 @@ from .plugin import StopSignal
 from .types import Problem, Rejected, Security
 
 MARKET_CAPABILITY_ID = "market"
-MARKET_API_VERSION = 7
+MARKET_API_VERSION = 8
 
 
 class MarketCapability(ABC):
     """
-    由插件 `Plugin.capability("market")` 返回的行情能力对象契约（v7 纯批量原语）。
+    由插件 `Plugin.capability("market")` 返回的行情能力对象契约（v8 纯批量原语）。
 
     仅承担原生批量读取，不包含交易日历、缓存或宿主新鲜度策略；
     不承担插件级资源关闭，释放由宿主排空宿主行情服务后调用 `Plugin.close()` 完成。
@@ -103,8 +103,9 @@ class MarketCapability(ABC):
     ) -> dict[Security, Quote | Problem]:
         """
         按字段批量读取实时报价快照；当 `fields` 包含 `"book"` 时同步读取五档盘口（保留独立 `book_stamp`，参考指数跳过盘口），
-        否则不读取五档盘口。支持按需请求 `iopv`（场内 ETF 实时参考净值，精确至 `0.0001` 元）与开盘集合竞价未匹配字段
-        `auction_unmatched_shares`（股/份，买余为正、卖余为负）、`auction_unmatched_ratio`（比例口径，`-0.03` 表示 `-3%`）。
+        否则不读取五档盘口。涨跌幅字段 `change_rate` 采用比例口径（`0.05` 表示 `5%`）；支持按需请求 `iopv`（场内 ETF 实时参考净值，
+        精确至 `0.0001` 元）与开盘集合竞价未匹配字段 `auction_unmatched_amount`（元，买余为正、卖余为负）、
+        `auction_unmatched_ratio`（比例口径，`-0.03` 表示 `-3%`）。
         价格单位元、数量单位股（或份），缺失不补零；成员级故障以 Problem 返回，公共故障整体抛 Rejected。
 
         :param securities: 去重后的目标证券列表。
