@@ -24,7 +24,6 @@ import {
   POSITION_LIMIT_OPERATION_LABEL,
   pricingText,
   ROUTE_STOP_REASON,
-  sessionsText,
   SIDE,
   TRADE_ACTION_LABEL,
   type Tone,
@@ -649,7 +648,6 @@ export function nodeConfigDetails(
         items: [
           `单元：${unitDesc}`,
           `数量：${sizingDesc}`,
-          `时段：${sessionsText(c.rule)}`,
           `定价：${pricingText(c.rule.pricing)}`,
           c.rule.confirmation === "auto" ? "自动确认" : "人工确认",
           ...((c.rule.priority ?? 0) !== 0 ? [`优先级 ${c.rule.priority}`] : []),

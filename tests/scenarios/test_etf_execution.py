@@ -34,8 +34,6 @@ def _buy_trade_node(
     pricing: dict[str, object],
     confirmation: str = "manual",
     shortage_policy: str = "best_effort",
-    opening_auction: bool = False,
-    closing_auction: bool = False,
 ) -> dict[str, object]:
     return {
         "kind": "trade",
@@ -48,9 +46,6 @@ def _buy_trade_node(
             "pricing": pricing,
             "confirmation": confirmation,
             "shortage_policy": shortage_policy,
-            "opening_auction": opening_auction,
-            "closing_auction": closing_auction,
-            "pre_submit": False,
         },
     }
 
@@ -204,9 +199,6 @@ def test_etf_quantity_rules_including_star_etf_and_odd_lot_sell_via_http(tmp_pat
                         "priority": 1,
                         "pricing": {"mode": "value", "value": {"kind": "constant", "value": 1.005, "unit": "yuan"}},
                         "confirmation": "manual",
-                        "opening_auction": False,
-                        "closing_auction": False,
-                        "pre_submit": False,
                     },
                 },
             },
@@ -624,9 +616,6 @@ def test_simulated_open_and_close_auction_quantize_odd_lot_etf_fill_amount_to_ce
                         "priority": 1,
                         "pricing": {"mode": "value", "value": {"kind": "constant", "value": 1.235, "unit": "yuan"}},
                         "confirmation": "manual",
-                        "opening_auction": True,
-                        "closing_auction": False,
-                        "pre_submit": False,
                     },
                 },
             },
@@ -672,9 +661,6 @@ def test_simulated_open_and_close_auction_quantize_odd_lot_etf_fill_amount_to_ce
                         "priority": 1,
                         "pricing": {"mode": "value", "value": {"kind": "constant", "value": 1.231, "unit": "yuan"}},
                         "confirmation": "manual",
-                        "opening_auction": False,
-                        "closing_auction": True,
-                        "pre_submit": False,
                     },
                 },
             },

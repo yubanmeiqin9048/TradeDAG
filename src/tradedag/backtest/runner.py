@@ -152,6 +152,7 @@ from tradedag.workflow.models import (
     WatchlistNode,
 )
 from tradedag.workflow.nodes import PortDelivery, identity
+from tradedag.workflow.schedules import in_schedule_windows
 
 CENT = Decimal("0.01")
 DEFAULT_LIVE_UNIT_INITIAL_CAPITAL = Decimal("100000.00")
@@ -1821,6 +1822,13 @@ class BacktestRunner:
         if dedup_key in self._seen_entry_events:
             return
         self._seen_entry_events.add(dedup_key)
+
+        if isinstance(entry_node.config, TriggerNode):
+            sched = entry_node.config.schedule
+            if isinstance(sched, (WatchlistEventSchedule, OrderEventSchedule)) and not in_schedule_windows(
+                sched.windows, virtual_now
+            ):
+                return
 
         hop = f"{target_wf_id}:{entry_node.node_id}"
         full_path = (*incoming_path, hop)

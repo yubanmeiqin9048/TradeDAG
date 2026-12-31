@@ -89,7 +89,7 @@ const REV: Revision = {
         config: {
           kind: "trigger",
           name: "入池触发入口",
-          schedule: { mode: "watchlist_event", watchlist_id: "wl-1", change: "joined" },
+          schedule: { mode: "watchlist_event", watchlist_id: "wl-1", change: "joined", windows: [] },
           run_seconds: 300,
           result_seconds: 60,
           plan_seconds: 60,
@@ -119,9 +119,6 @@ const REV: Revision = {
             pricing: { mode: "counterparty", rank: 1, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
             confirmation: "manual",
             shortage_policy: "best_effort",
-            opening_auction: false,
-            closing_auction: false,
-            pre_submit: false,
           },
         },
       },
@@ -646,9 +643,6 @@ describe("GraphEditor 试运行交互", () => {
         pricing: { mode: "value" as const, value: { kind: "constant" as const, value: 1.23, unit: "yuan" as const }, offset_mode: "none" as const, offset_value: "0", clamp_to_limits: false },
         confirmation: "manual" as const,
         shortage_policy: "best_effort" as const,
-        opening_auction: false,
-        closing_auction: false,
-        pre_submit: false,
       },
       fee_rule: {
         commission_rate: "0.00025",

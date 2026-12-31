@@ -837,9 +837,6 @@ def test_t0_intraday_buy_sell_counts_partial_fills_held_days_zero_and_rebalance_
                 "priority": 1,
                 "pricing": {"mode": "value", "value": {"kind": "constant", "value": 5.15, "unit": "yuan"}},
                 "confirmation": "manual",
-                "opening_auction": False,
-                "closing_auction": False,
-                "pre_submit": False,
             },
         }
         saved_reb = _save_graph(

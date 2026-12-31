@@ -69,29 +69,25 @@ class PriceResolution:
     observed_at: datetime | None
 
 
-def phase_end(now: datetime, rule: TradeRule, *, discrete_backtest: bool = False) -> datetime:
+def phase_end(now: datetime, *, discrete_backtest: bool = False) -> datetime:
     """
-    返回本次允许提交的北京时间阶段结束时点（不含）；竞价与预提交仅限非盘口价。
-    `discrete_backtest=True` 仅在 1 分钟离散回测沙箱中将 `11:30:00` 与 `14:57:00` 连续竞价整分钟完成检查点视为连续竞价可提单时点。
+    返回当前交易所物理可报单阶段的北京时间结束时点（不含），用于拦截非报单时段并截断计划有效期不跨阶段滑入。
+    `discrete_backtest=True` 仅在 1 分钟离散回测沙箱中将 `11:30:00` 视为上午连续竞价末根分钟线完成检查点。
     """
     local = now.astimezone(BEIJING)
     t = local.time()
-    fixed = rule.pricing.mode not in BOOK_PRICING_MODES
-    for start, end, allowed in (
-        (time(9, 15), time(9, 25), fixed and rule.opening_auction),
-        (time(9, 25), time(9, 30), fixed and rule.pre_submit),
-        (time(9, 30), time(11, 30), True),
-        (time(13), time(14, 57), True),
-        (time(14, 57), time(15), fixed and rule.closing_auction),
+    for start, end in (
+        (time(9, 15), time(9, 25)),
+        (time(9, 25), time(9, 30)),
+        (time(9, 30), time(11, 30)),
+        (time(13), time(14, 57)),
+        (time(14, 57), time(15)),
     ):
-        if allowed and start <= t < end:
+        if start <= t < end:
             return datetime.combine(local.date(), end, BEIJING)
-    if discrete_backtest:
-        if t == time(11, 30):
-            return datetime.combine(local.date(), time(14, 57), BEIJING)
-        if t == time(14, 57):
-            return datetime.combine(local.date(), time(15), BEIJING)
-    raise Rejected(Problem("blocked", "不在本节点允许的新单提交时段"))
+    if discrete_backtest and t == time(11, 30):
+        return datetime.combine(local.date(), time(14, 57), BEIJING)
+    raise Rejected(Problem("blocked", "当前非交易所可报单时段"))
 
 
 def _stamp_current(stamp: Stamp, now: datetime, *, realtime: bool) -> bool:
@@ -148,6 +144,7 @@ def price_at(
     allow_book_approximation: bool = False,
     on_book_approximation: Callable[[], None] | None = None,
     allow_optional_limits: bool = False,
+    discrete_backtest: bool = False,
 ) -> PriceResolution:
     """
     定价前核验身份、时效、状态和当日适用边界；不以昨收冒充实际开盘；涨跌停边界只用行情层给出的值，本层不另行推算。
@@ -170,6 +167,9 @@ def price_at(
     used_book_approximation = False
 
     if pricing.mode in BOOK_PRICING_MODES:
+        t = now.astimezone(BEIJING).time()
+        if not (is_continuous_trading(now) or (discrete_backtest and t == time(11, 30))):
+            raise Rejected(Problem("blocked", "盘口档位定价仅支持连续竞价时段，请改用数值定价"))
         is_ask = (pricing.mode == "counterparty" and side == "buy") or (pricing.mode == "same_side" and side == "sell")
         book = quote.asks if is_ask else quote.bids
         rank = pricing.rank if pricing.rank is not None else 1
@@ -185,11 +185,7 @@ def price_at(
             source_kind = "realtime"
             observed_at = quote.book_stamp.received_at
         elif allow_book_approximation and rank in range(1, 6) and not quote.bids and not quote.asks:
-            if (
-                now.astimezone(BEIJING).time() < time(9, 25)
-                or not _stamp_current(quote.stamp, now, realtime=True)
-                or not is_valid_price(quote.last, tick)
-            ):
+            if not _stamp_current(quote.stamp, now, realtime=True) or not is_valid_price(quote.last, tick):
                 raise Rejected(Problem("missing_input", "触发时点缺少有效最新价，无法执行盘口档位定价近似"))
             assert quote.last is not None
             delta = Decimal(rank - 1) * tick

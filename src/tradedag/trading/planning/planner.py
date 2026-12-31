@@ -123,9 +123,6 @@ def _execution_key(rule: TradeRule) -> tuple[object, ...]:
         pricing_key,
         rule.confirmation,
         rule.shortage_policy,
-        rule.opening_auction,
-        rule.closing_auction,
-        rule.pre_submit,
     )
 
 
@@ -697,6 +694,7 @@ class Planner:
                         resolved_observed_at=item.pricing_observed_at,
                         allow_book_approximation=self._allow_book_approximation,
                         allow_optional_limits=self._allow_optional_limits,
+                        discrete_backtest=self._discrete_backtest,
                     )
                 except Rejected:
                     continue
@@ -787,6 +785,7 @@ class Planner:
                 allow_book_approximation=self._allow_book_approximation,
                 on_book_approximation=self._on_book_approximation,
                 allow_optional_limits=self._allow_optional_limits,
+                discrete_backtest=self._discrete_backtest,
             )
 
         val_price = _valuation_price(data[0])
@@ -1274,7 +1273,7 @@ class Planner:
                     (deadline_after(now, batch.plan_seconds), "计划有效期"),
                     (earliest_intent.deadline, earliest_intent.deadline_reason or "实时结果有效期"),
                     (
-                        phase_end(now, main.rule, discrete_backtest=self._discrete_backtest),
+                        phase_end(now, discrete_backtest=self._discrete_backtest),
                         "当前交易时段截止",
                     ),
                 ),

@@ -1243,9 +1243,6 @@ it("买入节点与持仓节点支持同时勾选实盘与模拟单元并展示�
       pricing: { mode: "counterparty", rank: 1, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
       confirmation: "manual",
       shortage_policy: "best_effort",
-      opening_auction: false,
-      closing_auction: false,
-      pre_submit: false,
     },
   };
   function BuyEditor() {
@@ -1319,9 +1316,6 @@ it("交易节点支持切换全部数量方式、调仓方向与最小差额，�
       pricing: { mode: "counterparty", rank: 1, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
       confirmation: "manual",
       shortage_policy: "best_effort",
-      opening_auction: false,
-      closing_auction: false,
-      pre_submit: false,
     },
   };
   function Harness() {
@@ -1601,9 +1595,6 @@ it("定价规则支持对手/同侧/指定价格与金额比例偏移，调仓�
       },
       confirmation: "manual",
       shortage_policy: "best_effort",
-      opening_auction: false,
-      closing_auction: false,
-      pre_submit: false,
     },
   };
   function Harness() {
@@ -1661,9 +1652,6 @@ it("交易节点价格偏移说明体现按品种最小报价单位四舍五入�
       },
       confirmation: "manual",
       shortage_policy: "best_effort",
-      opening_auction: false,
-      closing_auction: false,
-      pre_submit: false,
     },
   };
   function Harness() {
@@ -1710,9 +1698,6 @@ it("交易节点将优先级收纳进更多设置，并根据工作流启用交�
       pricing: { mode: "counterparty", rank: 1, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
       confirmation: "manual",
       shortage_policy: "best_effort",
-      opening_auction: false,
-      closing_auction: false,
-      pre_submit: false,
     },
   };
   let latest: NodeConfig = baseTrade;
@@ -1801,9 +1786,6 @@ it("交易节点价格基准提供三模式标注盘口方向，指定价格下�
       },
       confirmation: "manual",
       shortage_policy: "best_effort",
-      opening_auction: false,
-      closing_auction: false,
-      pre_submit: false,
     },
   };
   function Harness() {

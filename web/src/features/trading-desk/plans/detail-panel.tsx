@@ -26,7 +26,6 @@ import {
   SIDE,
   TRADE_ACTION_LABEL,
   pricingText,
-  sessionsText,
 } from "@/shared/lib/labels";
 import { workbenchQueryOptions } from "@/shared/lib/query";
 import { useOrigin } from "@/shared/lib/return-link";
@@ -212,7 +211,6 @@ export function PlanDetail({
             <Kv k="定价" v={pricingText(plan.rule.pricing)} />
             <Kv k="定价依据" v={PRICING_SOURCE_KIND[plan.pricing_source_kind]} />
             <Kv k="确认方式" v={manual ? "人工" : "自动"} />
-            <Kv k="允许时段" v={sessionsText(plan.rule)} />
             {(plan.rule.priority ?? 0) !== 0 && <Kv k="优先级" v={String(plan.rule.priority)} />}
             <Kv k="原意图" v={TRADE_ACTION_LABEL[plan.action]} />
             <Kv

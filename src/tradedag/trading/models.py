@@ -758,9 +758,6 @@ class TradeRule:
         ShortagePolicy,
         Field(description="资金或可卖量不足时的处理方式：best_effort（尽量执行）或 skip（整笔跳过）"),
     ] = "best_effort"
-    opening_auction: bool = False
-    closing_auction: bool = False
-    pre_submit: bool = False
 
 
 def default_trade_pricing(action: TradeAction) -> Pricing:

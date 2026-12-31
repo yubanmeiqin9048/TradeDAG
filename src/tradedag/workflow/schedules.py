@@ -12,8 +12,28 @@ from .models import (
     EntrySchedule,
     ManualSchedule,
     OrderEventSchedule,
+    ScheduleWindow,
     WatchlistEventSchedule,
 )
+
+
+def in_schedule_windows(windows: tuple[ScheduleWindow, ...], at: datetime) -> bool:
+    """
+    判断给定时点按北京时间是否落入左闭右开时间窗口内；窗口列表为空时视为全时段允许。
+    """
+    if not windows:
+        return True
+    t = at.astimezone(BEIJING).time()
+    return any(time.fromisoformat(w.start) <= t < time.fromisoformat(w.end) for w in windows)
+
+
+def _windows_error(windows: tuple[ScheduleWindow, ...]) -> str | None:
+    ordered = sorted(windows, key=lambda window: window.start)
+    if any(w.start >= w.end for w in ordered):
+        return "窗口结束时间须晚于开始时间"
+    if any(a.end > b.start for a, b in pairwise(ordered)):
+        return "同一入口的窗口不能重叠"
+    return None
 
 
 def slot_on_day(schedule: EntrySchedule, earliest: datetime) -> datetime | None:
@@ -51,7 +71,7 @@ def schedule_error(schedule: EntrySchedule) -> str | None:
     if isinstance(schedule, WatchlistEventSchedule):
         if not schedule.watchlist_id.strip():
             return "须选择监听的目标股票池"
-        return None
+        return _windows_error(schedule.windows)
     if isinstance(schedule, OrderEventSchedule):
         if any(not u.strip() for u in schedule.unit_ids) or len(schedule.unit_ids) != len(set(schedule.unit_ids)):
             return "监听的交易单元标识不能重复或为空"
@@ -62,16 +82,13 @@ def schedule_error(schedule: EntrySchedule) -> str | None:
                 return "按交易单元监听委托事件时至少选择一个交易单元"
             if schedule.node_ids:
                 return "按交易单元跨工作流监听时不能限定来源交易节点"
-        return None
+        return _windows_error(schedule.windows)
     if isinstance(schedule, DailySchedule):
         if not schedule.times:
             return "至少填写一个每日指定时刻"
         return None
-    windows = sorted(schedule.windows, key=lambda window: window.start)
-    if any(w.start >= w.end for w in windows):
-        return "窗口结束时间须晚于开始时间"
-    if any(a.end > b.start for a, b in pairwise(windows)):
-        return "同一入口的窗口不能重叠"
+    if err := _windows_error(schedule.windows):
+        return err
     if slot_on_day(schedule, datetime(2000, 1, 1, tzinfo=BEIJING)) is None:
         return "调度规则须至少包含一个有效预定时刻"
     return None
@@ -93,4 +110,4 @@ def next_slot(schedule: EntrySchedule, now: datetime, calendar: MarketData) -> t
         earliest = datetime.combine(earliest.date() + timedelta(days=1), time.min, BEIJING)
 
 
-__all__ = ["next_slot", "schedule_error", "slot_on_day"]
+__all__ = ["in_schedule_windows", "next_slot", "schedule_error", "slot_on_day"]

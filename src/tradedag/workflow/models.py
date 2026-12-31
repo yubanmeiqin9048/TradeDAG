@@ -178,6 +178,10 @@ class WatchlistEventSchedule:
     mode: Annotated[Literal["watchlist_event"], Field(description="股票池成员变化事件触发")]
     watchlist_id: Annotated[str, Field(description="监听的具名股票池稳定标识")]
     change: Annotated[WatchlistEventChange, Field(description="监听的变化方向：joined 真实加入，removed 真实移出")]
+    windows: Annotated[
+        tuple[ScheduleWindow, ...],
+        Field(description="可选北京时间触发窗口（左闭右开）；为空表示全时段响应"),
+    ] = ()
 
 
 @dataclass(frozen=True)
@@ -203,6 +207,10 @@ class OrderEventSchedule:
     node_ids: Annotated[tuple[str, ...], Field(description="可选来源交易节点标识筛选；空表示不限节点")] = ()
     unit_ids: Annotated[tuple[str, ...], Field(description="可选交易单元标识筛选；scope=units 时至少选一个单元")] = ()
     side: Annotated[Side | None, Field(description="可选买卖方向筛选；为空表示买卖均可")] = None
+    windows: Annotated[
+        tuple[ScheduleWindow, ...],
+        Field(description="可选北京时间触发窗口（左闭右开）；为空表示全时段响应"),
+    ] = ()
 
 
 type EntrySchedule = Annotated[

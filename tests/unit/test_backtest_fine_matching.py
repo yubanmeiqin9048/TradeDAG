@@ -500,8 +500,6 @@ def test_fine_matching_lazy_pull_cache_reuse_default_zero_slippage_and_after_hou
                         },
                         "rule": {
                             "priority": 0,
-                            "opening_auction": True,
-                            "closing_auction": True,
                             "pricing": {"mode": "value", "value": {"kind": "constant", "value": 20.0, "unit": "yuan"}},
                         },
                     },
@@ -1975,7 +1973,6 @@ def test_fine_matching_missing_trades_default_downgrade_discloses_counts_and_ign
                         },
                         "rule": {
                             "priority": 0,
-                            "opening_auction": True,
                             "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
                         },
                     },
@@ -2290,7 +2287,6 @@ def test_fine_matching_missing_trades_strict_fails_order_releases_reservation_an
                         },
                         "rule": {
                             "priority": 0,
-                            "opening_auction": True,
                             "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
                         },
                     },
@@ -2627,7 +2623,6 @@ def test_fine_matching_close_auction_eligibility_and_slippage_defaults_across_mo
                         },
                         "rule": {
                             "priority": 0,
-                            "closing_auction": True,
                             "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.05, "unit": "yuan"}},
                         },
                     },
@@ -2658,8 +2653,7 @@ def test_fine_matching_close_auction_eligibility_and_slippage_defaults_across_mo
                         },
                         "rule": {
                             "priority": 0,
-                            "closing_auction": False,
-                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.05, "unit": "yuan"}},
+                            "pricing": {"mode": "counterparty"},
                         },
                     },
                 },
@@ -3006,7 +3000,6 @@ def test_fine_matching_minute_precision_interpolation_no_peek_and_tail_ticks(
                         },
                         "rule": {
                             "priority": 0,
-                            "opening_auction": True,
                             "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.2, "unit": "yuan"}},
                         },
                     },
@@ -3190,7 +3183,6 @@ def test_fine_matching_minute_precision_interpolation_no_peek_and_tail_ticks(
                         },
                         "rule": {
                             "priority": 0,
-                            "closing_auction": False,
                             "pricing": {"mode": "value", "value": {"kind": "constant", "value": 21.0, "unit": "yuan"}},
                         },
                     },

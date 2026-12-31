@@ -296,9 +296,6 @@ def _buy_node(
             "priority": priority,
             "pricing": {"mode": "value", "value": {"kind": "constant", "value": float(price), "unit": "yuan"}},
             "confirmation": confirmation,
-            "opening_auction": False,
-            "closing_auction": False,
-            "pre_submit": False,
         },
     }
 
@@ -723,7 +720,6 @@ def test_simulated_partial_fill_cancel_missing_auction_and_historical_cycle_with
         wf = s.call("POST", "workflows", {"name": "无终端竞价与连续策略"})
         wid, rev = wf["workflow_id"], wf["revision_id"]
         buy_cfg = _buy_node([uid], confirmation="manual", price="10.03")
-        buy_cfg["rule"]["opening_auction"] = True
         saved = _save_graph(
             s,
             wid,

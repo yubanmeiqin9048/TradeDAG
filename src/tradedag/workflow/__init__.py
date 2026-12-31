@@ -279,7 +279,7 @@ from .nodes import (
     identity,
     trade_member_units,
 )
-from .schedules import next_slot, schedule_error, slot_on_day
+from .schedules import in_schedule_windows, next_slot, schedule_error, slot_on_day
 from .service import (
     DEFAULT_DETAIL_RETENTION_DAYS,
     SubmissionGate,
@@ -536,6 +536,7 @@ __all__ = [
     "field_catalog_payload",
     "has_stateful_rules",
     "identity",
+    "in_schedule_windows",
     "input_total",
     "inspect_graph",
     "is_event_schedule",

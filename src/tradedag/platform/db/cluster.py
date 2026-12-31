@@ -29,7 +29,7 @@ MARKET_HISTORY_DATABASE_NAME = "market_history_cache.sqlite3"
 SOURCE_HISTORY_DATABASE_NAME = "source_history_cache.sqlite3"
 BACKTEST_DATABASE_NAME = "backtest.sqlite3"
 APPLICATION_ID = 0x54574231
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 26
 SQLiteError = sqlite3.Error
 
 

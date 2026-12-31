@@ -7,10 +7,8 @@ import {
   fromUnitDisplayValue,
   PRICING_MODE_LABEL,
   pricingOffsetLabel,
-  sessionsText,
   toUnitDisplayValue,
   TRADE_ACTION_LABEL,
-  TRADING_SESSIONS,
   VALUE_UNIT_SUFFIX,
 } from "@/shared/lib/labels";
 import { cn } from "@/shared/lib/utils";
@@ -113,11 +111,6 @@ function pricingModeOptions(action: NodeConfigOf<"trade">["action"]): [Mode, str
 }
 
 const isBookPricingMode = (mode: Mode) => getTradeRules().book_pricing_modes.includes(mode);
-const BOOK_PRICING_DISABLED_SESSIONS = {
-  opening_auction: false,
-  closing_auction: false,
-  pre_submit: false,
-} as const;
 
 function valuePricingBaseLabel(val: ValueSpec | ValueSpecOutput | null | undefined, compact = false): string {
   if (!val) return PRICING_MODE_LABEL.value;
@@ -249,9 +242,6 @@ function tradeRuleSummaryParts(
   }
   if ((rule.priority ?? 0) !== 0) parts.push(`优先级 ${rule.priority}`);
   if (rule.shortage_policy === "skip") parts.push("不足跳过");
-  if (rule.opening_auction) parts.push("开盘竞价");
-  if (rule.closing_auction) parts.push("收盘竞价");
-  if (rule.pre_submit) parts.push("提前提交");
   return parts;
 }
 
@@ -383,7 +373,6 @@ function TradeForm({
     setRule({
       ...rule,
       pricing,
-      ...(toBook ? BOOK_PRICING_DISABLED_SESSIONS : {}),
     });
   };
 
@@ -408,9 +397,6 @@ function TradeForm({
   if (offsetSummary) nonDefaultMore.push(`偏移 ${offsetSummary}`);
   if (p.clamp_to_limits) nonDefaultMore.push("超涨跌停截断");
   if (rule.shortage_policy === "skip") nonDefaultMore.push("不足跳过");
-  if (rule.opening_auction) nonDefaultMore.push("开盘竞价");
-  if (rule.closing_auction) nonDefaultMore.push("收盘竞价");
-  if (rule.pre_submit) nonDefaultMore.push("提前提交");
   if (priorityValue !== 0) nonDefaultMore.push(`优先级 ${priorityValue}`);
 
   const ratioDisplayValue =
@@ -462,7 +448,6 @@ function TradeForm({
               ? {
                   ...rule,
                   pricing: defaultPricing("rebalance"),
-                  ...BOOK_PRICING_DISABLED_SESSIONS,
                 }
               : nextAction !== "rebalance" && isDefaultRebalanceCounterparty
                 ? {
@@ -657,7 +642,10 @@ function TradeForm({
         )}
 
         <div className="flex flex-col gap-2.5 border-t border-border-soft pt-2.5">
-          <Field label="价格基准">
+          <Field
+            label="价格基准"
+            tip={book ? "盘口档位仅在连续竞价时段（09:30–11:30、13:00–14:57）可用；集合竞价或开盘前申报请改用数值定价。" : undefined}
+          >
             <Select ariaLabel="价格基准" value={p.mode} options={pricingOptions} onChange={setPricingMode} />
           </Field>
           {book && (
@@ -988,48 +976,6 @@ function TradeForm({
               />
             </div>
           )}
-        </div>
-
-        <div className="border-t border-border-soft pt-3">
-          <Field
-            label="下单时段"
-            aside={sessionsText(rule)}
-            tip={book ? "盘口档位只在连续竞价时段有效，不能用于集合竞价或预埋。" : undefined}
-          >
-            <div className="divide-y divide-border-soft/80 overflow-hidden rounded-lg border border-border-soft bg-card">
-              {TRADING_SESSIONS.map((item) => {
-                const checked = item.id === "continuous" || !!rule[item.id];
-                const disabled = item.id === "continuous" || book;
-                return (
-                  <Label
-                    key={item.id}
-                    className={cn(
-                      "flex cursor-pointer items-center gap-2 px-2.5 py-2 text-xs font-normal transition-colors",
-                      checked ? "bg-primary/[.05]" : "hover:bg-inset/60",
-                      disabled && "cursor-default opacity-75",
-                    )}
-                  >
-                    <Checkbox
-                      aria-label={item.label}
-                      className="size-3.5"
-                      checked={checked}
-                      disabled={disabled}
-                      onCheckedChange={(v) => {
-                        if (item.id !== "continuous") {
-                          setRule({ ...rule, [item.id]: v });
-                        }
-                      }}
-                    />
-                    <span className="inline-flex min-w-0 flex-1 items-center gap-1">
-                      <span className="truncate font-medium text-foreground">{item.label}</span>
-                      <HelpTip content={item.note} label={`${item.label}说明`} />
-                    </span>
-                    <span className="shrink-0 font-mono text-2xs text-faint tabular-nums">{item.window}</span>
-                  </Label>
-                );
-              })}
-            </div>
-          </Field>
         </div>
       </CollapsibleSection>
     </>

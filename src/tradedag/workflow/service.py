@@ -99,7 +99,7 @@ from .models import (
     is_event_schedule,
 )
 from .nodes import identity
-from .schedules import next_slot, slot_on_day
+from .schedules import in_schedule_windows, next_slot, slot_on_day
 
 DEFAULT_DETAIL_RETENTION_DAYS = 30
 _RETENTION_SETTING_KEY = "detail_retention_days"
@@ -1282,6 +1282,19 @@ class WorkflowService:
             )
             self._store.insert_entry_event(tx, record)
             return
+        sched = target.config.schedule
+        if isinstance(sched, (WatchlistEventSchedule, OrderEventSchedule)) and not in_schedule_windows(
+            sched.windows, now
+        ):
+            record = replace(
+                event,
+                status="expired",
+                chain_path=full_path,
+                reason="事件到达时不在入口允许的触发时间窗口内，忽略不补发",
+                updated_at=now,
+            )
+            self._store.insert_entry_event(tx, record)
+            return
         if event.expires_at is not None and now >= event.expires_at:
             record = replace(
                 event,
@@ -1586,7 +1599,8 @@ class WorkflowService:
                 or wf.archived
                 or entry is None
                 or entry.paused
-                or not is_event_schedule(entry.config.schedule)
+                or not isinstance(entry.config.schedule, (WatchlistEventSchedule, OrderEventSchedule))
+                or not in_schedule_windows(entry.config.schedule.windows, current)
             ):
                 return True
             if self._store.find_active_run_id(tx, evt.workflow_id, evt.entry_id) is None:
@@ -1644,7 +1658,7 @@ class WorkflowService:
                         or wf.archived
                         or entry is None
                         or entry.paused
-                        or not is_event_schedule(entry.config.schedule)
+                        or not isinstance(entry.config.schedule, (WatchlistEventSchedule, OrderEventSchedule))
                     ):
                         self._store.update_entry_event(
                             tx,
@@ -1652,6 +1666,17 @@ class WorkflowService:
                                 evt,
                                 status="expired",
                                 reason="入口已暂停、删除或工作流已归档，排队事件已失效不补发",
+                                updated_at=current,
+                            ),
+                        )
+                        continue
+                    if not in_schedule_windows(entry.config.schedule.windows, current):
+                        self._store.update_entry_event(
+                            tx,
+                            replace(
+                                evt,
+                                status="expired",
+                                reason="派发时已超出入口允许的触发时间窗口，不补发",
                                 updated_at=current,
                             ),
                         )

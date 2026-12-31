@@ -86,9 +86,6 @@ describe("nodeSummary", () => {
         pricing: { mode: "counterparty", rank: 1, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
         confirmation: "manual",
         shortage_policy: "best_effort",
-        opening_auction: false,
-        closing_auction: false,
-        pre_submit: false,
       },
     };
     const basicText = nodeSummary(defaultBuy, CATALOG);
@@ -98,7 +95,6 @@ describe("nodeSummary", () => {
     expect(basicText).toContain("对手 1 档");
     expect(basicText).toContain("人工确认");
     expect(basicText).not.toContain("优先级");
-    expect(basicText).not.toContain("开盘竞价");
 
     const advancedBuy: NodeConfig = {
       kind: "trade",
@@ -125,9 +121,6 @@ describe("nodeSummary", () => {
         },
         confirmation: "auto",
         shortage_policy: "skip",
-        opening_auction: true,
-        closing_auction: false,
-        pre_submit: true,
       },
     };
     const advText = nodeSummary(advancedBuy, CATALOG);
@@ -136,8 +129,6 @@ describe("nodeSummary", () => {
     expect(advText).toContain("自动提交");
     expect(advText).toContain("优先级 3");
     expect(advText).toContain("不足跳过");
-    expect(advText).toContain("开盘竞价");
-    expect(advText).toContain("提前提交");
 
     const advancedSell: NodeConfig = {
       kind: "trade",
@@ -164,9 +155,6 @@ describe("nodeSummary", () => {
         },
         confirmation: "auto",
         shortage_policy: "best_effort",
-        opening_auction: false,
-        closing_auction: true,
-        pre_submit: false,
       },
     };
     const sellText = nodeSummary(advancedSell, CATALOG);
@@ -175,7 +163,6 @@ describe("nodeSummary", () => {
     expect(sellText).toContain("固定 12.5 元");
     expect(sellText).toContain("自动提交");
     expect(sellText).toContain("优先级 2");
-    expect(sellText).toContain("收盘竞价");
 
     const rebalanceNode: NodeConfig = {
       kind: "trade",
@@ -195,9 +182,6 @@ describe("nodeSummary", () => {
         pricing: { mode: "counterparty", rank: 1, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
         confirmation: "manual",
         shortage_policy: "best_effort",
-        opening_auction: false,
-        closing_auction: false,
-        pre_submit: false,
       },
     };
     expect(nodeSummary(rebalanceNode, CATALOG)).toContain("调仓");
@@ -231,9 +215,6 @@ describe("nodeSummary", () => {
       pricing: { mode: "counterparty" as const, rank: 1, value: null, offset_mode: "none" as const, offset_value: "0", clamp_to_limits: false },
       confirmation: "auto" as const,
       shortage_policy: "best_effort" as const,
-      opening_auction: false,
-      closing_auction: false,
-      pre_submit: false,
     };
 
     const equalBudgetBuy: NodeConfig = {

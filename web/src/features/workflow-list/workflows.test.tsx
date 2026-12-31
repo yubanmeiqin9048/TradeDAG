@@ -719,9 +719,6 @@ const RULE: Plan["rule"] = {
   pricing: { mode: "value", value: constantOperand(10, "yuan"), rank: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
   confirmation: "manual",
   shortage_policy: "best_effort",
-  opening_auction: false,
-  closing_auction: false,
-  pre_submit: false,
 };
 
 it("轮次详情按实际截止显示来源超时原因和本轮固定期限", async () => {

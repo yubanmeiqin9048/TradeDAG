@@ -362,7 +362,7 @@ def _sec_dict(sec: Security) -> dict[str, Any]:
 
 
 def test_event_schema_dual_ports_and_event_fields_catalog(tmp_path) -> None:
-    assert SCHEMA_VERSION == 25
+    assert SCHEMA_VERSION == 26
     assert "wf_event_queue" in WORKFLOWS_SCHEMA.tables
     assert "wf_event_queue_status" in WORKFLOWS_SCHEMA.indexes
 
@@ -2131,3 +2131,104 @@ def test_simulated_order_events_partial_fill_and_cancel(tmp_path) -> None:
         ).json()["items"]
         assert cancel_members[0]["order_event"]["cumulative_filled_shares"] == 100
         assert Decimal(str(cancel_members[0]["order_event"]["average_fill_price"])) == Decimal("10.00")
+
+
+def test_watchlist_event_respects_optional_trigger_windows(tmp_path) -> None:
+    clock = FakeClock(datetime(2026, 11, 20, 14, 57, 10, tzinfo=BEIJING))
+    market_cap = MemoryMarketCapability(
+        clock,
+        {
+            SEC_A: Decimal("100.00"),
+            SEC_B: Decimal("20.00"),
+        },
+    )
+    with (
+        _setup_workbench(tmp_path, clock, market_cap) as app,
+        TestClient(
+            app,
+            base_url="http://127.0.0.1:9001",
+            client=("127.0.0.1", 5000),
+            headers={"Origin": "http://127.0.0.1:9001"},
+        ) as client,
+    ):
+        wl = client.post("/api/workbench/watchlists", json={"name": "窗口事件池", "lifetime": "permanent"}).json()
+        wl_id = wl["watchlist_id"]
+
+        wf = client.post("/api/workbench/workflows", json={"name": "限窗股票池监听"}).json()
+        wid = wf["workflow_id"]
+        graph = {
+            "nodes": [
+                {
+                    "node_id": "t_join",
+                    "x": 0,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trigger",
+                        "name": "仅连续竞价监听",
+                        "schedule": {
+                            "mode": "watchlist_event",
+                            "watchlist_id": wl_id,
+                            "change": "joined",
+                            "windows": [
+                                {"start": "09:30:00", "end": "11:30:00"},
+                                {"start": "13:00:00", "end": "14:57:00"},
+                            ],
+                        },
+                    },
+                },
+                {
+                    "node_id": "take_out",
+                    "x": 200,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {"kind": "take", "count": 10},
+                },
+            ],
+            "edges": [
+                {
+                    "edge_id": "e1",
+                    "kind": "data",
+                    "source_node_id": "t_join",
+                    "source_port_id": "out",
+                    "target_node_id": "take_out",
+                    "target_port_id": "in",
+                },
+            ],
+        }
+        saved = client.post(
+            f"/api/workbench/workflows/{wid}/revisions",
+            json={"expected_revision_id": wf["revision_id"], "graph": graph},
+        )
+        assert saved.status_code == 200, saved.text
+        assert client.post(f"/api/workbench/workflows/{wid}/resume").status_code == 200
+
+        r_out = client.post(
+            f"/api/workbench/watchlists/{wl_id}/members",
+            json={"securities": [_sec_dict(SEC_A)]},
+        )
+        assert r_out.status_code == 200
+        events_out = client.get(f"/api/workbench/workflows/{wid}/entries/t_join/events").json()["items"]
+        assert len(events_out) == 1
+        assert events_out[0]["status"] == "expired"
+        assert "窗口" in (events_out[0]["reason"] or "")
+        assert client.get(f"/api/workbench/workflows/{wid}/runs").json()["total"] == 0
+
+        clock.set(datetime(2026, 11, 20, 14, 56, 30, tzinfo=BEIJING))
+        r_in = client.post(
+            f"/api/workbench/watchlists/{wl_id}/members",
+            json={"securities": [_sec_dict(SEC_B)]},
+        )
+        assert r_in.status_code == 200
+        runs = _wait_until(
+            lambda: (
+                [
+                    r
+                    for r in client.get(f"/api/workbench/workflows/{wid}/runs").json()["items"]
+                    if r["entry_id"] == "t_join" and r["status"] == "succeeded"
+                ]
+                or None
+            ),
+            desc="watchlist event inside trigger window",
+        )
+        assert len(runs) == 1

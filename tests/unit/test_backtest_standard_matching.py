@@ -1265,7 +1265,6 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
                         "rule": {
                             "priority": 0,
                             "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.2, "unit": "yuan"}},
-                            "opening_auction": True,
                         },
                     },
                 },
@@ -1286,7 +1285,6 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
                         "rule": {
                             "priority": 0,
                             "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.2, "unit": "yuan"}},
-                            "opening_auction": True,
                         },
                     },
                 },
@@ -1314,7 +1312,6 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
                         "rule": {
                             "priority": 0,
                             "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
-                            "opening_auction": True,
                         },
                     },
                 },
@@ -1479,7 +1476,6 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
                         "rule": {
                             "priority": 0,
                             "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.4, "unit": "yuan"}},
-                            "closing_auction": True,
                         },
                     },
                 },
@@ -1778,7 +1774,6 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
                                 "mode": "value",
                                 "value": {"kind": "field", "namespace": "market", "field": "upper_limit"},
                             },
-                            "opening_auction": True,
                         },
                     },
                 },
@@ -1799,7 +1794,6 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
                                 "mode": "value",
                                 "value": {"kind": "field", "namespace": "market", "field": "lower_limit"},
                             },
-                            "opening_auction": True,
                         },
                     },
                 },
@@ -1823,7 +1817,6 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
                                 "mode": "value",
                                 "value": {"kind": "field", "namespace": "market", "field": "upper_limit"},
                             },
-                            "opening_auction": True,
                         },
                     },
                 },
@@ -3339,13 +3332,10 @@ def test_discrete_1130_and_1457_continuous_checkpoints_allow_book_pricing_and_re
     from tradedag.trading.rules import phase_end
 
     del local_sessions
-    book_rule = TradeRule(pricing=Pricing(mode="counterparty"))
     with pytest.raises(Rejected) as live_1130:
-        phase_end(datetime(2024, 6, 3, 11, 30, tzinfo=BEIJING), book_rule)
+        phase_end(datetime(2024, 6, 3, 11, 30, tzinfo=BEIJING))
     assert live_1130.value.problem.code == "blocked"
-    with pytest.raises(Rejected) as live_1457:
-        phase_end(datetime(2024, 6, 3, 14, 57, tzinfo=BEIJING), book_rule)
-    assert live_1457.value.problem.code == "blocked"
+    assert phase_end(datetime(2024, 6, 3, 14, 57, tzinfo=BEIJING)) == datetime(2024, 6, 3, 15, 0, tzinfo=BEIJING)
 
     bench = StandardMatchingBench(tmp_path / "slice_discrete_1130_1457")
     sec_sh = Security("SH", "600519")
@@ -3532,7 +3522,6 @@ def test_discrete_1130_and_1457_continuous_checkpoints_allow_book_pricing_and_re
                         },
                         "rule": {
                             "priority": 0,
-                            "closing_auction": True,
                             "pricing": {
                                 "mode": "value",
                                 "value": {"kind": "field", "namespace": "market", "field": "last"},
@@ -3566,7 +3555,6 @@ def test_discrete_1130_and_1457_continuous_checkpoints_allow_book_pricing_and_re
                         },
                         "rule": {
                             "priority": 0,
-                            "closing_auction": False,
                             "pricing": {"mode": "counterparty"},
                         },
                     },
@@ -3636,7 +3624,7 @@ def test_discrete_1130_and_1457_continuous_checkpoints_allow_book_pricing_and_re
         )
         assert resp.status_code == 200, resp.text
         summary = resp.json()
-        assert summary["order_count"] == 3
+        assert summary["order_count"] == 2
         orders_by_plan = {o["plan_id"]: o for o in summary["orders"]}
         plans_by_code = {p["position"]["security"]["code"]: p for p in summary["plans"]}
 
@@ -3648,10 +3636,7 @@ def test_discrete_1130_and_1457_continuous_checkpoints_allow_book_pricing_and_re
         assert sz_order["effective_at"] == "2024-06-03T14:57:00+08:00"
         assert sz_order["termination"] == "filled"
 
-        etf_order = orders_by_plan[plans_by_code["510300"]["plan_id"]]
-        assert etf_order["effective_at"] == "2024-06-03T14:57:00+08:00"
-        assert etf_order["termination"] == "remainder_cancelled"
-        assert etf_order["filled_shares"] == 0
+        assert "510300" not in plans_by_code
 
         fills_info = [
             (f["position"]["security"]["code"], f["shares"], Decimal(f["price"]), f["filled_at"])
@@ -4071,7 +4056,6 @@ def test_standard_mode_subminute_continuous_triggers_preserve_seconds_and_defer_
                         },
                         "rule": {
                             "priority": 0,
-                            "closing_auction": False,
                             "pricing": {"mode": "value", "value": {"kind": "constant", "value": 3.6, "unit": "yuan"}},
                         },
                     },

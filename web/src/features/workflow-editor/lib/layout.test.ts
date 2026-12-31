@@ -220,7 +220,7 @@ describe("upgraded Sugiyama autoLayoutGraph", () => {
     const eventTrigger: NodeConfig = {
       kind: "trigger",
       name: "盘前竞价选股入口",
-      schedule: { mode: "watchlist_event", watchlist_id: "wl-1", change: "joined" },
+      schedule: { mode: "watchlist_event", watchlist_id: "wl-1", change: "joined", windows: [] },
       run_seconds: 300,
       result_seconds: 60,
       plan_seconds: 60,

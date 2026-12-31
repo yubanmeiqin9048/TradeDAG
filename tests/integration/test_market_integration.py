@@ -425,7 +425,6 @@ def test_reference_offset_is_rounded_to_cent_tick_before_price_validation() -> N
         TradeRule(
             1,
             Pricing("value", value=FieldRefValue("market", "open"), offset_mode="ratio", offset_value=Decimal("0.01")),
-            pre_submit=True,
         ),
         quote,
         facts,
@@ -437,6 +436,8 @@ def test_reference_offset_is_rounded_to_cent_tick_before_price_validation() -> N
 @pytest.mark.parametrize("name", ["国华退", "退市熊猫", "天龙退"])
 def test_delisting_quote_remains_available_but_cannot_price_orders(name: str) -> None:
     clock = _Clock()
+    clock.at = datetime(2026, 11, 20, 10, 0, tzinfo=_BJ)
+    deadline = clock.now() + timedelta(minutes=3)
     reader = _FakeReader(clock)
     reader.quotes_fn = lambda secs, dl, *, fields, stop=None: {sec: _quote(clock, sec) for sec in secs}
     reader.facts_fn = lambda secs, dl, *, fields, stop=None: {
@@ -451,8 +452,8 @@ def test_delisting_quote_remains_available_but_cannot_price_orders(name: str) ->
         for sec in secs
     }
     market = MarketService(clock, reader, source="offline_market")
-    quote = market.quote(_STOCK, _END)
-    facts = market.facts(_STOCK, _END)
+    quote = market.quote(_STOCK, deadline)
+    facts = market.facts(_STOCK, deadline)
     assert facts.upper_limit is facts.lower_limit is None
     assert (quote.last, quote.open, quote.previous_close) == (Decimal("8.4"), Decimal("8.08"), Decimal(8))
     assert quote.bids and quote.book_stamp and quote.problems == ()

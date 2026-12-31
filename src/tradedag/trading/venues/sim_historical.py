@@ -241,8 +241,6 @@ class StandardBacktestMatcher:
         for plan, order in candidates:
             if order.termination != "open":
                 continue
-            if not plan.rule.opening_auction:
-                continue
             remaining = (
                 order.remaining_shares if order.remaining_shares is not None else (plan.shares - order.filled_shares)
             )
@@ -429,13 +427,6 @@ class StandardBacktestMatcher:
 
         for plan, order in candidates:
             if order.termination != "open":
-                continue
-            eff_time = order.effective_at.astimezone(BEIJING).time() if order.effective_at is not None else None
-            if (
-                eff_time is not None
-                and _CLOSE_AUCTION_WINDOW_START <= eff_time < _CLOSE_AUCTION_TIME
-                and not plan.rule.closing_auction
-            ):
                 continue
             remaining = (
                 order.remaining_shares if order.remaining_shares is not None else (plan.shares - order.filled_shares)
@@ -632,7 +623,7 @@ class FineBacktestMatcher:
         at_bj = at.astimezone(BEIJING)
         eligible: list[tuple[Plan, Order]] = []
         for plan, order in sandbox.active_orders_before(at_bj):
-            if order.termination != "open" or not plan.rule.opening_auction:
+            if order.termination != "open":
                 continue
             rem = order.remaining_shares if order.remaining_shares is not None else (plan.shares - order.filled_shares)
             if rem > 0:
@@ -665,13 +656,6 @@ class FineBacktestMatcher:
         eligible: list[tuple[Plan, Order]] = []
         for plan, order in sandbox.active_orders_before(at_bj):
             if order.termination != "open":
-                continue
-            eff_time = order.effective_at.astimezone(BEIJING).time() if order.effective_at is not None else None
-            if (
-                eff_time is not None
-                and _CLOSE_AUCTION_WINDOW_START <= eff_time < _CLOSE_AUCTION_TIME
-                and not plan.rule.closing_auction
-            ):
                 continue
             rem = order.remaining_shares if order.remaining_shares is not None else (plan.shares - order.filled_shares)
             if rem > 0:

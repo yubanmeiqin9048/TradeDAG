@@ -43,9 +43,6 @@ def buy_node(
             "priority": priority,
             "pricing": {"mode": "value", "value": {"kind": "constant", "value": float(price), "unit": "yuan"}},
             "confirmation": confirmation,
-            "opening_auction": False,
-            "closing_auction": False,
-            "pre_submit": False,
         },
     }
 
@@ -61,9 +58,6 @@ def sell_node(*, confirmation: str = "manual", priority: int = 1, price: str = "
             "priority": priority,
             "pricing": {"mode": "value", "value": {"kind": "constant", "value": float(price), "unit": "yuan"}},
             "confirmation": confirmation,
-            "opening_auction": False,
-            "closing_auction": False,
-            "pre_submit": False,
         },
     }
 

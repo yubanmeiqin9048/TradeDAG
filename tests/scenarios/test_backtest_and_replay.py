@@ -145,7 +145,22 @@ def test_book_pricing_approximation_handles_sides_ticks_offsets_clamping_and_tog
             allow_book_approximation=True,
             on_book_approximation=tracker.record_book_pricing,
         )
-    assert pre_open_exc.value.problem.code == "missing_input"
+    assert pre_open_exc.value.problem.code == "blocked"
+    assert tracker.snapshot().book_pricing_count == 0
+
+    no_last_quote = _historical_quote(STOCK_SH, at_1030, last=None)
+    with pytest.raises(Rejected) as no_last_exc:
+        price_at(
+            STOCK_SH,
+            TradeRule(0, Pricing("counterparty", rank=1)),
+            no_last_quote,
+            facts,
+            at_1030,
+            side="buy",
+            allow_book_approximation=True,
+            on_book_approximation=tracker.record_book_pricing,
+        )
+    assert no_last_exc.value.problem.code == "missing_input"
     assert tracker.snapshot().book_pricing_count == 0
 
     cases: list[tuple[Side, Pricing, Decimal]] = [

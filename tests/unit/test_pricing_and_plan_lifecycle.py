@@ -593,7 +593,7 @@ def test_graph_validates_all_pricing_modes_offsets_and_collects_formula_uses() -
                     "fixed",
                     ("u-1",),
                     TradeSizing("target_shares", ConstantValue(float(100), "shares")),
-                    TradeRule(0, Pricing("counterparty", rank=1), opening_auction=True),
+                    TradeRule(0, Pricing("counterparty", rank=6)),
                 ),
             ),
         ),

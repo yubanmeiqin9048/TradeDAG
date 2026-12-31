@@ -256,7 +256,7 @@ describe("summarizeWorkflowEntries 同批并发与多态聚合", () => {
 
     const loopBlockedEntry = describeEntryState(
       makeEntry({
-        schedule: { mode: "watchlist_event", watchlist_id: "wl-1", change: "joined" },
+        schedule: { mode: "watchlist_event", watchlist_id: "wl-1", change: "joined", windows: [] },
         next_scheduled_at: null,
         loop_blocked_event_count: 2,
       }),
@@ -264,6 +264,23 @@ describe("summarizeWorkflowEntries 同批并发与多态聚合", () => {
     );
     expect(loopBlockedEntry.kind).toBe("scheduled");
     expect(loopBlockedEntry.tone).toBe("warn");
+
+    const windowedEvent = describeEntryState(
+      makeEntry({
+        schedule: {
+          mode: "order_event",
+          event_kind: "each_fill",
+          scope: "current_workflow",
+          node_ids: [],
+          unit_ids: [],
+          side: null,
+          windows: [{ start: "09:30:00", end: "14:57:00" }],
+        },
+        next_scheduled_at: null,
+      }),
+      { workflowArchived: false, now },
+    );
+    expect(windowedEvent.scheduleCompact).toContain("09:30–14:57");
   });
 
   it("workflowScheduleState 与 workflowSubmissionSummary 将主动暂停与部分运行/部分许可归入静默中性，不占用 warn", () => {

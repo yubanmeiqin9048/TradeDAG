@@ -68,10 +68,20 @@ export function formatScheduleCompact(schedule: EntryOverview["schedule"]): stri
       return `每 ${schedule.seconds} 秒 · ${schedule.windows
         .map((w) => `${trimZeroSeconds(w.start)}–${trimZeroSeconds(w.end)}`)
         .join("、")}`;
-    case "watchlist_event":
-      return `股票池${schedule.change === "joined" ? "加入" : "移出"}事件`;
-    case "order_event":
-      return `委托${ORDER_EVENT_KIND_SHORT[schedule.event_kind]}`;
+    case "watchlist_event": {
+      const base = `股票池${schedule.change === "joined" ? "加入" : "移出"}事件`;
+      const wins = schedule.windows ?? [];
+      return wins.length > 0
+        ? `${base} · ${wins.map((w) => `${trimZeroSeconds(w.start)}–${trimZeroSeconds(w.end)}`).join("、")}`
+        : base;
+    }
+    case "order_event": {
+      const base = `委托${ORDER_EVENT_KIND_SHORT[schedule.event_kind]}`;
+      const wins = schedule.windows ?? [];
+      return wins.length > 0
+        ? `${base} · ${wins.map((w) => `${trimZeroSeconds(w.start)}–${trimZeroSeconds(w.end)}`).join("、")}`
+        : base;
+    }
   }
 }
 
@@ -86,12 +96,17 @@ export function formatScheduleFull(schedule: EntryOverview["schedule"]): string 
     }
     case "interval":
       return `交易日每 ${schedule.seconds} 秒 · ${schedule.windows.map((w) => `${w.start}–${w.end}`).join("、")}`;
-    case "watchlist_event":
-      return `股票池事件 · ${schedule.change === "joined" ? "成员真实加入" : "成员真实移出"}`;
+    case "watchlist_event": {
+      const base = `股票池事件 · ${schedule.change === "joined" ? "成员真实加入" : "成员真实移出"}`;
+      const wins = schedule.windows ?? [];
+      return wins.length > 0 ? `${base} · ${wins.map((w) => `${w.start}–${w.end}`).join("、")}` : base;
+    }
     case "order_event": {
       const scopeText = schedule.scope === "units" ? "指定交易单元" : "本工作流";
       const sideText = schedule.side === "buy" ? " · 仅买入" : schedule.side === "sell" ? " · 仅卖出" : "";
-      return `委托事件 · ${ORDER_EVENT_KIND_LABEL[schedule.event_kind]}（${scopeText}${sideText}）`;
+      const wins = schedule.windows ?? [];
+      const winText = wins.length > 0 ? ` · ${wins.map((w) => `${w.start}–${w.end}`).join("、")}` : "";
+      return `委托事件 · ${ORDER_EVENT_KIND_LABEL[schedule.event_kind]}（${scopeText}${sideText}）${winText}`;
     }
   }
 }

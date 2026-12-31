@@ -393,9 +393,6 @@ export function defaultRule(action?: TradeAction): TradeRule {
           pricing: defaultPricing(action),
           confirmation: "manual" as const,
           shortage_policy: "best_effort" as const,
-          opening_auction: false,
-          closing_auction: false,
-          pre_submit: false,
         };
   return { ...baseRule, pricing: defaultPricing(action) };
 }

@@ -70,7 +70,7 @@ describe("Event-driven TriggerNode (watchlist_event & order_event)", () => {
       {
         kind: "trigger",
         name: "入池触发",
-        schedule: { mode: "watchlist_event", watchlist_id: "wl-1", change: "joined" },
+        schedule: { mode: "watchlist_event", watchlist_id: "wl-1", change: "joined", windows: [] },
         run_seconds: 300,
         result_seconds: 60,
         plan_seconds: 60,
@@ -93,6 +93,7 @@ describe("Event-driven TriggerNode (watchlist_event & order_event)", () => {
           node_ids: [],
           unit_ids: [],
           side: "buy",
+          windows: [],
         },
         run_seconds: 300,
         result_seconds: 60,
@@ -149,14 +150,32 @@ describe("Event-driven TriggerNode (watchlist_event & order_event)", () => {
     expect(latest).toEqual(
       expect.objectContaining({
         kind: "trigger",
-        schedule: { mode: "watchlist_event", watchlist_id: "wl-1", change: "joined" },
+        schedule: { mode: "watchlist_event", watchlist_id: "wl-1", change: "joined", windows: [] },
       }),
     );
     expect(nodeSummary(latest, CATALOG)).toBe("早盘观察池 加入");
     fireEvent.click(screen.getByText("成员移出"));
     expect(latest).toEqual(
       expect.objectContaining({
-        schedule: { mode: "watchlist_event", watchlist_id: "wl-1", change: "removed" },
+        schedule: { mode: "watchlist_event", watchlist_id: "wl-1", change: "removed", windows: [] },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /添加窗口/ }));
+    expect(latest).toEqual(
+      expect.objectContaining({
+        schedule: {
+          mode: "watchlist_event",
+          watchlist_id: "wl-1",
+          change: "removed",
+          windows: [{ start: "09:30:00", end: "14:57:00" }],
+        },
+      }),
+    );
+    expect(nodeSummary(latest, CATALOG)).toBe("早盘观察池 移出（1 时段）");
+    fireEvent.click(screen.getByRole("button", { name: "删除窗口" }));
+    expect(latest).toEqual(
+      expect.objectContaining({
+        schedule: { mode: "watchlist_event", watchlist_id: "wl-1", change: "removed", windows: [] },
       }),
     );
 
@@ -218,7 +237,7 @@ describe("Event-driven TriggerNode (watchlist_event & order_event)", () => {
             config: {
               kind: "trigger",
               name: "甲池入池监听",
-              schedule: { mode: "watchlist_event", watchlist_id: "wl-1", change: "joined" },
+              schedule: { mode: "watchlist_event", watchlist_id: "wl-1", change: "joined", windows: [] },
               run_seconds: 300,
               result_seconds: 60,
               plan_seconds: 60,
@@ -270,7 +289,7 @@ describe("Event-driven TriggerNode (watchlist_event & order_event)", () => {
       paused: false,
       live_authorized: false,
       simulated_authorized: false,
-      schedule: { mode: "watchlist_event", watchlist_id: "wl-1", change: "joined" },
+      schedule: { mode: "watchlist_event", watchlist_id: "wl-1", change: "joined", windows: [] },
       next_scheduled_at: null,
       schedule_problem: null,
       current_run_id: null,

@@ -378,9 +378,6 @@ it("顶栏待处理浮层中场内 ETF 计划限价展示三位小数，普通�
       pricing: { mode: "value" as const, value: { kind: "constant" as const, value: 1.23, unit: "yuan" as const }, offset_mode: "none" as const, offset_value: "0", clamp_to_limits: false },
       confirmation: "manual" as const,
       shortage_policy: "best_effort" as const,
-      opening_auction: false,
-      closing_auction: false,
-      pre_submit: false,
     },
     fee_rule: {
       commission_rate: "0.00025",

@@ -14,11 +14,13 @@ from tradedag.workflow.models import (
     IntervalSchedule,
     ManualSchedule,
     Node,
+    OrderEventSchedule,
     ScheduleWindow,
     SourceNode,
     TriggerNode,
+    WatchlistEventSchedule,
 )
-from tradedag.workflow.schedules import next_slot, schedule_error, slot_on_day
+from tradedag.workflow.schedules import in_schedule_windows, next_slot, schedule_error, slot_on_day
 
 
 def _market_calendar(*, closed: set[date] | None = None, unknown_from: date | None = None) -> MarketData:
@@ -194,9 +196,6 @@ def test_persistent_permissions_across_four_combinations_edits_day_cross_pause_a
                 "priority": 1,
                 "pricing": {"mode": "value", "value": {"kind": "constant", "value": float(price), "unit": "yuan"}},
                 "confirmation": confirmation,
-                "opening_auction": False,
-                "closing_auction": False,
-                "pre_submit": False,
             },
         }
 
@@ -423,7 +422,6 @@ def test_effective_deadline_reason_and_window_end_does_not_truncate_admitted_run
                 "priority": 0,
                 "confirmation": "manual",
                 "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10.0, "unit": "yuan"}},
-                "pre_submit": True,
             },
         }
         graph: dict[str, Any] = {
@@ -625,3 +623,43 @@ def test_idle_tick_and_dispatch_do_not_open_write_transaction(workflow_setup, mo
     service.tick(clock.now())
     assert writes >= 1
     assert service.list_runs(wf.workflow_id).total == 1
+
+
+def test_event_schedule_optional_windows_validation_and_matching() -> None:
+    windows = (ScheduleWindow("09:30:00", "11:30:00"), ScheduleWindow("13:00:00", "14:57:00"))
+    assert schedule_error(WatchlistEventSchedule("watchlist_event", "wl-1", "joined")) is None
+    assert schedule_error(WatchlistEventSchedule("watchlist_event", "wl-1", "joined", windows=windows)) is None
+    assert schedule_error(OrderEventSchedule("order_event", "each_fill", windows=windows)) is None
+
+    inverted = (ScheduleWindow("14:57:00", "14:57:00"),)
+    overlapping = (ScheduleWindow("09:30:00", "10:30:00"), ScheduleWindow("10:00:00", "11:00:00"))
+    assert schedule_error(WatchlistEventSchedule("watchlist_event", "wl-1", "joined", windows=inverted)) is not None
+    assert schedule_error(WatchlistEventSchedule("watchlist_event", "wl-1", "joined", windows=overlapping)) is not None
+    assert schedule_error(OrderEventSchedule("order_event", "each_fill", windows=inverted)) is not None
+    assert schedule_error(OrderEventSchedule("order_event", "each_fill", windows=overlapping)) is not None
+
+    assert in_schedule_windows((), datetime(2026, 11, 20, 14, 58, 0, tzinfo=BEIJING)) is True
+    assert in_schedule_windows(windows, datetime(2026, 11, 20, 9, 29, 59, tzinfo=BEIJING)) is False
+    assert in_schedule_windows(windows, datetime(2026, 11, 20, 9, 30, 0, tzinfo=BEIJING)) is True
+    assert in_schedule_windows(windows, datetime(2026, 11, 20, 11, 30, 0, tzinfo=BEIJING)) is False
+    assert in_schedule_windows(windows, datetime(2026, 11, 20, 14, 56, 59, tzinfo=BEIJING)) is True
+    assert in_schedule_windows(windows, datetime(2026, 11, 20, 14, 57, 0, tzinfo=BEIJING)) is False
+
+
+def test_phase_end_tracks_physical_exchange_sessions_only() -> None:
+    from tradedag.trading.rules import phase_end
+
+    def bj(h: int, m: int, s: int = 0) -> datetime:
+        return datetime(2026, 11, 20, h, m, s, tzinfo=BEIJING)
+
+    assert phase_end(bj(9, 15, 0)) == bj(9, 25, 0)
+    assert phase_end(bj(9, 25, 0)) == bj(9, 30, 0)
+    assert phase_end(bj(9, 30, 0)) == bj(11, 30, 0)
+    assert phase_end(bj(13, 0, 0)) == bj(14, 57, 0)
+    assert phase_end(bj(14, 57, 0)) == bj(15, 0, 0)
+    assert phase_end(bj(11, 30, 0), discrete_backtest=True) == bj(14, 57, 0)
+
+    for closed_at in (bj(9, 14, 59), bj(11, 30, 0), bj(12, 0, 0), bj(15, 0, 0)):
+        with pytest.raises(Rejected) as err:
+            phase_end(closed_at)
+        assert err.value.problem.code == "blocked"

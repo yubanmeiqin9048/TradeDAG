@@ -32,7 +32,7 @@ import type {
   WatchlistWriteOperation,
 } from "@/shared/api/resources";
 import { fieldLabel, getSecurityRules } from "./field-catalog";
-import type { NodeKind, TradeRule } from "@/features/workflow-editor/lib/graph";
+import type { NodeKind } from "@/features/workflow-editor/lib/graph";
 
 export type Tone = "live" | "warn" | "fail" | "ok" | "mute";
 
@@ -485,20 +485,6 @@ export function pipelineStepLabel(
 ): string {
   if (!known || !kind) return fallback;
   return kind === "trade" && action ? TRADE_INTENT_NOUN[action] : PIPELINE_STEP_NOUN[kind];
-}
-
-/** 展示顺序按交易日排列；连续竞价始终允许，其他时段对应现有规则开关。 */
-export const TRADING_SESSIONS = [
-  { id: "opening_auction", label: "开盘集合竞价", window: "09:15–09:25", note: "09:20 后不可撤单" },
-  { id: "pre_submit", label: "开盘前申报", window: "09:25–09:30", note: "暂存至 09:30 撮合，不可撤单" },
-  { id: "continuous", label: "连续竞价", window: "09:30–11:30、13:00–14:57", note: "始终允许，盘中撮合，可撤单" },
-  { id: "closing_auction", label: "收盘集合竞价", window: "14:57–15:00", note: "不可撤单" },
-] as const;
-
-/** 以现有时段开关生成展示摘要，不改变提交许可或持久化格式。 */
-export function sessionsText(rule: Pick<TradeRule, "opening_auction" | "pre_submit" | "closing_auction">): string {
-  return TRADING_SESSIONS.filter((item) => item.id === "continuous" || rule[item.id])
-    .map((item) => item.label).join("、");
 }
 
 /** 交易时段（北京时间当日秒数）。只用于提示与刷新频率，下单约束以后端为准。 */

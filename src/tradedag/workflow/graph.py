@@ -1681,13 +1681,7 @@ def _analyze_impl(
                     else:
                         invalid("不支持的价格偏移模式", "pricing", k)
                     if p.mode in ("counterparty", "same_side"):
-                        if (
-                            (p.rank is not None and p.rank not in (1, 2, 3, 4, 5))
-                            or p.value is not None
-                            or c.rule.pre_submit
-                            or c.rule.opening_auction
-                            or c.rule.closing_auction
-                        ):
+                        if (p.rank is not None and p.rank not in (1, 2, 3, 4, 5)) or p.value is not None:
                             invalid("对手方或同侧盘口定价仅限连续竞价 1 至 5 档", "pricing", k)
                     else:
                         if p.rank is not None or p.value is None:

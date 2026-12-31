@@ -36,10 +36,16 @@ function scheduleSummary(schedule: NodeConfigOf<"trigger">["schedule"]): string 
     }
     case "interval":
       return `每 ${schedule.seconds || "?"}s · ${schedule.windows.length} 个窗口`;
-    case "watchlist_event":
-      return `股票池${schedule.change === "joined" ? "加入" : "移出"}`;
-    case "order_event":
-      return `委托·${ORDER_EVENT_KIND_LABEL[schedule.event_kind]}`;
+    case "watchlist_event": {
+      const base = `股票池${schedule.change === "joined" ? "加入" : "移出"}`;
+      const winCount = schedule.windows?.length ?? 0;
+      return winCount > 0 ? `${base} · ${winCount} 个窗口` : base;
+    }
+    case "order_event": {
+      const base = `委托·${ORDER_EVENT_KIND_LABEL[schedule.event_kind]}`;
+      const winCount = schedule.windows?.length ?? 0;
+      return winCount > 0 ? `${base} · ${winCount} 个窗口` : base;
+    }
   }
 }
 
@@ -57,15 +63,98 @@ function scheduleShortLabel(
     const wlName = schedule.watchlist_id
       ? catalog?.watchlists?.find((w) => w.watchlist_id === schedule.watchlist_id)?.name ?? shortId(schedule.watchlist_id)
       : "未选股票池";
-    return `${wlName} ${schedule.change === "joined" ? "加入" : "移出"}`;
+    const win = schedule.windows?.length ? `（${schedule.windows.length} 时段）` : "";
+    return `${wlName} ${schedule.change === "joined" ? "加入" : "移出"}${win}`;
   }
   if (schedule.mode === "order_event") {
     const kind = ORDER_EVENT_KIND_SHORT[schedule.event_kind] ?? schedule.event_kind;
     const side = schedule.side === "buy" ? "买入" : schedule.side === "sell" ? "卖出" : "";
-    return `委托${side}${kind}`;
+    const win = schedule.windows?.length ? `（${schedule.windows.length} 时段）` : "";
+    return `委托${side}${kind}${win}`;
   }
   const win = schedule.windows?.length ? `（${schedule.windows.length} 时段）` : "";
   return `每 ${schedule.seconds}s${win}`;
+}
+
+type WindowItem = { start: string; end: string };
+
+function ScheduleWindowsEditor({
+  windows,
+  minWindows,
+  label,
+  emptyHint,
+  defaultWindow,
+  onChange,
+}: {
+  windows: readonly WindowItem[];
+  minWindows: number;
+  label: string;
+  emptyHint?: string;
+  defaultWindow: WindowItem;
+  onChange: (next: WindowItem[]) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <span className="flex items-center gap-1 text-2xs font-medium text-muted-foreground">
+          <Clock aria-hidden className="size-3 text-faint" />
+          {label}
+        </span>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-6 px-2"
+          onClick={() =>
+            onChange([...windows, windows.length === 0 ? defaultWindow : { start: "", end: "" }])
+          }
+        >
+          <Plus />
+          添加窗口
+        </Button>
+      </div>
+      {windows.length === 0 && emptyHint ? (
+        <p className="text-2xs text-muted-foreground">{emptyHint}</p>
+      ) : (
+        <div className="flex flex-col gap-1.5">
+          {windows.map((win, idx) => (
+            <div
+              key={idx}
+              className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_28px] items-center gap-1.5"
+            >
+              <ClockField
+                compact
+                label={`窗口 ${idx + 1} 开始`}
+                value={win.start}
+                change={(v) =>
+                  onChange(windows.map((w, i) => (i === idx ? { ...w, start: v } : w)))
+                }
+              />
+              <span className="text-2xs text-faint">–</span>
+              <ClockField
+                compact
+                label={`窗口 ${idx + 1} 结束`}
+                value={win.end}
+                change={(v) =>
+                  onChange(windows.map((w, i) => (i === idx ? { ...w, end: v } : w)))
+                }
+              />
+              <Tip content={windows.length <= minWindows ? `至少保留 ${minWindows} 个窗口` : "删除窗口"}>
+                <button
+                  type="button"
+                  aria-label="删除窗口"
+                  disabled={windows.length <= minWindows}
+                  onClick={() => onChange(windows.filter((_, i) => i !== idx))}
+                  className="grid size-7 place-items-center rounded-md text-faint transition-colors hover:bg-accent hover:text-fail-fg disabled:pointer-events-none disabled:opacity-35"
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
+              </Tip>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function ScheduleForm({
@@ -181,73 +270,13 @@ function ScheduleForm({
             </div>
           </Field>
 
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1 text-2xs font-medium text-muted-foreground">
-                <Clock aria-hidden className="size-3 text-faint" />
-                运行时间窗口
-              </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-6 px-2"
-                onClick={() =>
-                  change({ ...schedule, windows: [...schedule.windows, { start: "", end: "" }] })
-                }
-              >
-                <Plus />
-                添加窗口
-              </Button>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              {schedule.windows.map((win, idx) => (
-                <div
-                  key={idx}
-                  className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_28px] items-center gap-1.5"
-                >
-                  <ClockField
-                    compact
-                    label={`窗口 ${idx + 1} 开始`}
-                    value={win.start}
-                    change={(v) =>
-                      change({
-                        ...schedule,
-                        windows: schedule.windows.map((w, i) => (i === idx ? { ...w, start: v } : w)),
-                      })
-                    }
-                  />
-                  <span className="text-2xs text-faint">–</span>
-                  <ClockField
-                    compact
-                    label={`窗口 ${idx + 1} 结束`}
-                    value={win.end}
-                    change={(v) =>
-                      change({
-                        ...schedule,
-                        windows: schedule.windows.map((w, i) => (i === idx ? { ...w, end: v } : w)),
-                      })
-                    }
-                  />
-                  <Tip content={schedule.windows.length < 2 ? "至少保留一个窗口" : "删除窗口"}>
-                    <button
-                      type="button"
-                      aria-label="删除窗口"
-                      disabled={schedule.windows.length < 2}
-                      onClick={() =>
-                        change({
-                          ...schedule,
-                          windows: schedule.windows.filter((_, i) => i !== idx),
-                        })
-                      }
-                      className="grid size-7 place-items-center rounded-md text-faint transition-colors hover:bg-accent hover:text-fail-fg disabled:pointer-events-none disabled:opacity-35"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </button>
-                  </Tip>
-                </div>
-              ))}
-            </div>
-          </div>
+          <ScheduleWindowsEditor
+            windows={schedule.windows}
+            minWindows={1}
+            label="运行时间窗口"
+            defaultWindow={{ start: "09:30:00", end: "11:30:00" }}
+            onChange={(windows) => change({ ...schedule, windows })}
+          />
         </>
       )}
 
@@ -273,6 +302,14 @@ function ScheduleForm({
               onChange={(nextChange) => change({ ...schedule, change: nextChange })}
             />
           </Field>
+          <ScheduleWindowsEditor
+            windows={schedule.windows ?? []}
+            minWindows={0}
+            label="触发时间窗口（可选）"
+            emptyHint="不限时段，事件到达即响应；设置窗口后仅在窗口内触发，窗口外事件不补发。"
+            defaultWindow={{ start: "09:30:00", end: "14:57:00" }}
+            onChange={(windows) => change({ ...schedule, windows })}
+          />
         </>
       )}
 
@@ -373,6 +410,14 @@ function ScheduleForm({
               onChange={(val) => change({ ...schedule, side: val === "all" ? null : val })}
             />
           </Field>
+          <ScheduleWindowsEditor
+            windows={schedule.windows ?? []}
+            minWindows={0}
+            label="触发时间窗口（可选）"
+            emptyHint="不限时段，事件到达即响应；设置窗口后仅在窗口内触发，窗口外事件不补发。"
+            defaultWindow={{ start: "09:30:00", end: "14:57:00" }}
+            onChange={(windows) => change({ ...schedule, windows })}
+          />
         </>
       )}
     </Section>

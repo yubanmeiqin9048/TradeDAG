@@ -92,14 +92,17 @@ def test_unconfirmed_fill_commit_rereads_stable_evidence(tmp_path: Path, mode):
 
 
 @pytest.mark.parametrize(
-    ("pricing", "hour", "minute", "flags", "expected"),
+    ("pricing", "hour", "minute", "expected"),
     [
-        (Pricing("same_side", 5), 10, 30, {}, D(14)),
-        (Pricing("counterparty", 2), 10, 30, {}, D(11)),
-        (Pricing("counterparty", 6), 10, 30, {}, None),
-        (Pricing("counterparty", 1), 9, 27, {"pre_submit": True}, None),
-        (Pricing("value", value=ConstantValue(10.0, "yuan")), 9, 27, {}, None),
-        (Pricing("value", value=FieldRefValue("market", "open")), 9, 27, {"pre_submit": True}, None),
+        (Pricing("same_side", 5), 10, 30, D(14)),
+        (Pricing("counterparty", 2), 10, 30, D(11)),
+        (Pricing("counterparty", 6), 10, 30, None),
+        (Pricing("counterparty", 1), 9, 27, None),
+        (Pricing("counterparty", 1), 14, 57, None),
+        (Pricing("value", value=ConstantValue(10.0, "yuan")), 9, 14, None),
+        (Pricing("value", value=ConstantValue(10.0, "yuan")), 9, 27, D("10.00")),
+        (Pricing("value", value=ConstantValue(10.0, "yuan")), 12, 0, None),
+        (Pricing("value", value=FieldRefValue("market", "open")), 9, 27, None),
         (
             Pricing(
                 "value",
@@ -109,34 +112,24 @@ def test_unconfirmed_fill_commit_rereads_stable_evidence(tmp_path: Path, mode):
             ),
             9,
             27,
-            {"pre_submit": True},
             D("10.10"),
         ),
-        (Pricing("value", value=FieldRefValue("market", "upper_limit")), 9, 15, {"opening_auction": True}, D(15)),
-        (Pricing("value", value=FieldRefValue("market", "lower_limit")), 14, 57, {"closing_auction": True}, D(8)),
-        (Pricing("value", value=FieldRefValue("market", "lower_limit")), 15, 0, {"closing_auction": True}, None),
-        (Pricing("value", value=ConstantValue(10.001, "yuan")), 10, 0, {}, None),
-        (Pricing("value", value=ConstantValue(16.0, "yuan")), 10, 0, {}, None),
+        (Pricing("value", value=FieldRefValue("market", "upper_limit")), 9, 15, D(15)),
+        (Pricing("value", value=FieldRefValue("market", "lower_limit")), 14, 57, D(8)),
+        (Pricing("value", value=FieldRefValue("market", "lower_limit")), 15, 0, None),
+        (Pricing("value", value=ConstantValue(10.001, "yuan")), 10, 0, None),
+        (Pricing("value", value=ConstantValue(16.0, "yuan")), 10, 0, None),
     ],
 )
-def test_price_and_phase_contract(
-    pricing: Pricing, hour: int, minute: int, flags: dict[str, bool], expected: D | None
-) -> None:
+def test_price_and_phase_contract(pricing: Pricing, hour: int, minute: int, expected: D | None) -> None:
     clock = Clock()
     clock.at = clock.at.replace(hour=hour, minute=minute, second=45)
-    rule = TradeRule(
-        1,
-        pricing,
-        "auto",
-        opening_auction=flags.get("opening_auction", False),
-        closing_auction=flags.get("closing_auction", False),
-        pre_submit=flags.get("pre_submit", False),
-    )
+    rule = TradeRule(1, pricing, "auto")
     market = Market(clock)
     security = Security("SH", "600001")
 
     def quote() -> D:
-        phase_end(clock.now(), rule)
+        phase_end(clock.now())
         return price_at(
             security, rule, market.quote(security, clock.now()), market.facts(security, clock.now()), clock.now()
         ).price

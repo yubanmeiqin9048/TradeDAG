@@ -37,9 +37,6 @@ def _buy_node(
     price: str,
     confirmation: str = "manual",
     priority: int = 1,
-    opening_auction: bool = False,
-    closing_auction: bool = False,
-    pre_submit: bool = False,
     shares: int = 10000,
 ) -> dict[str, Any]:
     return {
@@ -52,9 +49,6 @@ def _buy_node(
             "priority": priority,
             "pricing": {"mode": "value", "value": {"kind": "constant", "value": float(price), "unit": "yuan"}},
             "confirmation": confirmation,
-            "opening_auction": opening_auction,
-            "closing_auction": closing_auction,
-            "pre_submit": pre_submit,
         },
     }
 
@@ -64,9 +58,6 @@ def _sell_node(
     price: str,
     confirmation: str = "manual",
     priority: int = 1,
-    opening_auction: bool = False,
-    closing_auction: bool = False,
-    pre_submit: bool = False,
 ) -> dict[str, Any]:
     return {
         "kind": "trade",
@@ -78,9 +69,6 @@ def _sell_node(
             "priority": priority,
             "pricing": {"mode": "value", "value": {"kind": "constant", "value": float(price), "unit": "yuan"}},
             "confirmation": confirmation,
-            "opening_auction": opening_auction,
-            "closing_auction": closing_auction,
-            "pre_submit": pre_submit,
         },
     }
 
@@ -214,10 +202,10 @@ def test_open_auction_boundaries_pre_submit_price_rules_and_continuous_carryover
             rev,
             {
                 "src": source("morning_star"),
-                "buy_cancel": _buy_node([u_cancel["unit_id"]], price="10.20", priority=1, opening_auction=True),
-                "buy_equal": _buy_node([u_equal["unit_id"]], price="10.10", priority=2, opening_auction=True),
-                "buy_low": _buy_node([u_low["unit_id"]], price="10.05", priority=3, opening_auction=True),
-                "buy_high": _buy_node([u_high["unit_id"]], price="10.30", priority=4, opening_auction=True),
+                "buy_cancel": _buy_node([u_cancel["unit_id"]], price="10.20", priority=1),
+                "buy_equal": _buy_node([u_equal["unit_id"]], price="10.10", priority=2),
+                "buy_low": _buy_node([u_low["unit_id"]], price="10.05", priority=3),
+                "buy_high": _buy_node([u_high["unit_id"]], price="10.30", priority=4),
             },
             [("src", "buy_cancel"), ("src", "buy_equal"), ("src", "buy_low"), ("src", "buy_high")],
             {"entry": ["src"]},
@@ -264,7 +252,7 @@ def test_open_auction_boundaries_pre_submit_price_rules_and_continuous_carryover
             prev,
             {
                 "src": source("morning_star"),
-                "buy_pre": _buy_node([u_pre["unit_id"]], price="10.20", pre_submit=True),
+                "buy_pre": _buy_node([u_pre["unit_id"]], price="10.20"),
             },
             [("src", "buy_pre")],
             {"entry": ["src"]},
@@ -337,8 +325,8 @@ def test_open_auction_boundaries_pre_submit_price_rules_and_continuous_carryover
             {
                 "pos_eq": {"kind": "positions", "unit_ids": [u_equal["unit_id"]]},
                 "pos_low": {"kind": "positions", "unit_ids": [u_low["unit_id"]]},
-                "sell_eq": _sell_node(price="10.20", priority=1, opening_auction=True),
-                "sell_high": _sell_node(price="10.25", priority=2, opening_auction=True),
+                "sell_eq": _sell_node(price="10.20", priority=1),
+                "sell_high": _sell_node(price="10.25", priority=2),
             },
             [("pos_eq", "sell_eq"), ("pos_low", "sell_high")],
             {"entry": ["pos_eq", "pos_low"]},
@@ -403,7 +391,7 @@ def test_auction_unit_volume_sharing_cross_unit_isolation_and_duplicate_suppress
                 shares=shares,
                 estimated_fee=ledger.cumulative_fee(fee_rule, "buy", Decimal("10.20") * shares, MORNING_STOCK),
                 fee_rule=fee_rule,
-                rule=TradeRule(1, Pricing("value", value=ConstantValue(10.20, "yuan")), opening_auction=True),
+                rule=TradeRule(1, Pricing("value", value=ConstantValue(10.20, "yuan"))),
                 input_ids=(),
                 generated_at=now,
                 deadline=_at(DAY1, 9, 25, 0),
@@ -504,7 +492,7 @@ def test_auction_missing_price_or_shares_zero_shares_and_late_skip_without_backf
             s,
             wf["workflow_id"],
             wf["revision_id"],
-            {"src": source("morning_star"), "buy": _buy_node([u["unit_id"]], price="10.20", opening_auction=True)},
+            {"src": source("morning_star"), "buy": _buy_node([u["unit_id"]], price="10.20")},
             [("src", "buy")],
             {"entry": ["src"]},
         )
@@ -543,7 +531,7 @@ def test_auction_missing_price_or_shares_zero_shares_and_late_skip_without_backf
             s,
             wf["workflow_id"],
             wf["revision_id"],
-            {"src": source("morning_star"), "buy": _buy_node([u["unit_id"]], price="10.20", opening_auction=True)},
+            {"src": source("morning_star"), "buy": _buy_node([u["unit_id"]], price="10.20")},
             [("src", "buy")],
             {"entry": ["src"]},
         )
@@ -572,7 +560,7 @@ def test_auction_missing_price_or_shares_zero_shares_and_late_skip_without_backf
             s,
             wf["workflow_id"],
             wf["revision_id"],
-            {"src": source("morning_star"), "buy": _buy_node([u["unit_id"]], price="10.20", opening_auction=True)},
+            {"src": source("morning_star"), "buy": _buy_node([u["unit_id"]], price="10.20")},
             [("src", "buy")],
             {"entry": ["src"]},
         )
@@ -678,9 +666,9 @@ def test_lunch_break_close_auction_eod_termination_and_live_order_isolation(tmp_
             crev,
             {
                 "src": source("morning_star"),
-                "buy_part": _buy_node([u_close_part["unit_id"]], price="10.20", priority=1, closing_auction=True),
-                "buy_full": _buy_node([u_close_full["unit_id"]], price="10.10", priority=2, closing_auction=True),
-                "buy_miss": _buy_node([u_close_miss["unit_id"]], price="10.05", priority=3, closing_auction=True),
+                "buy_part": _buy_node([u_close_part["unit_id"]], price="10.20", priority=1),
+                "buy_full": _buy_node([u_close_full["unit_id"]], price="10.10", priority=2),
+                "buy_miss": _buy_node([u_close_miss["unit_id"]], price="10.05", priority=3),
             },
             [("src", "buy_part"), ("src", "buy_full"), ("src", "buy_miss")],
             {"entry": ["src"]},
@@ -756,7 +744,7 @@ def test_lunch_break_close_auction_eod_termination_and_live_order_isolation(tmp_
             srev,
             {
                 "pos": {"kind": "positions", "unit_ids": [u_close_part["unit_id"]]},
-                "sell": _sell_node(price="10.15", closing_auction=True),
+                "sell": _sell_node(price="10.15"),
             },
             [("pos", "sell")],
             {"entry": ["pos"]},
@@ -866,7 +854,7 @@ def test_downtime_across_open_and_close_auctions_and_same_day_restart_recovery(t
             s,
             wf["workflow_id"],
             wf["revision_id"],
-            {"src": source("morning_star"), "buy": _buy_node([uid], price="10.20", opening_auction=True)},
+            {"src": source("morning_star"), "buy": _buy_node([uid], price="10.20")},
             [("src", "buy")],
             {"entry": ["src"]},
         )

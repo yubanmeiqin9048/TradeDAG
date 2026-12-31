@@ -81,7 +81,7 @@ def _snapshot_files(directory: Path) -> dict[str, bytes]:
 
 
 def test_schema_version_is_22_and_v21_database_is_refused_untouched(tmp_path: Path) -> None:
-    assert SCHEMA_VERSION == 25
+    assert SCHEMA_VERSION == 26
     db_dir = tmp_path / "wb"
     WorkbenchDatabase.initialize(db_dir, components=ALL_SCHEMA_COMPONENTS)
 
@@ -331,9 +331,6 @@ def _incomplete_graph_payload(node_name: str) -> dict[str, object]:
                             "value": {"kind": "field", "namespace": "market", "field": "previous_close"},
                         },
                         "confirmation": "manual",
-                        "opening_auction": False,
-                        "closing_auction": False,
-                        "pre_submit": False,
                     },
                 },
             },

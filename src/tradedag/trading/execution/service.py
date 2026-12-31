@@ -1112,7 +1112,7 @@ class WorkbenchExecution(Planner):
         batch = self.store.get_batch(tx, p.batch_id)
         self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now, environment="live")
         self.account_submission_check(tx, p)
-        phase_end(now, p.rule)
+        phase_end(now)
         sec = p.position.security
         verify_plan_submission_price(sec, p, *data, now)
         self._require_execution_quantity_rule(p, account)
@@ -1375,7 +1375,7 @@ class WorkbenchExecution(Planner):
                     raise Rejected(Problem("expired", EXPIRED_REASON))
                 batch = self.store.get_batch(tx, p.batch_id)
                 self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now, environment="simulated")
-                phase_end(now, p.rule)
+                phase_end(now)
                 sec = p.position.security
                 verify_plan_submission_price(sec, p, *data, now)
                 if p.side == "buy":
@@ -1579,7 +1579,7 @@ class WorkbenchExecution(Planner):
                 batch = self.store.get_batch(tx, plan.batch_id)
                 self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now, environment=plan.environment)
                 self.account_submission_check(tx, plan)
-                phase_end(now, plan.rule)
+                phase_end(now)
                 if plan.side == "buy":
                     units = self.ledger.units(tx, (plan.position.unit_id,))
                     unit = next((u for u in units if u.unit_id == plan.position.unit_id), None)

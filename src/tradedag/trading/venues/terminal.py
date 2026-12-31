@@ -1147,7 +1147,7 @@ class WorkbenchTerminal:
         effective = self._resolve_hooks(hooks)
         try:
             self._binding()
-            end = min(deadline, plan.deadline, phase_end(self.clock.now(), plan.rule))
+            end = min(deadline, plan.deadline, phase_end(self.clock.now()))
         except Rejected:
             return self._e(order_id, day, None, "not_sent", "原账户绑定或发送时段未通过，未发送")
 

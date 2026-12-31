@@ -226,7 +226,7 @@ def test_resolve_manual_limit_trading_date_intraday_after_close_weekend_and_unkn
 
 
 def test_ledger_persistence_lazy_expiry_copy_reset_and_action_semantics(tmp_path: Path) -> None:
-    assert SCHEMA_VERSION == 25
+    assert SCHEMA_VERSION == 26
     day1 = date(2026, 11, 20)
     day2 = date(2026, 11, 23)
     day3 = date(2026, 11, 24)

@@ -142,7 +142,7 @@ it("事件入口的事件股票和启动加号分别接通处理与获取节点"
       nodes: [{
         ...REV.graph.nodes[0],
         config: {
-          kind: "trigger", name: "入池", schedule: { mode: "watchlist_event", watchlist_id: "pool", change: "joined" },
+          kind: "trigger", name: "入池", schedule: { mode: "watchlist_event", watchlist_id: "pool", change: "joined", windows: [] },
           run_seconds: 300, result_seconds: 60, plan_seconds: 60,
         },
       }],
@@ -532,9 +532,6 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
               pricing: { mode: "value", rank: null, value: { kind: "field", namespace: "market", field: "previous_close", unit_scope: "current" }, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
               confirmation: "manual",
               shortage_policy: "best_effort",
-              opening_auction: false,
-              closing_auction: false,
-              pre_submit: false,
             },
           },
         },
@@ -1133,9 +1130,6 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
               pricing: { mode: "value", rank: null, value: { kind: "field", namespace: "market", field: "previous_close", unit_scope: "current" }, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
               confirmation: "manual",
               shortage_policy: "best_effort",
-              opening_auction: false,
-              closing_auction: false,
-              pre_submit: false,
             },
           },
         },
@@ -2021,7 +2015,7 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
   ).not.toBeNull();
   await user.click(within(screen.getByLabelText("检查器")).getByRole("radio", { name: "买入" }));
 
-  // 3. 编辑自定义名称 + 展开更多设置修改开盘竞价与优先级，验证画布展示自定义名称与非默认摘要
+  // 3. 编辑自定义名称 + 展开更多设置修改数量不足处理与优先级，验证画布展示自定义名称与非默认摘要
   const nameInput = screen.getByRole("textbox", { name: "节点名称" });
   fireEvent.change(nameInput, { target: { value: "早盘主仓买入" } });
   const moreBtn = screen.getByRole("button", { name: /更多设置/ });
@@ -2031,18 +2025,19 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
   expect(inspectorScroll).not.toBeNull();
   expect(inspectorScroll).not.toHaveClass("flex-col");
   await user.click(moreBtn);
-  await user.click(screen.getByRole("checkbox", { name: "开盘集合竞价" }));
+  expect(screen.queryByRole("checkbox", { name: "开盘集合竞价" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("radio", { name: "整笔跳过" }));
   expect(screen.getByRole("button", { name: "优先级说明" })).toBeInTheDocument();
   fireEvent.change(screen.getByRole("textbox", { name: "优先级" }), { target: { value: "3" } });
   await user.click(screen.getByRole("button", { name: /更多设置/ }));
   const inspector = within(screen.getByLabelText("检查器"));
-  expect(inspector.getByRole("button", { name: /更多设置/ })).toHaveTextContent("开盘竞价 · 优先级 3");
+  expect(inspector.getByRole("button", { name: /更多设置/ })).toHaveTextContent("不足跳过 · 优先级 3");
   const buyCard = [...container.querySelectorAll("[data-canvas-node]")].find((el) =>
     el.textContent?.includes("早盘主仓买入"),
   ) as HTMLElement;
   expect(buyCard).toBeTruthy();
   expect(buyCard.textContent).toContain("优先级 3");
-  expect(buyCard.textContent).toContain("开盘竞价");
+  expect(buyCard.textContent).toContain("不足跳过");
 
   // 4. 在数据连线上插入截取节点，再验证撤销/重做
   const dataEdge = [...container.querySelectorAll("[data-edge-id]")].find(

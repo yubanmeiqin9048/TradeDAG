@@ -51,7 +51,7 @@ def _offline_http(path: Path):
 
 
 def test_schema_version_is_23_and_refuses_v21_untouched(tmp_path: Path) -> None:
-    assert SCHEMA_VERSION == 25
+    assert SCHEMA_VERSION == 26
     db_dir = tmp_path / "wb"
     WorkbenchDatabase.initialize(db_dir, components=ALL_SCHEMA_COMPONENTS)
     with sqlite3.connect(db_dir / DATABASE_NAME) as conn:
@@ -137,9 +137,6 @@ def _buy_node(
             "pricing": {"mode": "value", "value": {"kind": "field", "namespace": "market", "field": "last"}},
             "confirmation": confirmation,
             "shortage_policy": "best_effort",
-            "opening_auction": False,
-            "closing_auction": False,
-            "pre_submit": False,
         },
     }
 
@@ -317,9 +314,6 @@ def test_mixed_stock_and_etf_budget_planning_partial_fills_and_overview_fee_rati
                         },
                         "confirmation": "manual",
                         "shortage_policy": "best_effort",
-                        "opening_auction": False,
-                        "closing_auction": False,
-                        "pre_submit": False,
                     },
                 },
             },
@@ -465,9 +459,6 @@ def test_live_order_and_external_manual_etf_vs_stock_fees(tmp_path: Path) -> Non
                         "pricing": {"mode": "value", "value": {"kind": "constant", "value": 2.0, "unit": "yuan"}},
                         "confirmation": "manual",
                         "shortage_policy": "best_effort",
-                        "opening_auction": False,
-                        "closing_auction": False,
-                        "pre_submit": False,
                     },
                 },
             },

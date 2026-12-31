@@ -39,7 +39,7 @@ from tradedag.trading.models import BookedFill, FillRecord, Plan
 from tradedag.watchlist.models import WatchlistDiff
 from tradedag.workflow.models import Member, NodeResult, Run, TracePlanningSkip
 
-_BACKTEST_SCHEMA_VERSION = 3
+_BACKTEST_SCHEMA_VERSION = 4
 _BUSY_TIMEOUT_MS = 5000
 _RATE_QUANT = Decimal("0.0001")
 

@@ -541,7 +541,7 @@ def _edge(
 def test_multi_workflow_async_backtest_preview_immutability_sse_backup_exclusion_and_crud(
     tmp_path: Path,
 ) -> None:
-    assert SCHEMA_VERSION == 25
+    assert SCHEMA_VERSION == 26
     harness = BacktestHarness(tmp_path / "wb_multi")
 
     harness.sources_cap.members_by_strategy_and_day[("morning_pick", D1)] = (STOCK_SH,)
@@ -2479,8 +2479,8 @@ def test_backtest_store_persists_and_reloads_minute_precision_trade_days(tmp_pat
         assert completed.status == "completed"
         with closing(sqlite3.connect(store.path)) as conn:
             (user_ver,) = conn.execute("PRAGMA user_version").fetchone()
-            assert user_ver == 3
-            conn.execute("PRAGMA user_version = 2")
+            assert user_ver == 4
+            conn.execute("PRAGMA user_version = 3")
             conn.commit()
     finally:
         store.close()
@@ -2490,7 +2490,7 @@ def test_backtest_store_persists_and_reloads_minute_precision_trade_days(tmp_pat
         assert reopened.path is not None
         with closing(sqlite3.connect(reopened.path)) as conn:
             (upgraded_ver,) = conn.execute("PRAGMA user_version").fetchone()
-            assert upgraded_ver == 3
+            assert upgraded_ver == 4
         core = reopened.load_report_core("rep-min-prec")
         assert core is not None
         assert core.assumptions is not None
