@@ -28,19 +28,30 @@ interface DateAxisProps extends ChartDateSelection, ChartHoverSync {
  * 测试环境或首帧无法量取时回退到 `fallback`。
  */
 export function useChartWidth(fallback: number) {
+  const [ref, size] = useChartSize(fallback, 0);
+  return [ref, size.width] as const;
+}
+
+/** 同时量取宽高，供高度随父容器伸缩的图表使用；量不到时回退到给定尺寸。 */
+export function useChartSize(fallbackWidth: number, fallbackHeight: number) {
   const ref = useRef<HTMLDivElement | null>(null);
-  const [width, setWidth] = useState(fallback);
+  const [size, setSize] = useState({ width: fallbackWidth, height: fallbackHeight });
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver((entries) => {
-      const next = Math.floor(entries[0]?.contentRect.width ?? 0);
-      if (next > 0) setWidth((prev) => (prev === next ? prev : next));
+      const rect = entries[0]?.contentRect;
+      const width = Math.floor(rect?.width ?? 0);
+      const height = Math.floor(rect?.height ?? 0);
+      setSize((prev) => ({
+        width: width > 0 ? width : prev.width,
+        height: height > 0 ? height : prev.height,
+      }));
     });
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  return [ref, width] as const;
+  return [ref, size] as const;
 }
 
 export function useChartDateAxis({

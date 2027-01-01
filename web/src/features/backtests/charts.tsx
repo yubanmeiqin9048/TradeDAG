@@ -6,6 +6,7 @@ import {
   type ChartDateSelection,
   type ChartHoverSync,
   useChartDateAxis,
+  useChartSize,
   useChartWidth,
 } from "@/shared/components/chart-date-axis";
 import { EmptyState } from "@/shared/ui/empty-state";
@@ -36,6 +37,8 @@ type ChartProps = {
   readout?: boolean;
   /** 是否绘制底部日期刻度。 */
   dateLabels?: boolean;
+  /** 高度随父级 flex 容器伸缩（父级需给出确定高度），`height` 只作量取前的回退值。 */
+  fill?: boolean;
 } & ChartDateSelection &
   ChartHoverSync;
 
@@ -139,12 +142,14 @@ function ChartSvg({
   label,
   width,
   height,
+  fill = false,
   onMouseLeave,
   children,
 }: {
   label: string;
   width: number;
   height: number;
+  fill?: boolean;
   onMouseLeave: () => void;
   children: ReactNode;
 }) {
@@ -155,7 +160,7 @@ function ChartSvg({
       viewBox={`0 0 ${width} ${height}`}
       width="100%"
       height={height}
-      className="block select-none"
+      className={cn("block select-none", fill && "absolute inset-0")}
       onMouseLeave={onMouseLeave}
     >
       {children}
@@ -170,7 +175,8 @@ export function BacktestNavChart({
   onSelectDate,
   hoverDate,
   onHoverDate,
-  height = 240,
+  height: heightProp = 240,
+  fill = false,
   readout = true,
   dateLabels = true,
   readoutExtra,
@@ -180,7 +186,9 @@ export function BacktestNavChart({
   readoutExtra?: ReactNode;
 }) {
   const gradId = useId();
-  const [ref, width] = useChartWidth(FALLBACK_W);
+  const [ref, size] = useChartSize(FALLBACK_W, heightProp);
+  const width = size.width;
+  const height = fill ? Math.max(48, size.height) : heightProp;
   const { activeIdx, axis, xOf, onMouseLeave } = useChartDateAxis({
     data,
     left: PAD_L,
@@ -251,7 +259,7 @@ export function BacktestNavChart({
   const activeDd = Number(active.drawdown) < 0;
 
   return (
-    <div className="flex flex-col">
+    <div className={cn("flex flex-col", fill && "min-h-0 flex-1")}>
       {readout && (
         <Readout>
           <span className="font-semibold text-foreground">{active.trading_date}</span>
@@ -296,8 +304,8 @@ export function BacktestNavChart({
         </Readout>
       )}
 
-      <div ref={ref} className="px-1 pt-1">
-        <ChartSvg label="策略净值与对比基准曲线" width={width} height={height} onMouseLeave={onMouseLeave}>
+      <div ref={ref} className={cn("px-1 pt-1", fill && "relative min-h-0 flex-1 p-0")}>
+        <ChartSvg label="策略净值与对比基准曲线" width={width} height={height} fill={fill} onMouseLeave={onMouseLeave}>
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--sim)" stopOpacity="0.16" />
@@ -361,11 +369,14 @@ export function BacktestDrawdownChart({
   onSelectDate,
   hoverDate,
   onHoverDate,
-  height = 180,
+  height: heightProp = 180,
+  fill = false,
   readout = true,
 }: ChartProps) {
   const gradId = useId();
-  const [ref, width] = useChartWidth(FALLBACK_W);
+  const [ref, size] = useChartSize(FALLBACK_W, heightProp);
+  const width = size.width;
+  const height = fill ? Math.max(48, size.height) : heightProp;
   const { activeIdx, axis, xOf, onMouseLeave } = useChartDateAxis({
     data,
     left: PAD_L,
@@ -409,7 +420,7 @@ export function BacktestDrawdownChart({
       : "";
 
   return (
-    <div className="flex flex-col">
+    <div className={cn("flex flex-col", fill && "min-h-0 flex-1")}>
       {readout && (
         <Readout>
           <span className="font-semibold text-foreground">{active.trading_date}</span>
@@ -422,8 +433,8 @@ export function BacktestDrawdownChart({
           <span>净值 {roundDecimal(active.nav, 4)}</span>
         </Readout>
       )}
-      <div ref={ref} className="px-1">
-        <ChartSvg label="水下回撤曲线" width={width} height={height} onMouseLeave={onMouseLeave}>
+      <div ref={ref} className={cn("px-1", fill && "relative min-h-0 flex-1 p-0")}>
+        <ChartSvg label="水下回撤曲线" width={width} height={height} fill={fill} onMouseLeave={onMouseLeave}>
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--loss)" stopOpacity="0.04" />
@@ -466,11 +477,14 @@ export function BacktestPositionChart({
   onSelectDate,
   hoverDate,
   onHoverDate,
-  height = 180,
+  height: heightProp = 180,
+  fill = false,
   readout = true,
 }: ChartProps) {
   const gradId = useId();
-  const [ref, width] = useChartWidth(FALLBACK_W);
+  const [ref, size] = useChartSize(FALLBACK_W, heightProp);
+  const width = size.width;
+  const height = fill ? Math.max(48, size.height) : heightProp;
   const { activeIdx, axis, xOf, onMouseLeave } = useChartDateAxis({
     data,
     left: PAD_L,
@@ -530,7 +544,7 @@ export function BacktestPositionChart({
   );
 
   return (
-    <div className="flex flex-col">
+    <div className={cn("flex flex-col", fill && "min-h-0 flex-1")}>
       {readout && (
         <Readout>
           <span className="font-semibold text-foreground">{active.trading_date}</span>
@@ -553,8 +567,8 @@ export function BacktestPositionChart({
           </span>
         </Readout>
       )}
-      <div ref={ref} className="px-1">
-        <ChartSvg label="每日仓位与集中度曲线" width={width} height={height} onMouseLeave={onMouseLeave}>
+      <div ref={ref} className={cn("px-1", fill && "relative min-h-0 flex-1 p-0")}>
+        <ChartSvg label="每日仓位与集中度曲线" width={width} height={height} fill={fill} onMouseLeave={onMouseLeave}>
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--info)" stopOpacity="0.16" />
@@ -603,10 +617,13 @@ export function BacktestDailyPnlChart({
   onSelectDate,
   hoverDate,
   onHoverDate,
-  height = 180,
+  height: heightProp = 180,
+  fill = false,
   readout = true,
 }: ChartProps) {
-  const [ref, width] = useChartWidth(FALLBACK_W);
+  const [ref, size] = useChartSize(FALLBACK_W, heightProp);
+  const width = size.width;
+  const height = fill ? Math.max(48, size.height) : heightProp;
   const { activeIdx, axis, xOf, onMouseLeave } = useChartDateAxis({
     data,
     left: PAD_L,
@@ -644,7 +661,7 @@ export function BacktestDailyPnlChart({
     v === 0 ? "0" : `${v > 0 ? "+" : ""}${Math.abs(v) >= 10000 ? `${(v / 10000).toFixed(1)}万` : Math.round(v)}`;
 
   return (
-    <div className="flex flex-col">
+    <div className={cn("flex flex-col", fill && "min-h-0 flex-1")}>
       {readout && (
         <Readout>
           <span className="font-semibold text-foreground">{active.trading_date}</span>
@@ -663,14 +680,14 @@ export function BacktestDailyPnlChart({
           </span>
         </Readout>
       )}
-      <div ref={ref} className="px-1">
-        <ChartSvg label="每日盈亏柱状图" width={width} height={height} onMouseLeave={onMouseLeave}>
+      <div ref={ref} className={cn("px-1", fill && "relative min-h-0 flex-1 p-0")}>
+        <ChartSvg label="每日盈亏柱状图" width={width} height={height} fill={fill} onMouseLeave={onMouseLeave}>
           <YGrid ticks={ticks} yOf={yOf} width={width} baseline={0} format={compactYuan} />
           <g className="pointer-events-none">
             {values.map((val, i) => {
               const y = val >= 0 ? yOf(val) : zeroY;
               const h = Math.max(1, Math.abs(yOf(val) - zeroY));
-              const fill = val > 0 ? "var(--gain)" : val < 0 ? "var(--loss)" : "var(--border)";
+              const barFill = val > 0 ? "var(--gain)" : val < 0 ? "var(--loss)" : "var(--border)";
               return (
                 <rect
                   key={data[i]!.trading_date}
@@ -679,7 +696,7 @@ export function BacktestDailyPnlChart({
                   width={barWidth}
                   height={h}
                   rx={Math.min(1.5, barWidth / 3)}
-                  fill={fill}
+                  fill={barFill}
                   fillOpacity={i === activeIdx ? 1 : 0.7}
                 />
               );

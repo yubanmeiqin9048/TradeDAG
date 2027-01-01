@@ -119,7 +119,7 @@ export function BacktestHealthStrip({
     <section
       aria-label="数据质量与回测假设摘要"
       className={cn(
-        "flex flex-none flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs",
+        "flex flex-none flex-wrap items-center justify-between gap-2 rounded-lg border px-3.5 py-1.5 text-xs",
         counts.hasCritical
           ? "border-fail-border bg-fail-surface/45"
           : "border-warn-border bg-warn-surface/55",

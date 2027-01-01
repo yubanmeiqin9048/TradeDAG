@@ -55,7 +55,7 @@ function KpiCell({
   rows: { label: string; value: ReactNode }[];
 }) {
   return (
-    <div className="flex min-w-0 flex-col px-3.5 py-2.5">
+    <div className="flex min-w-0 flex-col px-3.5 py-2">
       <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
         <span className="inline-flex min-w-0 items-center gap-1">
           <span className="truncate">{title}</span>
@@ -66,7 +66,7 @@ function KpiCell({
       <div className="mt-1 flex items-baseline gap-1.5">
         <span
           className={cn(
-            "font-mono text-[18px] leading-none font-semibold tracking-tight tabular-nums",
+            "font-mono text-[17px] leading-none font-semibold tracking-tight tabular-nums",
             primary === UNKNOWN || primary === "—" ? "text-faint" : toneClass,
           )}
         >
@@ -77,7 +77,7 @@ function KpiCell({
         )}
       </div>
       {bar}
-      <dl className="mt-1.5 space-y-0.5 text-[11px] leading-snug">
+      <dl className="mt-1.5 text-[11px] leading-4">
         {rows.map((r) => (
           <div key={r.label} className="flex items-center justify-between gap-2">
             <dt className="truncate text-faint">{r.label}</dt>
@@ -227,7 +227,7 @@ export function BacktestKpiGrid({
             }
             primary={m.trade_win_rate != null ? unsignedRatioPercent(m.trade_win_rate) : "—"}
             bar={
-              <div className="mt-1.5 flex h-1 w-full overflow-hidden rounded-full bg-muted">
+              <div className="mt-1 flex h-1 w-full overflow-hidden rounded-full bg-muted">
                 {winBarPct > 0 && <span className="bg-gain" style={{ width: `${winBarPct}%` }} />}
                 {lossBarPct > 0 && <span className="bg-loss" style={{ width: `${lossBarPct}%` }} />}
               </div>
@@ -270,7 +270,7 @@ export function BacktestKpiGrid({
 }
 
 type AuxChartMode = "drawdown" | "position" | "daily_pnl";
-type SidePanelMode = "drawdowns" | "units";
+type SidePanelMode = "monthly" | "drawdowns" | "units";
 type PeriodReturn = BacktestScopePerformance["risk"]["monthly_returns"][number];
 
 /** 矩阵格子较窄，保留 1 位小数；完整数值见悬停提示。 */
@@ -292,7 +292,7 @@ function returnCellTone(ratio: string | null | undefined, maxAbs: number): strin
   return level > 0.6 ? "bg-loss/30 text-loss-fg" : level > 0.25 ? "bg-loss/18 text-loss-fg" : "bg-loss/8 text-loss-fg";
 }
 
-/** 年 × 月收益矩阵，末列为全年；点击单元格打开该期间的收益归因。 */
+/** 月份为行、年份为列的收益矩阵，末行为全年；适合窄侧栏。点击单元格打开该期间的收益归因。 */
 export function MonthlyReturnsGrid({
   monthly,
   yearly,
@@ -302,13 +302,14 @@ export function MonthlyReturnsGrid({
   yearly: readonly PeriodReturn[];
   onOpen: (range: { start_date: string; end_date: string }) => void;
 }) {
-  const years = [...new Set(monthly.map((m) => m.start_date.slice(0, 4)))].sort().reverse();
+  const years = [...new Set(monthly.map((m) => m.start_date.slice(0, 4)))].sort();
   if (years.length === 0) {
     return <p className="px-4 py-5 text-xs text-muted-foreground">暂无月度收益统计。</p>;
   }
   const byKey = new Map(monthly.map((m) => [m.start_date.slice(0, 7), m]));
   const yearByKey = new Map(yearly.map((y) => [y.start_date.slice(0, 4), y]));
   const maxAbs = Math.max(0, ...monthly.map((m) => Math.abs(Number(m.return_rate) || 0)));
+  const format = years.length > 3 ? compactPercent : signedRatioPercent;
 
   const cell = (period: PeriodReturn | undefined, label: string, tone: string) =>
     period ? (
@@ -318,63 +319,60 @@ export function MonthlyReturnsGrid({
         aria-label={`${label}收益 ${signedRatioPercent(period.return_rate)}，查看归因`}
         title={`${period.start_date} ~ ${period.end_date}${period.partial ? "（部分覆盖）" : ""}\n收益 ${signedRatioPercent(period.return_rate)} · 超额 ${signedRatioPercent(period.excess_return)}\n盈亏 ${signedYuan(period.pnl)} 元`}
         className={cn(
-          "flex h-8 w-full cursor-pointer items-center justify-end rounded-md px-1.5 font-mono text-2xs font-medium tabular-nums transition-[filter] hover:brightness-110 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+          "flex h-full w-full cursor-pointer items-center justify-end rounded-[5px] px-2 font-mono text-2xs font-medium tabular-nums transition-[filter] hover:brightness-110 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
           tone,
           period.partial && "italic",
         )}
       >
-        {compactPercent(period.return_rate)}
+        {format(period.return_rate)}
       </button>
     ) : (
-      <span className="flex h-8 items-center justify-end px-1.5 font-mono text-2xs text-faint">—</span>
+      <span className="flex h-full items-center justify-end px-2 font-mono text-2xs text-faint">—</span>
     );
 
   return (
-    <div className="overflow-x-auto px-3 pb-3">
-      <table aria-label="月度收益矩阵" className="w-full min-w-[660px] table-fixed border-separate border-spacing-[3px]">
-        <thead>
-          <tr className="text-2xs text-faint">
-            <th className="w-12 text-left font-normal">年份</th>
-            {MONTHS.map((m) => (
-              <th key={m} className="px-1.5 text-right font-normal">
-                {m}
-              </th>
-            ))}
-            <th className="w-[76px] px-1.5 text-right font-medium text-muted-foreground">全年</th>
+    <table aria-label="月度收益矩阵" className="w-full table-fixed border-separate border-spacing-x-[3px] border-spacing-y-px px-2.5 pb-2">
+      <thead>
+        <tr className="text-2xs text-faint">
+          <th className="w-12 py-1 pl-1.5 text-left font-normal">月份</th>
+          {years.map((y) => (
+            <th key={y} className="px-2 py-1 text-right font-mono font-medium text-muted-foreground tabular-nums">
+              {y}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {MONTHS.map((m, i) => (
+          <tr key={m} className="h-5">
+            <th className="pl-1.5 text-left text-2xs font-normal text-muted-foreground">{m}</th>
+            {years.map((year) => {
+              const period = byKey.get(`${year}-${String(i + 1).padStart(2, "0")}`);
+              return (
+                <td key={year} className="p-0">
+                  {cell(period, `${year} 年 ${m}`, returnCellTone(period?.return_rate, maxAbs))}
+                </td>
+              );
+            })}
           </tr>
-        </thead>
-        <tbody>
+        ))}
+        <tr className="h-6">
+          <th className="pl-1.5 text-left text-2xs font-medium text-foreground">全年</th>
           {years.map((year) => {
             const annual = yearByKey.get(year);
             return (
-              <tr key={year}>
-                <th className="text-left font-mono text-2xs font-semibold text-foreground tabular-nums">{year}</th>
-                {MONTHS.map((m, i) => {
-                  const period = byKey.get(`${year}-${String(i + 1).padStart(2, "0")}`);
-                  return (
-                    <td key={m} className="p-0">
-                      {cell(period, `${year} 年 ${m}`, returnCellTone(period?.return_rate, maxAbs))}
-                    </td>
-                  );
-                })}
-                <td className="p-0">
-                  {cell(
-                    annual,
-                    `${year} 年全年`,
-                    cn(
-                      "ring-1 ring-border-soft",
-                      annual ? pnlToneClass(annual.return_rate) : "",
-                      "bg-inset font-semibold",
-                    ),
-                  )}
-                </td>
-              </tr>
+              <td key={year} className="p-0 pt-1">
+                {cell(
+                  annual,
+                  `${year} 年全年`,
+                  cn("bg-inset font-semibold ring-1 ring-border-soft", annual ? pnlToneClass(annual.return_rate) : ""),
+                )}
+              </td>
             );
           })}
-        </tbody>
-      </table>
-      <p className="mt-1.5 px-0.5 text-2xs text-faint">斜体表示该月只覆盖部分交易日。点击单元格查看该期间的收益归因。</p>
-    </div>
+        </tr>
+      </tbody>
+    </table>
   );
 }
 
@@ -406,9 +404,9 @@ export function BacktestOverviewView({
   const [auxMode, setAuxMode] = useState<AuxChartMode>("drawdown");
   const [hoverDate, setHoverDate] = useState<string | null>(null);
   const showUnitsTab = scope.scope_id === "portfolio" && detail.units.length > 1;
-  const [sideMode, setSideMode] = useState<SidePanelMode>(showUnitsTab ? "units" : "drawdowns");
-  const resolvedSideMode: SidePanelMode = sideMode === "units" && !showUnitsTab ? "drawdowns" : sideMode;
-  const drawdowns = scope.risk.drawdowns.slice(0, 6);
+  const [sideMode, setSideMode] = useState<SidePanelMode>("monthly");
+  const resolvedSideMode: SidePanelMode = sideMode === "units" && !showUnitsTab ? "monthly" : sideMode;
+  const drawdowns = scope.risk.drawdowns;
   const hasSelection = Boolean(
     selectedDate && scope.equity_curve.some((pt) => pt.trading_date === selectedDate),
   );
@@ -447,12 +445,13 @@ export function BacktestOverviewView({
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="flex flex-col gap-3 p-3.5 sm:p-4">
+      {/* 宽屏按视口高度排成一屏；视口过矮时由最小高度兜底改为滚动，避免图表被裁切。 */}
+      <div className="flex flex-col gap-3 p-3.5 sm:p-4 xl:h-full xl:min-h-[650px]">
         {detail.assumptions && (
           <BacktestHealthStrip assumptions={detail.assumptions} onOpenDiagnostics={onOpenDiagnostics} />
         )}
 
-        {detail.summary.notes && <p className="text-xs text-muted-foreground">{detail.summary.notes}</p>}
+        {detail.summary.notes && <p className="flex-none truncate text-xs text-muted-foreground">{detail.summary.notes}</p>}
 
         <BacktestKpiGrid
           scope={scope}
@@ -460,191 +459,186 @@ export function BacktestOverviewView({
           benchmarkAvailable={detail.benchmark_available}
         />
 
-        <Card className="overflow-hidden">
-          <CardHeader
-            title={`净值曲线（${scope.name}）`}
-            hint={selectedDate && hasSelection ? "已选中交易日，点击同一天或右侧关闭按钮取消" : "点击曲线选中交易日，可查看当日成交、持仓与轮次"}
-            aside={
-              <ToggleGroup
-                value={[auxMode]}
-                onValueChange={(vals) => {
-                  const next = vals[0] as AuxChartMode | undefined;
-                  if (next) setAuxMode(next);
-                }}
-                aria-label="图表切换"
-              >
-                <ToggleGroupItem value="drawdown" className="h-6 px-2 text-2xs">
-                  水下回撤
-                </ToggleGroupItem>
-                <ToggleGroupItem value="position" className="h-6 px-2 text-2xs">
-                  每日仓位
-                </ToggleGroupItem>
-                <ToggleGroupItem value="daily_pnl" className="h-6 px-2 text-2xs">
-                  每日盈亏
-                </ToggleGroupItem>
-              </ToggleGroup>
-            }
-          />
-          <BacktestNavChart
-            {...chartSync}
-            benchmarkLabel={benchmarkLabel}
-            height={250}
-            dateLabels={false}
-            readoutExtra={dayActions}
-          />
-          <div className="border-t border-border-soft/70">
-            {auxMode === "drawdown" ? (
-              <BacktestDrawdownChart {...chartSync} height={130} readout={false} />
-            ) : auxMode === "position" ? (
-              <BacktestPositionChart {...chartSync} height={130} readout={false} />
-            ) : (
-              <BacktestDailyPnlChart {...chartSync} height={130} readout={false} />
-            )}
-          </div>
-        </Card>
-
-        <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-12">
-          <Card className="overflow-hidden xl:col-span-7">
+        <div className="grid grid-cols-1 gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-12">
+          <Card className="flex flex-col overflow-hidden xl:col-span-8 xl:min-h-0">
             <CardHeader
-              title="月度收益"
+              title={
+                <>
+                  净值曲线（{scope.name}）
+                  <HelpTip content="点击曲线选中交易日，可查看当日成交、持仓与轮次；再次点击同一天取消。" label="净值曲线说明" />
+                </>
+              }
               aside={
-                <Button type="button" size="sm" variant="ghost" className="h-6 gap-0.5 px-1.5 text-2xs" onClick={onOpenRisk}>
-                  分期明细
-                  <ArrowRight className="size-3" />
-                </Button>
+                <ToggleGroup
+                  value={[auxMode]}
+                  onValueChange={(vals) => {
+                    const next = vals[0] as AuxChartMode | undefined;
+                    if (next) setAuxMode(next);
+                  }}
+                  aria-label="图表切换"
+                >
+                  <ToggleGroupItem value="drawdown" className="h-6 px-2 text-2xs">
+                    水下回撤
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="position" className="h-6 px-2 text-2xs">
+                    每日仓位
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="daily_pnl" className="h-6 px-2 text-2xs">
+                    每日盈亏
+                  </ToggleGroupItem>
+                </ToggleGroup>
               }
             />
-            <div className="pt-2">
-              <MonthlyReturnsGrid
-                monthly={scope.risk.monthly_returns}
-                yearly={scope.risk.yearly_returns}
-                onOpen={onOpenAttribution}
+            <div className="flex min-h-[190px] flex-[2] flex-col">
+              <BacktestNavChart
+                {...chartSync}
+                fill
+                benchmarkLabel={benchmarkLabel}
+                height={230}
+                dateLabels={false}
+                readoutExtra={dayActions}
               />
+            </div>
+            <div className="flex min-h-[96px] flex-1 flex-col border-t border-border-soft/70">
+              {auxMode === "drawdown" ? (
+                <BacktestDrawdownChart {...chartSync} fill height={120} readout={false} />
+              ) : auxMode === "position" ? (
+                <BacktestPositionChart {...chartSync} fill height={120} readout={false} />
+              ) : (
+                <BacktestDailyPnlChart {...chartSync} fill height={120} readout={false} />
+              )}
             </div>
           </Card>
 
-          <Card className="overflow-hidden xl:col-span-5">
+          <Card className="flex min-h-[360px] flex-col overflow-hidden xl:col-span-4 xl:min-h-0">
             <CardHeader
               title={
-                showUnitsTab ? (
-                  <ToggleGroup
-                    value={[resolvedSideMode]}
-                    onValueChange={(vals) => {
-                      const next = vals[0] as SidePanelMode | undefined;
-                      if (next) setSideMode(next);
-                    }}
-                    aria-label="侧栏切换"
-                  >
+                <ToggleGroup
+                  value={[resolvedSideMode]}
+                  onValueChange={(vals) => {
+                    const next = vals[0] as SidePanelMode | undefined;
+                    if (next) setSideMode(next);
+                  }}
+                  aria-label="侧栏切换"
+                >
+                  <ToggleGroupItem value="monthly" className="h-6 px-2 text-2xs">
+                    月度收益
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="drawdowns" className="h-6 px-2 text-2xs">
+                    回撤区间
+                  </ToggleGroupItem>
+                  {showUnitsTab && (
                     <ToggleGroupItem value="units" className="h-6 px-2 text-2xs">
                       单元对比
                     </ToggleGroupItem>
-                    <ToggleGroupItem value="drawdowns" className="h-6 px-2 text-2xs">
-                      主要回撤
-                    </ToggleGroupItem>
-                  </ToggleGroup>
-                ) : (
-                  "主要回撤"
-                )
+                  )}
+                </ToggleGroup>
               }
               aside={
-                resolvedSideMode === "drawdowns" && (
+                resolvedSideMode !== "units" && (
                   <Button type="button" size="sm" variant="ghost" className="h-6 gap-0.5 px-1.5 text-2xs" onClick={onOpenRisk}>
-                    全部回撤
+                    明细
                     <ArrowRight className="size-3" />
                   </Button>
                 )
               }
             />
 
-            {resolvedSideMode === "drawdowns" &&
-              (drawdowns.length === 0 ? (
-                <p className="px-4 py-5 text-xs text-muted-foreground">区间内没有低于前期峰值的交易日。</p>
-              ) : (
-                <DataTable aria-label="主要回撤区间">
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {resolvedSideMode === "monthly" && (
+                <MonthlyReturnsGrid
+                  monthly={scope.risk.monthly_returns}
+                  yearly={scope.risk.yearly_returns}
+                  onOpen={onOpenAttribution}
+                />
+              )}
+
+              {resolvedSideMode === "drawdowns" &&
+                (drawdowns.length === 0 ? (
+                  <p className="px-4 py-5 text-xs text-muted-foreground">区间内没有低于前期峰值的交易日。</p>
+                ) : (
+                  <DataTable aria-label="主要回撤区间">
+                    <DataTableHeader>
+                      <tr>
+                        <DataTableHead>峰值 → 谷底</DataTableHead>
+                        <DataTableHead numeric>深度</DataTableHead>
+                        <DataTableHead numeric>水下</DataTableHead>
+                        <DataTableHead numeric>修复</DataTableHead>
+                      </tr>
+                    </DataTableHeader>
+                    <DataTableBody>
+                      {drawdowns.map((d, idx) => (
+                        <DataTableRow key={`${d.start_date}:${d.trough_date}:${idx}`}>
+                          <DataTableCell className="font-mono text-2xs whitespace-nowrap tabular-nums">
+                            <button
+                              type="button"
+                              className="inline-flex cursor-pointer items-center gap-0.5 text-primary hover:underline"
+                              title="查看该回撤区间的收益归因"
+                              onClick={() => onOpenAttribution({ start_date: d.start_date, end_date: d.trough_date })}
+                            >
+                              {d.initial_peak ? "初始" : d.peak_date.slice(2)} → {d.trough_date.slice(5)}
+                              <ArrowUpRight className="size-3" />
+                            </button>
+                          </DataTableCell>
+                          <DataTableCell numeric className="font-semibold text-loss-fg">
+                            {maxDrawdownPercent(d.depth)}
+                          </DataTableCell>
+                          <DataTableCell numeric className="text-muted-foreground">
+                            {d.underwater_days} 日
+                          </DataTableCell>
+                          <DataTableCell numeric className={d.recovery_date ? "text-muted-foreground" : "text-warn-fg"}>
+                            {d.recovery_date ? d.recovery_date.slice(5) : "未修复"}
+                          </DataTableCell>
+                        </DataTableRow>
+                      ))}
+                    </DataTableBody>
+                  </DataTable>
+                ))}
+
+              {resolvedSideMode === "units" && showUnitsTab && (
+                <DataTable aria-label="回测单元速览">
                   <DataTableHeader>
                     <tr>
-                      <DataTableHead>峰值 → 谷底</DataTableHead>
-                      <DataTableHead numeric>深度</DataTableHead>
-                      <DataTableHead numeric>水下</DataTableHead>
-                      <DataTableHead numeric>修复日</DataTableHead>
-                      <DataTableHead numeric>归因</DataTableHead>
+                      <DataTableHead>回测单元</DataTableHead>
+                      <DataTableHead numeric>累计收益</DataTableHead>
+                      <DataTableHead numeric>最大回撤</DataTableHead>
+                      <DataTableHead numeric>夏普</DataTableHead>
                     </tr>
                   </DataTableHeader>
                   <DataTableBody>
-                    {drawdowns.map((d, idx) => (
-                      <DataTableRow key={`${d.start_date}:${d.trough_date}:${idx}`}>
-                        <DataTableCell className="font-mono text-2xs whitespace-nowrap tabular-nums">
-                          {d.initial_peak ? "初始本金" : d.peak_date} → {d.trough_date.slice(5)}
-                        </DataTableCell>
-                        <DataTableCell numeric className="font-semibold text-loss-fg">
-                          {maxDrawdownPercent(d.depth)}
-                        </DataTableCell>
-                        <DataTableCell numeric className="text-muted-foreground">
-                          {d.underwater_days} 日
-                        </DataTableCell>
-                        <DataTableCell numeric className={d.recovery_date ? "text-muted-foreground" : "text-warn-fg"}>
-                          {d.recovery_date ? d.recovery_date.slice(5) : "未修复"}
-                        </DataTableCell>
-                        <DataTableCell numeric>
+                    {detail.units.map((u) => (
+                      <DataTableRow key={u.scope_id}>
+                        <DataTableCell>
                           <button
                             type="button"
-                            className="inline-flex cursor-pointer items-center gap-0.5 text-2xs font-medium text-primary hover:underline"
-                            onClick={() => onOpenAttribution({ start_date: d.start_date, end_date: d.trough_date })}
+                            className="inline-flex max-w-[150px] cursor-pointer items-center gap-1.5 font-medium text-foreground hover:text-primary hover:underline"
+                            title={`${u.name} · 期末资产 ${yuan(u.ending_equity)} 元`}
+                            onClick={() => onSelectUnit(u.scope_id)}
                           >
-                            归因
-                            <ArrowUpRight className="size-3" />
+                            {u.unit_config && (
+                              <EnvironmentDot environment={u.unit_config.source_environment} authorized />
+                            )}
+                            <span className="truncate">{u.name}</span>
                           </button>
+                        </DataTableCell>
+                        <DataTableCell numeric className={cn("font-semibold", pnlToneClass(u.metrics.total_return))}>
+                          {signedRatioPercent(u.metrics.total_return)}
+                        </DataTableCell>
+                        <DataTableCell
+                          numeric
+                          className={Number(u.metrics.max_drawdown) > 0 ? "text-loss-fg" : "text-foreground"}
+                        >
+                          {maxDrawdownPercent(u.metrics.max_drawdown)}
+                        </DataTableCell>
+                        <DataTableCell numeric>
+                          {u.metrics.sharpe_ratio != null ? roundDecimal(u.metrics.sharpe_ratio, 2) : "—"}
                         </DataTableCell>
                       </DataTableRow>
                     ))}
                   </DataTableBody>
                 </DataTable>
-              ))}
-
-            {resolvedSideMode === "units" && showUnitsTab && (
-              <DataTable aria-label="回测单元速览">
-                <DataTableHeader>
-                  <tr>
-                    <DataTableHead>回测单元</DataTableHead>
-                    <DataTableHead numeric>累计收益</DataTableHead>
-                    <DataTableHead numeric>最大回撤</DataTableHead>
-                    <DataTableHead numeric>夏普</DataTableHead>
-                    <DataTableHead numeric>期末资产（元）</DataTableHead>
-                  </tr>
-                </DataTableHeader>
-                <DataTableBody>
-                  {detail.units.map((u) => (
-                    <DataTableRow key={u.scope_id}>
-                      <DataTableCell>
-                        <button
-                          type="button"
-                          className="inline-flex max-w-[180px] cursor-pointer items-center gap-1.5 font-medium text-foreground hover:text-primary hover:underline"
-                          onClick={() => onSelectUnit(u.scope_id)}
-                        >
-                          {u.unit_config && (
-                            <EnvironmentDot environment={u.unit_config.source_environment} authorized />
-                          )}
-                          <span className="truncate">{u.name}</span>
-                        </button>
-                      </DataTableCell>
-                      <DataTableCell numeric className={cn("font-semibold", pnlToneClass(u.metrics.total_return))}>
-                        {signedRatioPercent(u.metrics.total_return)}
-                      </DataTableCell>
-                      <DataTableCell
-                        numeric
-                        className={Number(u.metrics.max_drawdown) > 0 ? "text-loss-fg" : "text-foreground"}
-                      >
-                        {maxDrawdownPercent(u.metrics.max_drawdown)}
-                      </DataTableCell>
-                      <DataTableCell numeric>
-                        {u.metrics.sharpe_ratio != null ? roundDecimal(u.metrics.sharpe_ratio, 2) : "—"}
-                      </DataTableCell>
-                      <DataTableCell numeric>{yuan(u.ending_equity)}</DataTableCell>
-                    </DataTableRow>
-                  ))}
-                </DataTableBody>
-              </DataTable>
-            )}
+              )}
+            </div>
           </Card>
         </div>
       </div>
