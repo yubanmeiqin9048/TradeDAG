@@ -1053,7 +1053,7 @@ it("从月度收益下钻至证券账本，并能切换到仓位、平仓和执�
       },
     ],
   });
-  window.history.replaceState(null, "", "#/backtests/bt-detail-1?tab=periods");
+  window.history.replaceState(null, "", "#/backtests/bt-detail-1?tab=risk");
   renderApp();
   await waitFor(() => expect(api.getBacktestReport).toHaveBeenCalled(), { timeout: 3000 });
   const monthly = await screen.findByRole("table", { name: "月度收益" });
@@ -1072,12 +1072,14 @@ it("从月度收益下钻至证券账本，并能切换到仓位、平仓和执�
   );
   fireEvent.click(screen.getByRole("button", { name: "清除区间和证券筛选" }));
   const reportNav = screen.getByRole("navigation", { name: "回测报告导航" });
-  fireEvent.click(within(reportNav).getByRole("button", { name: "仓位与现金" }));
+  fireEvent.click(within(reportNav).getByRole("button", { name: "交易记录" }));
+  fireEvent.click(await within(reportNav).findByRole("button", { name: "每日资金" }));
   fireEvent.click(await screen.findByRole("button", { name: "每日现金核对" }));
   expect(await screen.findByText("实际减复算")).toBeInTheDocument();
-  fireEvent.click(within(reportNav).getByRole("button", { name: "平仓与费用" }));
+  fireEvent.click(within(reportNav).getByRole("button", { name: "交易统计" }));
   expect(await screen.findByText(/FIFO 匹配批次 ·/)).toBeInTheDocument();
-  fireEvent.click(within(reportNav).getByRole("button", { name: "执行统计" }));
+  fireEvent.click(within(reportNav).getByRole("button", { name: /运行排查/ }));
+  fireEvent.click(await within(reportNav).findByRole("button", { name: "执行统计" }));
   expect(await screen.findByText("降级原单 / 委托")).toBeInTheDocument();
 });
 

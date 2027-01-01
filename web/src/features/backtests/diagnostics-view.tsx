@@ -199,9 +199,9 @@ export function BacktestAssumptionsBanner({
   return (
     <section
       aria-label="假设与数据质量警示"
-      className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto p-3.5 sm:p-4 xl:grid-cols-12 xl:overflow-hidden"
+      className="grid min-h-0 flex-1 grid-cols-1 content-start items-start gap-3 overflow-y-auto p-3.5 sm:p-4 xl:grid-cols-12"
     >
-      <Card className="flex min-h-[260px] flex-col overflow-hidden xl:col-span-5 xl:min-h-0">
+      <Card className="flex flex-col overflow-hidden xl:col-span-5">
         <div
           className={cn(
             "flex flex-none flex-wrap items-center gap-2 border-b px-4 py-2.5 text-xs",
@@ -223,7 +223,7 @@ export function BacktestAssumptionsBanner({
           <span className="text-[13px] font-semibold text-foreground">近似口径与降级记录</span>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-xs">
+        <div className="space-y-3 p-4 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
             {planningSkipCount > 0 && (
               <Badge tone="warn" className="font-mono tabular-nums">
@@ -365,7 +365,7 @@ export function BacktestAssumptionsBanner({
         </div>
       </Card>
 
-      <Card className="flex min-h-[260px] flex-col overflow-hidden xl:col-span-7 xl:min-h-0">
+      <Card className="flex flex-col overflow-hidden xl:col-span-7">
         <CardHeader
           title="异常记录"
           aside={
@@ -376,7 +376,7 @@ export function BacktestAssumptionsBanner({
             )
           }
         />
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 text-xs">
+        <div className="p-4 text-xs">
           {!hasDiagnostics ? (
             <div className="flex h-full flex-col items-center justify-center gap-2 py-10 text-center">
               <CheckCircle2 className="size-8 text-muted-foreground/60" />
@@ -497,7 +497,7 @@ export function BacktestExecutionView({
   });
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3.5 sm:p-4 xl:overflow-hidden">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3.5 sm:p-4">
       {assumptions && (
         <Card className="flex-none overflow-hidden">
           <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 [&>*]:border-border-soft [&>*:nth-child(n+3)]:border-t sm:[&>*:nth-child(3)]:border-t-0 sm:[&>*:nth-child(n+4)]:border-t lg:[&>*:nth-child(n+4)]:border-t-0 [&>*:not(:first-child)]:border-l">
@@ -537,8 +537,8 @@ export function BacktestExecutionView({
         </Card>
       )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 xl:grid-cols-12">
-        <div className="flex min-h-0 flex-col gap-3 xl:col-span-5">
+      <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-12">
+        <div className="flex flex-col gap-3 xl:col-span-5">
           {scope && (
             <Card className="flex-none overflow-hidden">
               <CardHeader title={`执行漏斗 · ${scope.name}`} />
@@ -547,9 +547,9 @@ export function BacktestExecutionView({
           )}
 
           {scope && (
-            <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <Card className="flex flex-col overflow-hidden">
               <CardHeader title="按原单提交时段统计 · 北京时间" />
-              <div className="min-h-0 flex-1 overflow-auto">
+              <div className="overflow-x-auto">
                 {scope.analysis.sessions.length === 0 ? (
                   <p className="px-4 py-4 text-xs text-muted-foreground">暂无记录</p>
                 ) : (
@@ -583,7 +583,7 @@ export function BacktestExecutionView({
           )}
         </div>
 
-        <Card className="flex min-h-[280px] flex-col overflow-hidden xl:col-span-7 xl:min-h-0">
+        <Card className="flex flex-col overflow-hidden xl:col-span-7">
           <CardHeader
             title={rightTab === "nodes" ? "主交易节点执行" : "全报告 · 触发入口"}
             aside={
@@ -604,7 +604,7 @@ export function BacktestExecutionView({
               </ToggleGroup>
             }
           />
-          <div className="min-h-0 flex-1 overflow-auto">
+          <div className="overflow-x-auto">
             {rightTab === "nodes" ? (
               nodesData.length === 0 ? (
                 <p className="px-4 py-4 text-xs text-muted-foreground">暂无主交易节点执行记录</p>

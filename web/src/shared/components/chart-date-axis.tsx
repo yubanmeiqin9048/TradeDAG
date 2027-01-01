@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { shortMonthDay } from "@/shared/lib/backtest-trace";
 
@@ -7,12 +7,40 @@ export interface ChartDateSelection {
   onSelectDate?: (tradingDate: string) => void;
 }
 
-interface DateAxisProps extends ChartDateSelection {
+/** 多张图共用同一悬停日期时传入，由父组件持有状态实现十字线联动。 */
+export interface ChartHoverSync {
+  hoverDate?: string | null;
+  onHoverDate?: (tradingDate: string | null) => void;
+}
+
+interface DateAxisProps extends ChartDateSelection, ChartHoverSync {
   data: readonly { trading_date: string }[];
   left: number;
   width: number;
   height: number;
   bars?: boolean;
+  /** 是否绘制底部日期刻度；上下叠放的图只让最下面一张显示。 */
+  labels?: boolean;
+}
+
+/**
+ * 量取容器实际像素宽度，让 SVG 的 viewBox 与渲染尺寸一致：曲线铺满卡片，字号与线宽不随缩放变形。
+ * 测试环境或首帧无法量取时回退到 `fallback`。
+ */
+export function useChartWidth(fallback: number) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState(fallback);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const next = Math.floor(entries[0]?.contentRect.width ?? 0);
+      if (next > 0) setWidth((prev) => (prev === next ? prev : next));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width] as const;
 }
 
 export function useChartDateAxis({
@@ -21,10 +49,19 @@ export function useChartDateAxis({
   width,
   height,
   bars = false,
+  labels = true,
   selectedDate,
   onSelectDate,
+  hoverDate,
+  onHoverDate,
 }: DateAxisProps) {
-  const [hoveredDate, setHoveredDate] = useState<string | null>(null);
+  const [localHover, setLocalHover] = useState<string | null>(null);
+  const controlled = onHoverDate !== undefined;
+  const hoveredDate = controlled ? (hoverDate ?? null) : localHover;
+  const setHoveredDate = (next: string | null) => {
+    if (controlled) onHoverDate(next);
+    else setLocalHover(next);
+  };
   const last = data.length - 1;
   const hovered = hoveredDate ? data.findIndex((d) => d.trading_date === hoveredDate) : -1;
   const selected = selectedDate ? data.findIndex((d) => d.trading_date === selectedDate) : -1;
@@ -34,7 +71,12 @@ export function useChartDateAxis({
     if (last === 0) return left + width / 2;
     return left + step * (bars ? idx + 0.5 : idx);
   };
-  const labelIndices = data.length <= 5 ? data.map((_, i) => i) : [0, Math.floor(last / 2), last];
+  const labelSlots = Math.max(3, Math.min(8, Math.round(width / 160) + 1));
+  const labelIndices = !labels
+    ? []
+    : data.length <= 5
+      ? data.map((_, i) => i)
+      : [...new Set(Array.from({ length: labelSlots }, (_, i) => Math.round((last * i) / (labelSlots - 1))))];
   const spansYears = data[0]?.trading_date.slice(0, 4) !== data[last]?.trading_date.slice(0, 4);
 
   const axis = (

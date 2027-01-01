@@ -1,8 +1,13 @@
-import { Activity, BarChart3, Layers, TrendingDown } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { BarChart3, Layers, TrendingDown } from "lucide-react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 
 import type { BacktestEquityPoint, BacktestScopePerformance } from "@/shared/api/resources";
-import { type ChartDateSelection, useChartDateAxis } from "@/shared/components/chart-date-axis";
+import {
+  type ChartDateSelection,
+  type ChartHoverSync,
+  useChartDateAxis,
+  useChartWidth,
+} from "@/shared/components/chart-date-axis";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 import { pnlToneClass } from "@/shared/lib/backtest-trace";
@@ -16,34 +21,176 @@ import {
 } from "@/shared/lib/format";
 import { cn } from "@/shared/lib/utils";
 
-const NAV_W = 680;
-const NAV_H = 196;
-const DD_W = 680;
-const DD_H = 180;
-const ROLL_W = 540;
-const ROLL_H = 220;
+/** 测试环境或首帧量不到宽度时使用的回退宽度。 */
+const FALLBACK_W = 680;
 const PAD_L = 56;
 const PAD_R = 16;
-const PAD_T = 16;
-const PAD_B = 26;
+const PAD_T = 12;
+const PAD_B = 24;
+
+type ChartProps = {
+  data: readonly BacktestEquityPoint[];
+  /** 绘图区高度（像素），宽度随容器自适应。 */
+  height?: number;
+  /** 是否在图上方显示当日读数条；多图叠放时只让主图显示。 */
+  readout?: boolean;
+  /** 是否绘制底部日期刻度。 */
+  dateLabels?: boolean;
+} & ChartDateSelection &
+  ChartHoverSync;
+
+/** 在 [min, max] 内取约 count 个 1/2/5 × 10^n 步长的整齐刻度。 */
+export function niceTicks(min: number, max: number, count = 4): number[] {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return [min];
+  const raw = (max - min) / Math.max(1, count);
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const norm = raw / mag;
+  const step = (norm >= 7 ? 10 : norm >= 3 ? 5 : norm >= 1.5 ? 2 : 1) * mag;
+  const ticks: number[] = [];
+  for (let v = Math.ceil(min / step) * step; v <= max + step * 1e-6; v += step) {
+    ticks.push(Math.abs(v) < step * 1e-6 ? 0 : v);
+  }
+  return ticks;
+}
+
+function YGrid({
+  ticks,
+  yOf,
+  width,
+  baseline,
+  format,
+}: {
+  ticks: readonly number[];
+  yOf: (v: number) => number;
+  width: number;
+  baseline?: number;
+  format: (v: number) => string;
+}) {
+  return (
+    <g className="pointer-events-none">
+      {ticks.map((tick) => {
+        const y = yOf(tick);
+        const isBase = baseline != null && Math.abs(tick - baseline) < 1e-9;
+        return (
+          <g key={tick}>
+            <line
+              x1={PAD_L}
+              y1={y}
+              x2={width - PAD_R}
+              y2={y}
+              stroke={isBase ? "var(--border)" : "var(--border-soft)"}
+              strokeWidth={isBase ? 1 : 0.75}
+              strokeDasharray={isBase ? undefined : "3 3"}
+            />
+            <text
+              x={PAD_L - 8}
+              y={y + 3.5}
+              textAnchor="end"
+              fill="var(--faint)"
+              fontSize="10"
+              fontFamily="var(--font-mono)"
+            >
+              {format(tick)}
+            </text>
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
+function Readout({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border-soft bg-inset/45 px-4 py-1.5 font-mono text-2xs text-muted-foreground tabular-nums">
+      {children}
+    </div>
+  );
+}
+
+function Cursor({ x, plotH }: { x: number; plotH: number }) {
+  return (
+    <line
+      x1={x}
+      y1={PAD_T}
+      x2={x}
+      y2={PAD_T + plotH}
+      stroke="var(--border)"
+      strokeWidth={1}
+      strokeDasharray="2 2"
+    />
+  );
+}
+
+function linePath(values: readonly (number | null)[], xOf: (i: number) => number, yOf: (v: number) => number) {
+  const parts: string[] = [];
+  let open = false;
+  values.forEach((v, i) => {
+    if (v == null || !Number.isFinite(v)) {
+      open = false;
+      return;
+    }
+    parts.push(`${open ? "L" : "M"} ${xOf(i).toFixed(1)} ${yOf(v).toFixed(1)}`);
+    open = true;
+  });
+  return parts.join(" ");
+}
+
+function ChartSvg({
+  label,
+  width,
+  height,
+  onMouseLeave,
+  children,
+}: {
+  label: string;
+  width: number;
+  height: number;
+  onMouseLeave: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <svg
+      role="img"
+      aria-label={label}
+      viewBox={`0 0 ${width} ${height}`}
+      width="100%"
+      height={height}
+      className="block select-none"
+      onMouseLeave={onMouseLeave}
+    >
+      {children}
+    </svg>
+  );
+}
 
 export function BacktestNavChart({
   data,
   benchmarkLabel,
   selectedDate,
   onSelectDate,
-}: {
-  data: readonly BacktestEquityPoint[];
+  hoverDate,
+  onHoverDate,
+  height = 240,
+  readout = true,
+  dateLabels = true,
+  readoutExtra,
+}: ChartProps & {
   benchmarkLabel: string;
-} & ChartDateSelection) {
+  /** 读数条末尾追加内容（如选中交易日后的下钻按钮）。 */
+  readoutExtra?: ReactNode;
+}) {
   const gradId = useId();
+  const [ref, width] = useChartWidth(FALLBACK_W);
   const { activeIdx, axis, xOf, onMouseLeave } = useChartDateAxis({
     data,
     left: PAD_L,
-    width: NAV_W - PAD_L - PAD_R,
-    height: NAV_H,
+    width: width - PAD_L - PAD_R,
+    height,
+    labels: dateLabels,
     selectedDate,
     onSelectDate,
+    hoverDate,
+    onHoverDate,
   });
 
   const points = useMemo(
@@ -67,8 +214,7 @@ export function BacktestNavChart({
     );
   }
 
-  const plotH = NAV_H - PAD_T - PAD_B;
-
+  const plotH = height - PAD_T - (dateLabels ? PAD_B : 8);
   const allVals = [1];
   for (const p of points) {
     if (Number.isFinite(p.nav)) allVals.push(p.nav);
@@ -77,125 +223,90 @@ export function BacktestNavChart({
   const rawMin = Math.min(...allVals);
   const rawMax = Math.max(...allVals);
   const span = rawMax - rawMin || 0.04;
-  const pad = span * 0.14;
-  const yMin = Math.max(0, rawMin - pad);
-  const yMax = rawMax + pad;
+  const yMin = Math.max(0, rawMin - span * 0.06);
+  const yMax = rawMax + span * 0.06;
   const ySpan = yMax - yMin || 0.04;
-
   const yOf = (val: number) => PAD_T + ((yMax - val) / ySpan) * plotH;
-  const active = data[activeIdx]!;
+  const ticks = [...new Set([...niceTicks(yMin, yMax, Math.max(3, Math.round(plotH / 50))), 1])].sort(
+    (a, b) => a - b,
+  );
+  const digits = ySpan < 0.2 ? 3 : 2;
 
+  const active = data[activeIdx]!;
+  const navPath = linePath(
+    points.map((p) => p.nav),
+    xOf,
+    yOf,
+  );
   const baseY = yOf(1);
-  const navPath = points
-    .map((p, i) => `${i === 0 ? "M" : "L"} ${xOf(i).toFixed(1)} ${yOf(p.nav).toFixed(1)}`)
-    .join(" ");
   const areaPath =
     points.length > 1
       ? `${navPath} L ${xOf(points.length - 1).toFixed(1)} ${baseY.toFixed(1)} L ${xOf(0).toFixed(1)} ${baseY.toFixed(1)} Z`
       : "";
-
-  const benchSegments: string[] = [];
-  let inBenchSeg = false;
-  for (let i = 0; i < points.length; i += 1) {
-    const b = points[i]!.bench;
-    if (b == null || !Number.isFinite(b)) {
-      inBenchSeg = false;
-      continue;
-    }
-    benchSegments.push(`${inBenchSeg ? "L" : "M"} ${xOf(i).toFixed(1)} ${yOf(b).toFixed(1)}`);
-    inBenchSeg = true;
-  }
-  const benchPath = benchSegments.join(" ");
-
-  const yTicks = [yMax, 1, yMin].filter(
-    (val, idx, arr) => arr.findIndex((x) => Math.abs(x - val) < ySpan * 0.15) === idx,
+  const benchPath = linePath(
+    points.map((p) => p.bench),
+    xOf,
+    yOf,
   );
+  const activeDd = Number(active.drawdown) < 0;
+
   return (
     <div className="flex flex-col">
-      <div className="flex flex-col gap-1 border-b border-border-soft bg-inset/45 px-4 py-2 text-2xs">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums">
+      {readout && (
+        <Readout>
           <span className="font-semibold text-foreground">{active.trading_date}</span>
-          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5">
             <i aria-hidden className="size-2 rounded-full bg-sim" />
             净值 <b className="font-semibold text-foreground">{roundDecimal(active.nav, 4)}</b>
           </span>
-          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5">
             <i aria-hidden className="h-0.5 w-2.5 bg-info" />
             基准（{benchmarkLabel}）{" "}
             <b className="font-semibold text-foreground">
               {active.benchmark_nav != null ? roundDecimal(active.benchmark_nav, 4) : "未知"}
             </b>
           </span>
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono text-faint tabular-nums">
-          <div className="flex flex-wrap items-center gap-3">
-            <span>
-              日收益{" "}
-              <b className={cn("font-semibold", pnlToneClass(active.daily_return, "text-muted-foreground"))}>
-                {signedRatioPercent(active.daily_return)}
-              </b>
-            </span>
-            <span>
-              日盈亏{" "}
-              <b className={cn("font-semibold", pnlToneClass(active.daily_pnl, "text-muted-foreground"))}>
-                {signedYuan(active.daily_pnl)}
-              </b>{" "}
-              元
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <span>总资产 {yuan(active.total_equity)} 元</span>
-            <span>持仓 {active.holding_count} 只</span>
-          </div>
-        </div>
-      </div>
+          <span>
+            日收益{" "}
+            <b className={cn("font-semibold", pnlToneClass(active.daily_return, "text-foreground"))}>
+              {signedRatioPercent(active.daily_return)}
+            </b>
+          </span>
+          <span>
+            日盈亏{" "}
+            <b className={cn("font-semibold", pnlToneClass(active.daily_pnl, "text-foreground"))}>
+              {signedYuan(active.daily_pnl)}
+            </b>{" "}
+            元
+          </span>
+          <span>
+            回撤{" "}
+            <b className={cn("font-semibold", activeDd ? "text-loss-fg" : "text-foreground")}>
+              {maxDrawdownPercent(active.drawdown, 2)}
+            </b>
+          </span>
+          <span>
+            仓位{" "}
+            <b className="font-semibold text-foreground">
+              {unsignedRatioPercent(active.exposure.position_ratio)}
+            </b>{" "}
+            · 持仓 {active.holding_count} 只
+          </span>
+          {readoutExtra && <span className="ml-auto flex items-center gap-1.5">{readoutExtra}</span>}
+        </Readout>
+      )}
 
-      <div className="min-h-0 flex-1 px-2 py-2 sm:px-3">
-        <svg
-          role="img"
-          aria-label="策略净值与对比基准曲线"
-          viewBox={`0 0 ${NAV_W} ${NAV_H}`}
-          className="h-[196px] w-full select-none overflow-visible"
-          onMouseLeave={onMouseLeave}
-        >
+      <div ref={ref} className="px-1 pt-1">
+        <ChartSvg label="策略净值与对比基准曲线" width={width} height={height} onMouseLeave={onMouseLeave}>
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--sim)" stopOpacity="0.16" />
               <stop offset="100%" stopColor="var(--sim)" stopOpacity="0.01" />
             </linearGradient>
           </defs>
-
+          <YGrid ticks={ticks} yOf={yOf} width={width} baseline={1} format={(v) => v.toFixed(digits)} />
           <g className="pointer-events-none">
-            {yTicks.map((tick, idx) => {
-              const y = yOf(tick);
-              const isOne = Math.abs(tick - 1) < 0.0005;
-              return (
-                <g key={idx}>
-                  <line
-                    x1={PAD_L}
-                    y1={y}
-                    x2={NAV_W - PAD_R}
-                    y2={y}
-                    stroke={isOne ? "var(--border)" : "var(--border-soft)"}
-                    strokeWidth={isOne ? 1 : 0.75}
-                    strokeDasharray={isOne ? undefined : "3 3"}
-                  />
-                  <text
-                    x={PAD_L - 8}
-                    y={y + 3.5}
-                    textAnchor="end"
-                    fill="var(--faint)"
-                    fontSize="10"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {tick.toFixed(3)}
-                  </text>
-                </g>
-              );
-            })}
-
             {areaPath && <path d={areaPath} fill={`url(#${gradId})`} />}
-
             {benchPath && (
               <path
                 d={benchPath}
@@ -207,7 +318,6 @@ export function BacktestNavChart({
                 strokeLinecap="round"
               />
             )}
-
             {points.length > 1 && (
               <path
                 d={navPath}
@@ -218,17 +328,7 @@ export function BacktestNavChart({
                 strokeLinecap="round"
               />
             )}
-
-            <line
-              x1={xOf(activeIdx)}
-              y1={PAD_T}
-              x2={xOf(activeIdx)}
-              y2={PAD_T + plotH}
-              stroke="var(--border)"
-              strokeWidth={1}
-              strokeDasharray="2 2"
-            />
-
+            <Cursor x={xOf(activeIdx)} plotH={plotH} />
             {points[activeIdx]!.bench != null && (
               <circle
                 cx={xOf(activeIdx)}
@@ -249,7 +349,7 @@ export function BacktestNavChart({
             />
           </g>
           {axis}
-        </svg>
+        </ChartSvg>
       </div>
     </div>
   );
@@ -259,26 +359,25 @@ export function BacktestDrawdownChart({
   data,
   selectedDate,
   onSelectDate,
-}: {
-  data: readonly BacktestEquityPoint[];
-} & ChartDateSelection) {
+  hoverDate,
+  onHoverDate,
+  height = 180,
+  readout = true,
+}: ChartProps) {
   const gradId = useId();
+  const [ref, width] = useChartWidth(FALLBACK_W);
   const { activeIdx, axis, xOf, onMouseLeave } = useChartDateAxis({
     data,
     left: PAD_L,
-    width: DD_W - PAD_L - PAD_R,
-    height: DD_H,
+    width: width - PAD_L - PAD_R,
+    height,
     selectedDate,
     onSelectDate,
+    hoverDate,
+    onHoverDate,
   });
 
-  const points = useMemo(
-    () =>
-      data.map((pt) => ({
-        ddPct: Math.min(0, (Number(pt.drawdown) || 0) * 100),
-      })),
-    [data],
-  );
+  const points = useMemo(() => data.map((pt) => Math.min(0, (Number(pt.drawdown) || 0) * 100)), [data]);
 
   if (points.length === 0) {
     return (
@@ -287,126 +386,67 @@ export function BacktestDrawdownChart({
         icon={TrendingDown}
         title="尚无水下回撤序列"
         description="回测完成后展示逐日距历史峰值的水下回撤幅度"
-        className="min-h-[248px]"
+        className="min-h-[160px]"
       />
     );
   }
 
-  const plotH = DD_H - PAD_T - PAD_B;
-
-  const minDd = Math.min(0, ...points.map((p) => p.ddPct));
+  const plotH = height - PAD_T - PAD_B;
+  const minDd = Math.min(0, ...points);
   const span = Math.abs(minDd) || 2;
-  const yMin = minDd - span * 0.16;
-  const yMax = span * 0.04;
+  const yMin = minDd - span * 0.06;
+  const yMax = 0;
   const ySpan = yMax - yMin || 2;
-
   const yOf = (val: number) => PAD_T + ((yMax - val) / ySpan) * plotH;
   const zeroY = yOf(0);
+  const ticks = niceTicks(yMin, 0, Math.max(2, Math.round(plotH / 40)));
   const active = data[activeIdx]!;
 
-  const ddPath = points
-    .map((p, i) => `${i === 0 ? "M" : "L"} ${xOf(i).toFixed(1)} ${yOf(p.ddPct).toFixed(1)}`)
-    .join(" ");
+  const ddPath = linePath(points, xOf, yOf);
   const areaPath =
     points.length > 1
       ? `${ddPath} L ${xOf(points.length - 1).toFixed(1)} ${zeroY.toFixed(1)} L ${xOf(0).toFixed(1)} ${zeroY.toFixed(1)} Z`
       : "";
 
-  const yTicks = [0, minDd / 2, minDd].filter(
-    (val, idx, arr) => arr.findIndex((x) => Math.abs(x - val) < ySpan * 0.15) === idx,
-  );
-  const activeDdNonZero = Number(active.drawdown) < 0;
-
   return (
     <div className="flex flex-col">
-      <div className="flex flex-col gap-1 border-b border-border-soft bg-inset/45 px-4 py-2 text-2xs">
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono tabular-nums">
+      {readout && (
+        <Readout>
           <span className="font-semibold text-foreground">{active.trading_date}</span>
           <span>
-            当日水下回撤{" "}
-            <b className={cn("font-semibold", activeDdNonZero ? "text-loss-fg" : "text-foreground")}>
+            水下回撤{" "}
+            <b className={cn("font-semibold", Number(active.drawdown) < 0 ? "text-loss-fg" : "text-foreground")}>
               {maxDrawdownPercent(active.drawdown, 2)}
             </b>
           </span>
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono text-faint tabular-nums">
-          <span>单位净值 {roundDecimal(active.nav, 4)}</span>
-          <span>
-            当日成交 {active.fill_count} 笔 · 费用 {yuan(active.fee_amount)} 元
-          </span>
-        </div>
-      </div>
-
-      <div className="min-h-0 flex-1 px-2 py-2 sm:px-3">
-        <svg
-          role="img"
-          aria-label="水下回撤曲线"
-          viewBox={`0 0 ${DD_W} ${DD_H}`}
-          className="h-[180px] w-full select-none overflow-visible"
-          onMouseLeave={onMouseLeave}
-        >
+          <span>净值 {roundDecimal(active.nav, 4)}</span>
+        </Readout>
+      )}
+      <div ref={ref} className="px-1">
+        <ChartSvg label="水下回撤曲线" width={width} height={height} onMouseLeave={onMouseLeave}>
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--loss)" stopOpacity="0.03" />
-              <stop offset="100%" stopColor="var(--loss)" stopOpacity="0.20" />
+              <stop offset="0%" stopColor="var(--loss)" stopOpacity="0.04" />
+              <stop offset="100%" stopColor="var(--loss)" stopOpacity="0.22" />
             </linearGradient>
           </defs>
-
+          <YGrid ticks={ticks} yOf={yOf} width={width} baseline={0} format={(v) => `${v.toFixed(v === 0 ? 0 : 1)}%`} />
           <g className="pointer-events-none">
-            {yTicks.map((tick, idx) => {
-              const y = yOf(tick);
-              const isZero = Math.abs(tick) < 0.001;
-              return (
-                <g key={idx}>
-                  <line
-                    x1={PAD_L}
-                    y1={y}
-                    x2={DD_W - PAD_R}
-                    y2={y}
-                    stroke={isZero ? "var(--border)" : "var(--border-soft)"}
-                    strokeWidth={isZero ? 1 : 0.75}
-                    strokeDasharray={isZero ? undefined : "3 3"}
-                  />
-                  <text
-                    x={PAD_L - 8}
-                    y={y + 3.5}
-                    textAnchor="end"
-                    fill="var(--faint)"
-                    fontSize="10"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {isZero ? "0.0%" : `${tick.toFixed(1)}%`}
-                  </text>
-                </g>
-              );
-            })}
-
             {areaPath && <path d={areaPath} fill={`url(#${gradId})`} />}
-
             {points.length > 1 && (
               <path
                 d={ddPath}
                 fill="none"
                 stroke="var(--loss)"
-                strokeWidth={1.75}
+                strokeWidth={1.5}
                 strokeLinejoin="round"
                 strokeLinecap="round"
               />
             )}
-
-            <line
-              x1={xOf(activeIdx)}
-              y1={PAD_T}
-              x2={xOf(activeIdx)}
-              y2={PAD_T + plotH}
-              stroke="var(--border)"
-              strokeWidth={1}
-              strokeDasharray="2 2"
-            />
-
+            <Cursor x={xOf(activeIdx)} plotH={plotH} />
             <circle
               cx={xOf(activeIdx)}
-              cy={yOf(points[activeIdx]!.ddPct)}
+              cy={yOf(points[activeIdx]!)}
               r={3.5}
               fill="var(--loss)"
               stroke="var(--card)"
@@ -414,7 +454,7 @@ export function BacktestDrawdownChart({
             />
           </g>
           {axis}
-        </svg>
+        </ChartSvg>
       </div>
     </div>
   );
@@ -424,14 +464,13 @@ export function BacktestPositionChart({
   data,
   selectedDate,
   onSelectDate,
-  wide = false,
-}: {
-  data: readonly BacktestEquityPoint[];
-  wide?: boolean;
-} & ChartDateSelection) {
+  hoverDate,
+  onHoverDate,
+  height = 180,
+  readout = true,
+}: ChartProps) {
   const gradId = useId();
-  const width = wide ? ROLL_W : DD_W;
-  const height = wide ? ROLL_H : DD_H;
+  const [ref, width] = useChartWidth(FALLBACK_W);
   const { activeIdx, axis, xOf, onMouseLeave } = useChartDateAxis({
     data,
     left: PAD_L,
@@ -439,17 +478,17 @@ export function BacktestPositionChart({
     height,
     selectedDate,
     onSelectDate,
+    hoverDate,
+    onHoverDate,
   });
 
+  const clampPct = (v: number) => Math.max(0, Math.min(100, v * 100));
   const points = useMemo(
     () =>
       data.map((pt) => ({
-        posPct: Math.max(0, Math.min(100, (Number(pt.exposure.position_ratio) || 0) * 100)),
-        largestPct: Math.max(0, Math.min(100, (Number(pt.exposure.largest_ratio) || 0) * 100)),
-        limitPct:
-          pt.exposure.position_limit != null
-            ? Math.max(0, Math.min(100, Number(pt.exposure.position_limit) * 100))
-            : null,
+        posPct: clampPct(Number(pt.exposure.position_ratio) || 0),
+        largestPct: clampPct(Number(pt.exposure.largest_ratio) || 0),
+        limitPct: pt.exposure.position_limit != null ? clampPct(Number(pt.exposure.position_limit)) : null,
       })),
     [data],
   );
@@ -461,7 +500,7 @@ export function BacktestPositionChart({
         icon={Layers}
         title="尚无日度仓位序列"
         description="回测完成后按日展示总仓位占比、最大单只集中度与单元总仓位上限"
-        className="min-h-[200px]"
+        className="min-h-[160px]"
       />
     );
   }
@@ -470,156 +509,78 @@ export function BacktestPositionChart({
   const yOf = (pct: number) => PAD_T + ((100 - pct) / 100) * plotH;
   const zeroY = yOf(0);
   const active = data[activeIdx]!;
-
-  const posPath = points
-    .map((p, i) => `${i === 0 ? "M" : "L"} ${xOf(i).toFixed(1)} ${yOf(p.posPct).toFixed(1)}`)
-    .join(" ");
+  const posPath = linePath(
+    points.map((p) => p.posPct),
+    xOf,
+    yOf,
+  );
   const areaPath =
     points.length > 1
       ? `${posPath} L ${xOf(points.length - 1).toFixed(1)} ${zeroY.toFixed(1)} L ${xOf(0).toFixed(1)} ${zeroY.toFixed(1)} Z`
       : "";
-  const largestPath = points
-    .map((p, i) => `${i === 0 ? "M" : "L"} ${xOf(i).toFixed(1)} ${yOf(p.largestPct).toFixed(1)}`)
-    .join(" ");
-
-  const limitSegments: string[] = [];
-  let inLimit = false;
-  for (let i = 0; i < points.length; i += 1) {
-    const lim = points[i]!.limitPct;
-    if (lim == null || !Number.isFinite(lim)) {
-      inLimit = false;
-      continue;
-    }
-    limitSegments.push(`${inLimit ? "L" : "M"} ${xOf(i).toFixed(1)} ${yOf(lim).toFixed(1)}`);
-    inLimit = true;
-  }
-  const limitPath = limitSegments.join(" ");
-
-  const yTicks = [100, 50, 0];
+  const largestPath = linePath(
+    points.map((p) => p.largestPct),
+    xOf,
+    yOf,
+  );
+  const limitPath = linePath(
+    points.map((p) => p.limitPct),
+    xOf,
+    yOf,
+  );
 
   return (
     <div className="flex flex-col">
-      <div className="flex flex-col gap-1 border-b border-border-soft bg-inset/45 px-4 py-2 text-2xs">
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono tabular-nums">
+      {readout && (
+        <Readout>
           <span className="font-semibold text-foreground">{active.trading_date}</span>
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-              <i aria-hidden className="size-2 rounded-full bg-info" />
-              总仓位{" "}
-              <b className="font-semibold text-foreground">
-                {unsignedRatioPercent(active.exposure.position_ratio)}
-              </b>
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-              <i aria-hidden className="h-0.5 w-2.5 bg-chart-series-2" />
-              最大单只{" "}
-              <b className="font-semibold text-foreground">
-                {unsignedRatioPercent(active.exposure.largest_ratio)}
-              </b>
-            </span>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono text-faint tabular-nums">
+          <span className="inline-flex items-center gap-1.5">
+            <i aria-hidden className="size-2 rounded-full bg-info" />
+            总仓位{" "}
+            <b className="font-semibold text-foreground">{unsignedRatioPercent(active.exposure.position_ratio)}</b>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <i aria-hidden className="h-0.5 w-2.5 bg-chart-series-2" />
+            最大单只{" "}
+            <b className="font-semibold text-foreground">{unsignedRatioPercent(active.exposure.largest_ratio)}</b>
+          </span>
           <span>
             持仓 {active.holding_count} 只 · 现金 {yuan(active.cash)} 元
           </span>
           <span>
             当日上限{" "}
-            {active.exposure.position_limit != null
-              ? unsignedRatioPercent(active.exposure.position_limit)
-              : "未限制"}
+            {active.exposure.position_limit != null ? unsignedRatioPercent(active.exposure.position_limit) : "未限制"}
           </span>
-        </div>
-      </div>
-
-      <div className="min-h-0 flex-1 px-2 py-2 sm:px-3">
-        <svg
-          role="img"
-          aria-label="每日仓位与集中度曲线"
-          viewBox={`0 0 ${width} ${height}`}
-          className={cn("w-full select-none overflow-visible", wide ? "h-[220px]" : "h-[180px]")}
-          onMouseLeave={onMouseLeave}
-        >
+        </Readout>
+      )}
+      <div ref={ref} className="px-1">
+        <ChartSvg label="每日仓位与集中度曲线" width={width} height={height} onMouseLeave={onMouseLeave}>
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--info)" stopOpacity="0.16" />
               <stop offset="100%" stopColor="var(--info)" stopOpacity="0.01" />
             </linearGradient>
           </defs>
-
+          <YGrid ticks={[0, 50, 100]} yOf={yOf} width={width} baseline={0} format={(v) => `${v}%`} />
           <g className="pointer-events-none">
-            {yTicks.map((tick) => {
-              const y = yOf(tick);
-              return (
-                <g key={tick}>
-                  <line
-                    x1={PAD_L}
-                    y1={y}
-                    x2={width - PAD_R}
-                    y2={y}
-                    stroke={tick === 0 ? "var(--border)" : "var(--border-soft)"}
-                    strokeWidth={tick === 0 ? 1 : 0.75}
-                    strokeDasharray={tick === 0 ? undefined : "3 3"}
-                  />
-                  <text
-                    x={PAD_L - 8}
-                    y={y + 3.5}
-                    textAnchor="end"
-                    fill="var(--faint)"
-                    fontSize="10"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {tick}%
-                  </text>
-                </g>
-              );
-            })}
-
             {areaPath && <path d={areaPath} fill={`url(#${gradId})`} />}
-
             {limitPath && (
-              <path
-                d={limitPath}
-                fill="none"
-                stroke="var(--warn)"
-                strokeWidth={1.25}
-                strokeDasharray="4 3"
-              />
+              <path d={limitPath} fill="none" stroke="var(--warn)" strokeWidth={1.25} strokeDasharray="4 3" />
             )}
-
             {points.length > 1 && (
               <path
                 d={largestPath}
                 fill="none"
                 stroke="var(--chart-series-2)"
-                strokeWidth={1.35}
+                strokeWidth={1.25}
                 strokeDasharray="3 2.5"
                 strokeLinejoin="round"
-                strokeLinecap="round"
               />
             )}
-
             {points.length > 1 && (
-              <path
-                d={posPath}
-                fill="none"
-                stroke="var(--info)"
-                strokeWidth={1.85}
-                strokeLinejoin="round"
-                strokeLinecap="round"
-              />
+              <path d={posPath} fill="none" stroke="var(--info)" strokeWidth={1.5} strokeLinejoin="round" />
             )}
-
-            <line
-              x1={xOf(activeIdx)}
-              y1={PAD_T}
-              x2={xOf(activeIdx)}
-              y2={PAD_T + plotH}
-              stroke="var(--border)"
-              strokeWidth={1}
-              strokeDasharray="2 2"
-            />
-
+            <Cursor x={xOf(activeIdx)} plotH={plotH} />
             <circle
               cx={xOf(activeIdx)}
               cy={yOf(points[activeIdx]!.posPct)}
@@ -630,7 +591,7 @@ export function BacktestPositionChart({
             />
           </g>
           {axis}
-        </svg>
+        </ChartSvg>
       </div>
     </div>
   );
@@ -640,16 +601,21 @@ export function BacktestDailyPnlChart({
   data,
   selectedDate,
   onSelectDate,
-}: {
-  data: readonly BacktestEquityPoint[];
-} & ChartDateSelection) {
+  hoverDate,
+  onHoverDate,
+  height = 180,
+  readout = true,
+}: ChartProps) {
+  const [ref, width] = useChartWidth(FALLBACK_W);
   const { activeIdx, axis, xOf, onMouseLeave } = useChartDateAxis({
     data,
     left: PAD_L,
-    width: DD_W - PAD_L - PAD_R,
-    height: DD_H,
+    width: width - PAD_L - PAD_R,
+    height,
     selectedDate,
     onSelectDate,
+    hoverDate,
+    onHoverDate,
   });
 
   const values = useMemo(() => data.map((pt) => Number(pt.daily_pnl) || 0), [data]);
@@ -661,105 +627,67 @@ export function BacktestDailyPnlChart({
         icon={BarChart3}
         title="尚无每日盈亏序列"
         description="回测完成后按交易日绘制每日净盈亏柱状图"
-        className="min-h-[248px]"
+        className="min-h-[160px]"
       />
     );
   }
 
-  const plotW = DD_W - PAD_L - PAD_R;
-  const plotH = DD_H - PAD_T - PAD_B;
-  const maxAbs = Math.max(1, ...values.map((v) => Math.abs(v))) * 1.15;
+  const plotW = width - PAD_L - PAD_R;
+  const plotH = height - PAD_T - PAD_B;
+  const maxAbs = Math.max(1, ...values.map((v) => Math.abs(v))) * 1.08;
   const yOf = (val: number) => PAD_T + ((maxAbs - val) / (maxAbs * 2)) * plotH;
   const zeroY = yOf(0);
-  const barWidth = Math.max(2, Math.min(14, (plotW / Math.max(values.length, 1)) * 0.66));
+  const barWidth = Math.max(1, Math.min(12, (plotW / Math.max(values.length, 1)) * 0.7));
+  const ticks = niceTicks(-maxAbs, maxAbs, 4);
   const active = data[activeIdx]!;
-
-  const yTicks = [maxAbs, 0, -maxAbs];
+  const compactYuan = (v: number) =>
+    v === 0 ? "0" : `${v > 0 ? "+" : ""}${Math.abs(v) >= 10000 ? `${(v / 10000).toFixed(1)}万` : Math.round(v)}`;
 
   return (
     <div className="flex flex-col">
-      <div className="flex flex-col gap-1 border-b border-border-soft bg-inset/45 px-4 py-2 text-2xs">
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono tabular-nums">
+      {readout && (
+        <Readout>
           <span className="font-semibold text-foreground">{active.trading_date}</span>
           <span>
-            当日总盈亏{" "}
-            <b className={cn("font-semibold", pnlToneClass(active.daily_pnl))}>
-              {signedYuan(active.daily_pnl)} 元
-            </b>
+            当日盈亏{" "}
+            <b className={cn("font-semibold", pnlToneClass(active.daily_pnl))}>{signedYuan(active.daily_pnl)} 元</b>
           </span>
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono text-faint tabular-nums">
           <span>
             日收益率{" "}
-            <b className={cn("font-semibold", pnlToneClass(active.daily_return, "text-muted-foreground"))}>
+            <b className={cn("font-semibold", pnlToneClass(active.daily_return, "text-foreground"))}>
               {signedRatioPercent(active.daily_return)}
             </b>
           </span>
           <span>
             成交 {active.fill_count} 笔 · 费用 {yuan(active.fee_amount)} 元
           </span>
-        </div>
-      </div>
-
-      <div className="min-h-0 flex-1 px-2 py-2 sm:px-3">
-        <svg
-          role="img"
-          aria-label="每日盈亏柱状图"
-          viewBox={`0 0 ${DD_W} ${DD_H}`}
-          className="h-[180px] w-full select-none overflow-visible"
-          onMouseLeave={onMouseLeave}
-        >
+        </Readout>
+      )}
+      <div ref={ref} className="px-1">
+        <ChartSvg label="每日盈亏柱状图" width={width} height={height} onMouseLeave={onMouseLeave}>
+          <YGrid ticks={ticks} yOf={yOf} width={width} baseline={0} format={compactYuan} />
           <g className="pointer-events-none">
-            {yTicks.map((tick, idx) => {
-              const y = yOf(tick);
-              const isZero = tick === 0;
-              return (
-                <g key={idx}>
-                  <line
-                    x1={PAD_L}
-                    y1={y}
-                    x2={DD_W - PAD_R}
-                    y2={y}
-                    stroke={isZero ? "var(--border)" : "var(--border-soft)"}
-                    strokeWidth={isZero ? 1 : 0.75}
-                    strokeDasharray={isZero ? undefined : "3 3"}
-                  />
-                  <text
-                    x={PAD_L - 8}
-                    y={y + 3.5}
-                    textAnchor="end"
-                    fill="var(--faint)"
-                    fontSize="10"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {isZero ? "0" : `${tick > 0 ? "+" : ""}${Math.round(tick).toLocaleString("zh-CN")}`}
-                  </text>
-                </g>
-              );
-            })}
-
             {values.map((val, i) => {
-              const cx = xOf(i);
               const y = val >= 0 ? yOf(val) : zeroY;
               const h = Math.max(1, Math.abs(yOf(val) - zeroY));
-              const isSelected = i === activeIdx;
               const fill = val > 0 ? "var(--gain)" : val < 0 ? "var(--loss)" : "var(--border)";
               return (
                 <rect
                   key={data[i]!.trading_date}
-                  x={cx - barWidth / 2}
+                  x={xOf(i) - barWidth / 2}
                   y={y}
                   width={barWidth}
                   height={h}
-                  rx={1.5}
+                  rx={Math.min(1.5, barWidth / 3)}
                   fill={fill}
-                  fillOpacity={isSelected ? 1 : 0.68}
+                  fillOpacity={i === activeIdx ? 1 : 0.7}
                 />
               );
             })}
+            <Cursor x={xOf(activeIdx)} plotH={plotH} />
           </g>
           {axis}
-        </svg>
+        </ChartSvg>
       </div>
     </div>
   );
@@ -767,15 +695,18 @@ export function BacktestDailyPnlChart({
 
 export function BacktestRollingChart({
   data,
+  height = 220,
 }: {
   data: BacktestScopePerformance["risk"]["rolling"];
+  height?: number;
 }) {
   const [mode, setMode] = useState<"return" | "volatility">("return");
+  const [ref, width] = useChartWidth(FALLBACK_W);
   const { activeIdx, axis, xOf, onMouseLeave } = useChartDateAxis({
     data,
     left: PAD_L,
-    width: ROLL_W - PAD_L - PAD_R,
-    height: ROLL_H,
+    width: width - PAD_L - PAD_R,
+    height,
   });
 
   const values = useMemo(
@@ -787,64 +718,38 @@ export function BacktestRollingChart({
     [data, mode],
   );
 
-  if (data.length === 0) return null;
-
   const validVals = values.filter((v): v is number => v != null && Number.isFinite(v));
-  if (validVals.length === 0) return null;
+  if (data.length === 0 || validVals.length === 0) return null;
 
-  const plotH = ROLL_H - PAD_T - PAD_B;
+  const plotH = height - PAD_T - PAD_B;
   const rawMin = Math.min(mode === "return" ? 0 : validVals[0]!, ...validVals);
   const rawMax = Math.max(mode === "return" ? 0 : validVals[0]!, ...validVals);
   const span = rawMax - rawMin || 2;
-  const yMin = mode === "volatility" ? Math.max(0, rawMin - span * 0.12) : rawMin - span * 0.12;
-  const yMax = rawMax + span * 0.12;
+  const yMin = mode === "volatility" ? Math.max(0, rawMin - span * 0.08) : rawMin - span * 0.08;
+  const yMax = rawMax + span * 0.08;
   const ySpan = yMax - yMin || 2;
   const yOf = (val: number) => PAD_T + ((yMax - val) / ySpan) * plotH;
-
-  const segments: string[] = [];
-  let inSeg = false;
-  for (let i = 0; i < values.length; i += 1) {
-    const v = values[i];
-    if (v == null || !Number.isFinite(v)) {
-      inSeg = false;
-      continue;
-    }
-    segments.push(`${inSeg ? "L" : "M"} ${xOf(i).toFixed(1)} ${yOf(v).toFixed(1)}`);
-    inSeg = true;
-  }
-  const path = segments.join(" ");
+  const ticks = niceTicks(yMin, yMax, Math.max(3, Math.round(plotH / 50)));
+  const path = linePath(values, xOf, yOf);
   const active = data[activeIdx]!;
   const stroke = mode === "return" ? "var(--sim)" : "var(--chart-series-2)";
-  const yTicks =
-    mode === "return"
-      ? [yMax, 0, yMin].filter(
-          (val, idx, arr) => arr.findIndex((x) => Math.abs(x - val) < ySpan * 0.15) === idx,
-        )
-      : [yMax, (yMax + yMin) / 2, yMin];
 
   return (
     <div className="flex flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/40 px-4 py-2 text-2xs">
-        <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
-          <span className="inline-flex items-center gap-1.5 font-sans font-semibold text-foreground">
-            <Activity className="size-3.5 text-muted-foreground" />
-            滚动 60 日趋势
-          </span>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/45 px-4 py-1.5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-2xs text-muted-foreground tabular-nums">
           <span className="font-semibold text-foreground">{active.trading_date}</span>
           <span>
-            累计收益{" "}
-            <b className={cn("font-semibold", pnlToneClass(active.return_rate))}>
+            60 日收益{" "}
+            <b className={cn("font-semibold", pnlToneClass(active.return_rate, "text-foreground"))}>
               {signedRatioPercent(active.return_rate)}
             </b>
           </span>
           <span>
             年化波动率{" "}
-            <b className="font-semibold text-foreground">
-              {unsignedRatioPercent(active.annualized_volatility)}
-            </b>
+            <b className="font-semibold text-foreground">{unsignedRatioPercent(active.annualized_volatility)}</b>
           </span>
         </div>
-
         <ToggleGroup
           value={[mode]}
           onValueChange={(vals) => {
@@ -854,72 +759,32 @@ export function BacktestRollingChart({
           aria-label="滚动 60 日指标切换"
         >
           <ToggleGroupItem value="return" className="h-6 px-2 text-2xs">
-            滚动收益率
+            收益率
           </ToggleGroupItem>
           <ToggleGroupItem value="volatility" className="h-6 px-2 text-2xs">
             年化波动率
           </ToggleGroupItem>
         </ToggleGroup>
       </div>
-
-      <div className="px-2 py-2 sm:px-3">
-        <svg
-          role="img"
-          aria-label={mode === "return" ? "滚动 60 日累计收益率曲线" : "滚动 60 日年化波动率曲线"}
-          viewBox={`0 0 ${ROLL_W} ${ROLL_H}`}
-          className="h-[220px] w-full select-none overflow-visible"
+      <div ref={ref} className="px-1 pt-1">
+        <ChartSvg
+          label={mode === "return" ? "滚动 60 日累计收益率曲线" : "滚动 60 日年化波动率曲线"}
+          width={width}
+          height={height}
           onMouseLeave={onMouseLeave}
         >
+          <YGrid
+            ticks={ticks}
+            yOf={yOf}
+            width={width}
+            baseline={mode === "return" ? 0 : undefined}
+            format={(v) => `${v.toFixed(Math.abs(ySpan) < 10 ? 1 : 0)}%`}
+          />
           <g className="pointer-events-none">
-            {yTicks.map((tick, idx) => {
-              const y = yOf(tick);
-              const isZero = mode === "return" && Math.abs(tick) < 0.001;
-              return (
-                <g key={idx}>
-                  <line
-                    x1={PAD_L}
-                    y1={y}
-                    x2={ROLL_W - PAD_R}
-                    y2={y}
-                    stroke={isZero ? "var(--border)" : "var(--border-soft)"}
-                    strokeWidth={isZero ? 1 : 0.75}
-                    strokeDasharray={isZero ? undefined : "3 3"}
-                  />
-                  <text
-                    x={PAD_L - 8}
-                    y={y + 3.5}
-                    textAnchor="end"
-                    fill="var(--faint)"
-                    fontSize="10"
-                    fontFamily="var(--font-mono)"
-                  >
-                    {tick.toFixed(1)}%
-                  </text>
-                </g>
-              );
-            })}
-
             {path && (
-              <path
-                d={path}
-                fill="none"
-                stroke={stroke}
-                strokeWidth={1.85}
-                strokeLinejoin="round"
-                strokeLinecap="round"
-              />
+              <path d={path} fill="none" stroke={stroke} strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" />
             )}
-
-            <line
-              x1={xOf(activeIdx)}
-              y1={PAD_T}
-              x2={xOf(activeIdx)}
-              y2={PAD_T + plotH}
-              stroke="var(--border)"
-              strokeWidth={1}
-              strokeDasharray="2 2"
-            />
-
+            <Cursor x={xOf(activeIdx)} plotH={plotH} />
             {values[activeIdx] != null && (
               <circle
                 cx={xOf(activeIdx)}
@@ -932,7 +797,7 @@ export function BacktestRollingChart({
             )}
           </g>
           {axis}
-        </svg>
+        </ChartSvg>
       </div>
     </div>
   );

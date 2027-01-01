@@ -1231,7 +1231,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     const { container } = renderApp();
 
     const reportNav = await screen.findByRole("navigation", { name: "回测报告导航" });
-    await user.click(within(reportNav).getByRole("button", { name: /轮次追溯/ }));
+    await user.click(within(reportNav).getByRole("button", { name: /运行排查/ }));
 
     const traceRegion = await screen.findByRole("region", { name: "运行轮次追溯视图" });
     const roundListRegion = within(traceRegion).getByRole("region", { name: "运行轮次列表" });
@@ -2051,9 +2051,9 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
       );
     });
 
-    expect(await screen.findByRole("heading", { name: "多回测报告并排对比" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /份回测报告对比/ })).toBeInTheDocument();
 
-    const compareNav = screen.getByRole("complementary", { name: "对比视图导航" });
+    const compareNav = screen.getByRole("navigation", { name: "对比视图导航" });
 
     const chartSvg = screen.getByRole("img", { name: "多报告净值与基准叠加对比曲线" });
     expect(chartSvg).toBeInTheDocument();
@@ -2101,7 +2101,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(within(diffSection).getByText("精细模式(downgrade)")).toBeInTheDocument();
     expect(within(diffSection).getByText("2 bps")).toBeInTheDocument();
     expect(within(diffSection).getByText("15%")).toBeInTheDocument();
-    expect(within(diffSection).getAllByText("存在差异").length).toBe(7);
+    expect(within(diffSection).getAllByText("不同").length).toBe(7);
     expect(within(diffSection).getByText("一致")).toBeInTheDocument();
 
     await user.click(within(diffSection).getByRole("switch", { name: "仅看配置差异项" }));
@@ -2297,7 +2297,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     renderApp();
 
     const reportNav = await screen.findByRole("navigation", { name: "回测报告导航" });
-    await user.click(within(reportNav).getByRole("button", { name: /轮次追溯/ }));
+    await user.click(within(reportNav).getByRole("button", { name: /运行排查/ }));
 
     const traceRegion = await screen.findByRole("region", { name: "运行轮次追溯视图" });
     const roundListRegion = within(traceRegion).getByRole("region", { name: "运行轮次列表" });

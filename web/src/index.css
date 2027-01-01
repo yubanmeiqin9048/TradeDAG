@@ -391,6 +391,8 @@
   body {
     @apply bg-sidebar text-foreground font-sans text-[0.8125rem] leading-normal antialiased;
     font-variant-numeric: tabular-nums;
+    /* JetBrains Mono 默认把 "<-"、"->"、"<=" 等合成箭头，会让 "<-7%" 之类的数据读成 "←7%"。 */
+    font-variant-ligatures: no-contextual;
     caret-color: var(--foreground);
     text-underline-offset: 3px;
   }

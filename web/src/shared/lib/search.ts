@@ -36,16 +36,14 @@ export function fillsSearch(query: Query): Scope & { order_id?: string } {
 
 export type BacktestReportTab =
   | "overview"
-  | "periods"
-  | "drawdown"
+  | "risk"
   | "attribution"
   | "trades"
-  | "capital"
-  | "calendar"
   | "orders"
   | "fills"
-  | "dividends"
   | "positions"
+  | "capital"
+  | "dividends"
   | "trace"
   | "diagnostics"
   | "execution";
@@ -76,24 +74,35 @@ export function workflowSearch(query: Query): { status?: "running"; node?: strin
   return { status: choice(query.status, ["running"]), node: text(query.node) };
 }
 
+const REPORT_TABS = [
+  "overview",
+  "risk",
+  "attribution",
+  "trades",
+  "orders",
+  "fills",
+  "positions",
+  "capital",
+  "dividends",
+  "trace",
+  "diagnostics",
+  "execution",
+] as const;
+
+/** 旧链接中的分期、回撤与日历视图已并入「收益与风险」。 */
+const LEGACY_REPORT_TABS: Record<string, BacktestReportTab> = {
+  periods: "risk",
+  drawdown: "risk",
+  calendar: "risk",
+};
+
+function reportTab(value: unknown): BacktestReportTab | undefined {
+  return choice(value, REPORT_TABS) ?? (typeof value === "string" ? LEGACY_REPORT_TABS[value] : undefined);
+}
+
 export function backtestReportSearch(query: Query): BacktestReportSearch {
   return {
-    tab: choice(query.tab, [
-      "overview",
-      "periods",
-      "drawdown",
-      "attribution",
-      "trades",
-      "capital",
-      "calendar",
-      "orders",
-      "fills",
-      "dividends",
-      "positions",
-      "trace",
-      "diagnostics",
-      "execution",
-    ]),
+    tab: reportTab(query.tab),
     unit: text(query.unit),
     benchmark: text(query.benchmark),
     date: text(query.date),
