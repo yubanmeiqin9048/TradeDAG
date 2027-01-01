@@ -33,7 +33,7 @@ import { BacktestConfigSnapshotSheet } from "./config-sheet";
 import { type IssueTarget } from "./diagnostics";
 import {
   BacktestAssumptionsBanner,
-  BacktestExecutionView,
+  BacktestDiagnosticsView,
   summarizeDiagnostics,
 } from "./diagnostics-view";
 import { EditBacktestDialog } from "./edit-dialog";
@@ -256,8 +256,7 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
           : undefined,
       tabs: [
         { id: "trace", label: "轮次追溯", count: totals.runs },
-        { id: "diagnostics", label: "异常与近似" },
-        { id: "execution", label: "执行统计" },
+        { id: "diagnostics", label: "异常与执行" },
       ],
     },
   ];
@@ -752,11 +751,9 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
           />
         )}
 
-        {activeTab === "diagnostics" && detail.assumptions && (
-          <BacktestAssumptionsBanner assumptions={detail.assumptions} onTrace={handleOpenIssueTrace} />
+        {activeTab === "diagnostics" && (
+          <BacktestDiagnosticsView detail={detail} scope={activeScope} onTrace={handleOpenIssueTrace} />
         )}
-
-        {activeTab === "execution" && <BacktestExecutionView detail={detail} scope={activeScope} />}
       </div>
 
       <BacktestConfigSnapshotSheet

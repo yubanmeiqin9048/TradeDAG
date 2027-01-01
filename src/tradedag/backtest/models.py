@@ -1206,6 +1206,9 @@ class BacktestRoundSummary:
         Field(description="逐股明细保留状态：available 已保留逐股节点明细，summary_only 仅保留摘要与各出口计数"),
     ]
     problem: Annotated[Problem | None, Field(description="轮次失败或部分受阻时的主原因")] = None
+    issue_node_count: Annotated[
+        int, Field(ge=0, description="本轮执行失败、不可计算、受上游阻断或有成员跳过的节点数")
+    ] = 0
 
 
 @with_config(ConfigDict(extra="forbid"))

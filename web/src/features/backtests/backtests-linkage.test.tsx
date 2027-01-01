@@ -814,6 +814,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
         has_trade_action: true,
         trace_detail_state: "available",
         problem: null,
+        issue_node_count: 1,
       },
       {
         run_id: "run-skip-only",
@@ -835,6 +836,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
         has_trade_action: false,
         trace_detail_state: "available",
         problem: null,
+        issue_node_count: 0,
       },
       {
         run_id: "run-idle-2",
@@ -856,6 +858,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
         has_trade_action: false,
         trace_detail_state: "summary_only",
         problem: null,
+        issue_node_count: 0,
       },
     ];
 
@@ -863,6 +866,11 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
       let filtered = [...allRounds];
       if (q?.trading_date) filtered = filtered.filter((r) => r.trading_date === q.trading_date);
       if (q?.workflow_id) filtered = filtered.filter((r) => r.workflow_id === q.workflow_id);
+      if (q?.has_issue) {
+        filtered = filtered.filter(
+          (r) => r.status !== "succeeded" || r.problem !== null || r.skip_count > 0 || r.issue_node_count > 0,
+        );
+      }
       if (q?.entry_id) filtered = filtered.filter((r) => r.entry_id === q.entry_id);
       if (q?.has_trade_action !== undefined && q.has_trade_action !== null) {
         filtered = filtered.filter((r) => r.has_trade_action === q.has_trade_action);
@@ -1279,6 +1287,16 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
       );
     });
 
+    await user.click(within(traceRegion).getByRole("switch", { name: "仅看异常轮次" }));
+    await waitFor(() => {
+      expect(listRunsSpy).toHaveBeenCalledWith(
+        "bt-trace-1",
+        expect.objectContaining({ has_issue: true }),
+        expect.anything(),
+      );
+    });
+    await user.click(within(traceRegion).getByRole("switch", { name: "仅看异常轮次" }));
+
     await user.click(within(traceRegion).getByRole("switch", { name: "仅看交易/撤单动作轮次" }));
     await waitFor(() => {
       expect(listRunsSpy).toHaveBeenCalledWith(
@@ -1438,6 +1456,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
       has_trade_action: false,
       trace_detail_state: "summary_only",
       problem: null,
+      issue_node_count: 0,
     };
     const listRuns = vi.spyOn(api, "listBacktestRuns").mockResolvedValue({
       items: [{ ...idleRound, sequence: 51, run_id: "other", entry_name: "其他入口" }, idleRound],
@@ -1597,10 +1616,14 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(within(traceRegion).getByText("命中 100%")).toBeInTheDocument();
     expect(portMembersSpy).not.toHaveBeenCalled();
     expect(stockSpy).not.toHaveBeenCalled();
+    await user.click(within(traceRegion).getByRole("switch", { name: "仅看异常节点" }));
+    expect(within(traceRegion).getByText("本轮无异常或跳过节点")).toBeInTheDocument();
+    await user.click(within(traceRegion).getByRole("button", { name: "显示全部节点" }));
+
     await user.click(within(traceRegion).getByRole("button", { name: /历史锁定候选池.*入 0 · 出 2 · 跳 0/ }));
     expect(await within(traceRegion).findByText("历史锁定候选池 · 出口计数摘要")).toBeInTheDocument();
     const reportNav = screen.getByRole("navigation", { name: "回测报告导航" });
-    await user.click(within(reportNav).getByRole("button", { name: /异常与近似/ }));
+    await user.click(within(reportNav).getByRole("button", { name: /异常与执行/ }));
     const diagnosticsAgain = await screen.findByRole("region", { name: "假设与数据质量警示" });
     await user.click(within(diagnosticsAgain).getByRole("button", { name: "查看第 52 轮" }));
     expect(await screen.findByText("涨幅分流 · 出口计数摘要")).toBeInTheDocument();
@@ -2182,6 +2205,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
       has_trade_action: false,
       trace_detail_state: "available",
       problem: null,
+      issue_node_count: 0,
     }));
 
     const listRunsSpy = vi.spyOn(api, "listBacktestRuns").mockImplementation(async (_rid, q) => {

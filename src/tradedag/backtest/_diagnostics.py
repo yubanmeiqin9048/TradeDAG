@@ -53,6 +53,14 @@ class _Group:
     has_replace_failure_sample: bool = False
 
 
+_ISSUE_STATUSES = _FAILURE_STATUSES | {"blocked", "partial", "interrupted"}
+
+
+def issue_node_count(results: tuple[NodeResult, ...]) -> int:
+    """统计执行失败、不可计算、受上游阻断、部分跳过或带问题的节点数。"""
+    return sum(1 for r in results if r.status in _ISSUE_STATUSES or r.skipped_total or r.problem is not None)
+
+
 class DataIssueCollector:
     def __init__(self, steps: Mapping[str, tuple[Step, ...]], names: Mapping[tuple[str, str], str]) -> None:
         self._names = names

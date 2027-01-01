@@ -74,7 +74,7 @@ export function DataIssueList({ issues, onTrace, expanded = false }: {
         aria-label="数据异常原因列表"
         className={
           expanded
-            ? "max-h-[540px] divide-y divide-border-soft overflow-y-auto rounded-lg border border-fail-border/60 bg-card/85 px-3"
+            ? "divide-y divide-border-soft rounded-lg border border-fail-border/60 bg-card/85 px-3"
             : "max-h-72 divide-y divide-border-soft overflow-y-auto"
         }
       >

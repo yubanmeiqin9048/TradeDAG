@@ -1273,6 +1273,18 @@ def test_graded_trace_retention_locked_canvas_review_and_ledger_filters(
         ).json()
         assert action_only_runs["total"] == 1
         assert [r["run_id"] for r in action_only_runs["items"]] == [r_d1["run_id"]]
+        issue_runs = http.get(
+            f"/api/workbench/backtests/{default_rep['report_id']}/runs",
+            params={"has_issue": "true"},
+        ).json()
+        issue_ids = [r["run_id"] for r in issue_runs["items"]]
+        assert r_d3["run_id"] in issue_ids
+        assert r_d2["run_id"] not in issue_ids
+        clean_runs = http.get(
+            f"/api/workbench/backtests/{default_rep['report_id']}/runs",
+            params={"has_issue": "false"},
+        ).json()
+        assert clean_runs["total"] + issue_runs["total"] == 3
         assert det_default["ledger_totals"]["trade_action_runs"] == 1
         assert det_default["summary"]["progress"]["trade_action_run_count"] == 1
 

@@ -1079,8 +1079,8 @@ it("报告详情页醒目展示锁定修订、假设与降级/停牌警示横幅
   expect(await within(kpiSection).findByText("+6.45%")).toBeInTheDocument();
   expect(within(kpiSection).getByText(/\+12\.00%/)).toBeInTheDocument();
 
-  // 切换到「异常与近似」查看完整近似口径、分笔降级、分时包络与未了结停牌警示
-  await user.click(within(healthStrip).getByRole("button", { name: /查看异常与近似/ }));
+  // 切换到「异常与执行」查看完整近似口径、分笔降级、分时包络与未了结停牌警示
+  await user.click(within(healthStrip).getByRole("button", { name: /查看异常与执行/ }));
   const warnBanner = await screen.findByRole("region", { name: "假设与数据质量警示" });
   expect(within(warnBanner).getByText(/盘口档位定价近似/)).toBeInTheDocument();
   expect(within(warnBanner).getByText(/静态板块\/行业、ST 与 ETF 属性近似/)).toBeInTheDocument();
@@ -1171,7 +1171,7 @@ it("从月度收益下钻至证券账本，并能切换到仓位、平仓和执�
   fireEvent.click(within(reportNav).getByRole("button", { name: "交易统计" }));
   expect(await screen.findByText(/FIFO 匹配批次 ·/)).toBeInTheDocument();
   fireEvent.click(within(reportNav).getByRole("button", { name: /运行排查/ }));
-  fireEvent.click(await within(reportNav).findByRole("button", { name: "执行统计" }));
+  fireEvent.click(await within(reportNav).findByRole("button", { name: "异常与执行" }));
   expect(await screen.findByText("降级原单 / 委托")).toBeInTheDocument();
 });
 

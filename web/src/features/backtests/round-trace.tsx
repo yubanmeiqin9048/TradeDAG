@@ -76,6 +76,20 @@ import { IssueEvidence, issueField, type IssueTarget } from "./diagnostics";
 const ALL_FILTER = "__all__";
 const ROUND_PAGE_SIZE = 50;
 const DEFAULT_SUMMARY_ONLY_NOTICE = "仅保留摘要与交易轮次依据";
+const ISSUE_NODE_STATUSES = new Set([
+  "partial",
+  "read_failed",
+  "not_computable",
+  "blocked",
+  "timed_out",
+  "expired",
+  "interrupted",
+  "failed",
+]);
+
+function isIssueNode(nr: { status: string; skipped_total: number; problem?: unknown }): boolean {
+  return ISSUE_NODE_STATUSES.has(nr.status) || nr.skipped_total > 0 || Boolean(nr.problem);
+}
 
 function normalizeLockedGraph(raw: unknown): Graph {
   const g = (raw ?? {}) as Partial<Graph>;
@@ -125,6 +139,8 @@ export function BacktestRoundTracePanel({
   const [workflowFilter, setWorkflowFilter] = useState<string>(ALL_FILTER);
   const [entryFilter, setEntryFilter] = useState<string>(ALL_FILTER);
   const [onlyTradeActions, setOnlyTradeActions] = useState(false);
+  const [onlyIssues, setOnlyIssues] = useState(false);
+  const [onlyIssueNodes, setOnlyIssueNodes] = useState(false);
   const [roundsOrder, setRoundsOrder] = useState<SortOrder>("asc");
   const [selectedRunId, setSelectedRunId] = useState<string | null>(target?.sample.run_id ?? sourceRun ?? null);
   const issue = target?.sample.run_id === selectedRunId ? target : null;
@@ -141,6 +157,7 @@ export function BacktestRoundTracePanel({
       workflowFilter,
       entryFilter,
       onlyTradeActions,
+      onlyIssues,
       roundsOrder,
     ]),
   });
@@ -176,6 +193,7 @@ export function BacktestRoundTracePanel({
       ...(workflowFilter !== ALL_FILTER ? { workflow_id: workflowFilter } : {}),
       ...(entryFilter !== ALL_FILTER ? { entry_id: entryFilter } : {}),
       ...(onlyTradeActions ? { has_trade_action: true } : {}),
+      ...(onlyIssues ? { has_issue: true } : {}),
       order: roundsOrder,
       offset: roundsPagination.offset,
       limit: roundsPagination.pageSize,
@@ -185,6 +203,7 @@ export function BacktestRoundTracePanel({
       dateFilter,
       entryFilter,
       onlyTradeActions,
+      onlyIssues,
       roundsOrder,
       roundsPagination.offset,
       roundsPagination.pageSize,
@@ -388,15 +407,20 @@ export function BacktestRoundTracePanel({
     [activeMemberTrace, activeStockTrace, isDetailAvailable],
   );
 
+  const issueNodeResults = useMemo(
+    () => (runDetail?.node_results ?? []).filter(isIssueNode),
+    [runDetail?.node_results],
+  );
+  const visibleNodeResults = onlyIssueNodes ? issueNodeResults : (runDetail?.node_results ?? []);
+
   const activeNodeResult = useMemo(() => {
-    const list = runDetail?.node_results ?? [];
-    if (list.length === 0) return undefined;
+    if (visibleNodeResults.length === 0) return undefined;
     if (focusedNodeId) {
-      const matched = list.find((r) => r.node_id === focusedNodeId);
+      const matched = visibleNodeResults.find((r) => r.node_id === focusedNodeId);
       if (matched) return matched;
     }
-    return list[0];
-  }, [focusedNodeId, runDetail?.node_results]);
+    return visibleNodeResults[0];
+  }, [focusedNodeId, visibleNodeResults]);
 
   const activeNode = activeNodeResult
     ? lockedGraph.nodes.find((n) => n.node_id === activeNodeResult.node_id)
@@ -639,17 +663,21 @@ export function BacktestRoundTracePanel({
           </div>
         </div>
 
-        <label className="flex cursor-pointer items-center gap-2 text-2xs select-none">
-          <span className="text-muted-foreground">仅看交易/撤单动作轮次</span>
-          <Switch
-            size="sm"
-            aria-label="仅看交易/撤单动作轮次"
-            checked={onlyTradeActions}
-            onCheckedChange={(next) => {
-              setOnlyTradeActions(next);
-            }}
-          />
-        </label>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex cursor-pointer items-center gap-2 text-2xs select-none">
+            <span className="text-muted-foreground">仅看异常轮次</span>
+            <Switch size="sm" aria-label="仅看异常轮次" checked={onlyIssues} onCheckedChange={setOnlyIssues} />
+          </label>
+          <label className="flex cursor-pointer items-center gap-2 text-2xs select-none">
+            <span className="text-muted-foreground">仅看交易/撤单动作轮次</span>
+            <Switch
+              size="sm"
+              aria-label="仅看交易/撤单动作轮次"
+              checked={onlyTradeActions}
+              onCheckedChange={setOnlyTradeActions}
+            />
+          </label>
+        </div>
       </div>
 
       {runsQuery.error && (
@@ -673,7 +701,7 @@ export function BacktestRoundTracePanel({
         <div
           role="region"
           aria-label="运行轮次列表"
-          className="flex max-h-[320px] min-h-0 w-full flex-none flex-col border-b border-border-soft bg-inset/25 lg:h-full lg:max-h-none lg:w-[296px] lg:border-r lg:border-b-0"
+          className="flex max-h-[280px] min-h-0 w-full flex-none flex-col border-b border-border-soft bg-inset/25 lg:h-full lg:max-h-none lg:w-[252px] lg:border-r lg:border-b-0 xl:w-[268px]"
         >
           <div className="flex flex-none items-center justify-between gap-2 border-b border-border-soft bg-inset/40 px-3 py-1.5 text-2xs">
             <span className="font-medium text-muted-foreground">触发轮次</span>
@@ -698,8 +726,8 @@ export function BacktestRoundTracePanel({
                 icon={GitBranch}
                 title="当前筛选下无运行轮次"
                 description={
-                  onlyTradeActions
-                    ? "可关闭「仅看交易/撤单动作轮次」或放宽交易日与触发入口筛选"
+                  onlyIssues || onlyTradeActions
+                    ? "可关闭「仅看异常轮次」「仅看交易/撤单动作轮次」或放宽交易日与触发入口筛选"
                     : "回测任务完成后将按虚拟时间因果顺序记录每次触发轮次"
                 }
               />
@@ -761,6 +789,11 @@ export function BacktestRoundTracePanel({
                       {round.skip_count > 0 && (
                         <Badge tone="warn" className="font-mono tabular-nums">
                           跳过 {round.skip_count}
+                        </Badge>
+                      )}
+                      {(round.issue_node_count ?? 0) > 0 && (
+                        <Badge tone="fail" className="font-mono tabular-nums">
+                          异常节点 {round.issue_node_count}
                         </Badge>
                       )}
                       {round.watchlist_change_count > 0 && (
@@ -865,146 +898,203 @@ export function BacktestRoundTracePanel({
                     {runDetail.trace_detail_notice || DEFAULT_SUMMARY_ONLY_NOTICE}
                   </span>
                   <span className="ml-1.5 text-muted-foreground">
-                    —— 该无交易动作轮次未持久化普通逐股中间明细，锁定只读画布与下方节点列表完整展示各节点及出口计数摘要。
+                    —— 该无交易动作轮次未持久化普通逐股中间明细，只读画布与右侧节点列表展示各节点及出口计数摘要。
                   </span>
                 </Banner>
               )}
 
-              <div
-                aria-label="报告锁定只读画布"
-                className={cn(
-                  "relative w-full overflow-hidden border-b border-border-soft bg-inset",
-                  fullHeight
-                    ? "min-h-[280px] flex-[1.15]"
-                    : "h-[360px] flex-none xl:h-[380px]",
-                )}
-              >
-                <Canvas
-                  ref={canvasRef}
-                  fitKey={`${reportId}:${runDetail.run.run_id}:${runDetail.revision_id}`}
-                  graph={lockedGraph}
-                  kindName={kindName}
-                  summary={summaryOf}
-                  summaryLines={summaryLinesOf}
-                  formulas={lockedFormulas}
-                  editable={false}
-                  autoResolveCollisions
-                  selection={canvasSelection}
-                  overlay={canvasOverlay}
-                  highlight={pathHighlight}
-                  topLeftPanel={
-                    isDetailAvailable && (stockQuery || tracedSubject) ? (
-                      <ReplayStockTraceFloatingPanel
-                        graph={lockedGraph}
-                        kindName={kindName}
-                        units={lockedUnits}
-                        stockQuery={stockQuery}
-                        stockTrace={activeStockTrace}
-                        stockLoading={stockTraceQuery.isLoading}
-                        stockError={
-                          stockTraceQuery.error instanceof ApiError
-                            ? stockTraceQuery.error.problem.message
-                            : null
-                        }
-                        tracedSubject={tracedSubject}
-                        memberTrace={activeMemberTrace}
-                        onJumpNode={(nid, pid) => {
-                          setInspectorTab("nodes");
-                          setFocusedNodeId(nid);
-                          setFocusedPortId(pid);
-                          canvasRef.current?.focusNode(nid);
-                        }}
-                        onClearStockSearch={() => {
-                          setStockInput("");
-                          setStockQuery("");
-                        }}
-                        onClearMemberTrace={() => setTracedSubject(undefined)}
-                      />
-                    ) : undefined
-                  }
-                  onSelect={(next) => {
-                    if (next && "node" in next) {
-                      setFocusedNodeId(next.node);
-                      setFocusedPortId(next.portId);
+              <div className="flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden">
+                <div
+                  aria-label="报告锁定只读画布"
+                  className={cn(
+                    "relative min-w-0 flex-1 overflow-hidden border-b border-border-soft bg-inset lg:border-r lg:border-b-0",
+                    fullHeight ? "min-h-[260px] lg:min-h-0" : "h-[360px] flex-none lg:h-auto",
+                  )}
+                >
+                  <Canvas
+                    ref={canvasRef}
+                    fitKey={`${reportId}:${runDetail.run.run_id}:${runDetail.revision_id}`}
+                    graph={lockedGraph}
+                    kindName={kindName}
+                    summary={summaryOf}
+                    summaryLines={summaryLinesOf}
+                    formulas={lockedFormulas}
+                    editable={false}
+                    autoResolveCollisions
+                    selection={canvasSelection}
+                    overlay={canvasOverlay}
+                    highlight={pathHighlight}
+                    topLeftPanel={
+                      isDetailAvailable && (stockQuery || tracedSubject) ? (
+                        <ReplayStockTraceFloatingPanel
+                          graph={lockedGraph}
+                          kindName={kindName}
+                          units={lockedUnits}
+                          stockQuery={stockQuery}
+                          stockTrace={activeStockTrace}
+                          stockLoading={stockTraceQuery.isLoading}
+                          stockError={
+                            stockTraceQuery.error instanceof ApiError
+                              ? stockTraceQuery.error.problem.message
+                              : null
+                          }
+                          tracedSubject={tracedSubject}
+                          memberTrace={activeMemberTrace}
+                          onJumpNode={(nid, pid) => {
+                            setInspectorTab("nodes");
+                            if (onlyIssueNodes && !issueNodeResults.some((r) => r.node_id === nid)) {
+                              setOnlyIssueNodes(false);
+                            }
+                            setFocusedNodeId(nid);
+                            setFocusedPortId(pid);
+                            canvasRef.current?.focusNode(nid);
+                          }}
+                          onClearStockSearch={() => {
+                            setStockInput("");
+                            setStockQuery("");
+                          }}
+                          onClearMemberTrace={() => setTracedSubject(undefined)}
+                        />
+                      ) : undefined
                     }
-                  }}
-                />
-              </div>
-
-              <div
-                className={cn(
-                  "flex min-h-0 flex-col",
-                  fullHeight ? "min-h-[220px] flex-[0.85]" : "h-[320px] flex-1 lg:h-auto",
-                )}
-              >
-                <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/40 px-3.5 py-1.5">
-                  <Tabs
-                    value={inspectorTab}
-                    onValueChange={(v) => setInspectorTab(v as "nodes" | "round-actions")}
-                  >
-                    <TabsList aria-label="轮次明细视图切换" className="h-7 p-0.5">
-                      <TabsTrigger value="nodes" className="h-6 px-2.5 py-0 text-2xs">
-                        本轮节点追溯 ({runDetail.node_results.length})
-                      </TabsTrigger>
-                      <TabsTrigger value="round-actions" className="h-6 px-2.5 py-0 text-2xs">
-                        本轮动作与跳过 ({roundActionCount})
-                      </TabsTrigger>
-                    </TabsList>
-                  </Tabs>
+                    onSelect={(next) => {
+                      if (next && "node" in next) {
+                        setInspectorTab("nodes");
+                        if (onlyIssueNodes && !issueNodeResults.some((r) => r.node_id === next.node)) {
+                          setOnlyIssueNodes(false);
+                        }
+                        setFocusedNodeId(next.node);
+                        setFocusedPortId(next.portId);
+                      }
+                    }}
+                  />
                 </div>
 
-                <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-2.5 text-xs">
+                <div className="flex min-h-[300px] w-full flex-col bg-card lg:h-full lg:min-h-0 lg:w-[416px] lg:flex-none xl:w-[468px] 2xl:w-[536px]">
+                  <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/40 px-3 py-1.5">
+                    <Tabs
+                      value={inspectorTab}
+                      onValueChange={(v) => setInspectorTab(v as "nodes" | "round-actions")}
+                    >
+                      <TabsList aria-label="轮次明细视图切换" className="h-7 p-0.5">
+                        <TabsTrigger value="nodes" className="h-6 px-2.5 py-0 text-2xs">
+                          本轮节点追溯 ({runDetail.node_results.length})
+                        </TabsTrigger>
+                        <TabsTrigger value="round-actions" className="h-6 px-2.5 py-0 text-2xs">
+                          本轮动作与跳过 ({roundActionCount})
+                        </TabsTrigger>
+                      </TabsList>
+                    </Tabs>
+
+                    {inspectorTab === "nodes" && (
+                      <label className="flex cursor-pointer items-center gap-1.5 text-2xs select-none">
+                        <span
+                          className={cn(
+                            issueNodeResults.length > 0 ? "text-foreground" : "text-muted-foreground",
+                          )}
+                        >
+                          仅看异常节点
+                          {issueNodeResults.length > 0 && (
+                            <span className="ml-1 font-mono text-fail-fg tabular-nums">
+                              ({issueNodeResults.length})
+                            </span>
+                          )}
+                        </span>
+                        <Switch
+                          size="sm"
+                          aria-label="仅看异常节点"
+                          checked={onlyIssueNodes}
+                          onCheckedChange={setOnlyIssueNodes}
+                        />
+                      </label>
+                    )}
+                  </div>
+
                   {inspectorTab === "nodes" && (
                     runDetail.node_results.length === 0 ? (
-                      <p className="py-4 text-2xs text-faint">当前轮次暂无节点执行结果。</p>
+                      <p className="px-3.5 py-4 text-2xs text-faint">当前轮次暂无节点执行结果。</p>
                     ) : (
-                      <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-                        <div className="divide-y divide-border-soft/80 overflow-hidden rounded-lg border border-border-soft bg-inset/40 lg:col-span-5">
-                          {runDetail.node_results.map((nr) => {
-                            const nodeObj = lockedGraph.nodes.find((n) => n.node_id === nr.node_id);
-                            const known = nr.status === "succeeded" || nr.status === "partial";
-                            const isSelected = nr.node_id === activeNodeResult?.node_id;
-                            return (
+                      <div className="flex min-h-0 flex-1 flex-col text-xs">
+                        <div
+                          aria-label="本轮节点列表"
+                          className="max-h-[34%] flex-none divide-y divide-border-soft/75 overflow-y-auto border-b border-border-soft bg-inset/25"
+                        >
+                          {visibleNodeResults.length === 0 ? (
+                            <div className="flex items-center justify-between gap-2 px-3 py-2.5 text-2xs text-muted-foreground">
+                              <span>本轮无异常或跳过节点</span>
                               <button
-                                key={nr.result_id}
                                 type="button"
-                                onClick={() => {
-                                  setFocusedNodeId(nr.node_id);
-                                  setFocusedPortId(undefined);
-                                  canvasRef.current?.focusNode(nr.node_id);
-                                }}
-                                className={cn(
-                                  "flex w-full cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5 text-left transition-colors",
-                                  isSelected
-                                    ? "bg-card font-medium text-foreground shadow-control"
-                                    : "hover:bg-card/65",
-                                )}
+                                className="cursor-pointer font-medium text-primary hover:underline"
+                                onClick={() => setOnlyIssueNodes(false)}
                               >
-                                <span className="truncate font-medium text-foreground">
-                                  {displayNodeName(nodeObj, nr.node_id)}
-                                </span>
-                                <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
-                                  入 {nr.input_total} · 出 {known ? nr.total : "—"} · 跳{" "}
-                                  {nr.skipped_total}
-                                </span>
+                                显示全部节点
                               </button>
-                            );
-                          })}
+                            </div>
+                          ) : (
+                            visibleNodeResults.map((nr) => {
+                              const nodeObj = lockedGraph.nodes.find((n) => n.node_id === nr.node_id);
+                              const known = nr.status === "succeeded" || nr.status === "partial";
+                              const isSelected = nr.node_id === activeNodeResult?.node_id;
+                              const abnormal = isIssueNode(nr);
+                              const [statusLabel, statusTone] = RESULT_STATUS[nr.status] ?? [
+                                nr.status,
+                                "mute" as Tone,
+                              ];
+                              return (
+                                <button
+                                  key={nr.result_id}
+                                  type="button"
+                                  onClick={() => {
+                                    setFocusedNodeId(nr.node_id);
+                                    setFocusedPortId(undefined);
+                                    canvasRef.current?.focusNode(nr.node_id);
+                                  }}
+                                  className={cn(
+                                    "flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-left transition-colors",
+                                    isSelected
+                                      ? "bg-card font-medium text-foreground shadow-control"
+                                      : "hover:bg-card/65",
+                                  )}
+                                >
+                                  <span className="flex min-w-0 items-center gap-1.5">
+                                    <span className="truncate font-medium text-foreground">
+                                      {displayNodeName(nodeObj, nr.node_id)}
+                                    </span>
+                                    {abnormal && (
+                                      <Badge
+                                        tone={nr.status === "succeeded" ? "warn" : statusTone}
+                                        className="shrink-0"
+                                      >
+                                        {nr.status === "succeeded" ? "有跳过" : statusLabel}
+                                      </Badge>
+                                    )}
+                                  </span>
+                                  <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
+                                    入 {nr.input_total} · 出 {known ? nr.total : "—"} · 跳{" "}
+                                    {nr.skipped_total}
+                                  </span>
+                                </button>
+                              );
+                            })
+                          )}
                         </div>
 
                         <div
                           role="region"
                           aria-label="节点出口成员明细"
-                          className="flex flex-col gap-2 lg:col-span-7"
+                          className="flex min-h-0 flex-1 flex-col"
                         >
                           {activeNodeResult?.problem && (
-                            <p className="text-2xs text-fail-fg">
+                            <p className="flex-none border-b border-fail-border/60 bg-fail-surface/40 px-3 py-1.5 text-2xs text-fail-fg">
                               {activeNodeResult.problem.message}
-                              {activeNodeResult.problem.field && <> · 字段 {issueField(activeNodeResult.problem.field)}</>}
+                              {activeNodeResult.problem.field && (
+                                <> · 字段 {issueField(activeNodeResult.problem.field)}</>
+                              )}
                             </p>
                           )}
+
                           {activeNodeResult && !isDetailAvailable && (
-                            <div className="space-y-2">
+                            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <span className="text-2xs font-medium text-foreground">
                                   {displayNodeName(activeNode, activeNodeResult.node_id)} · 出口计数摘要
@@ -1078,8 +1168,8 @@ export function BacktestRoundTracePanel({
 
                           {activeNodeResult && isDetailAvailable && (
                             <>
-                              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                                <div className="flex flex-wrap items-center gap-1">
+                              <div className="flex flex-none flex-wrap items-center justify-between gap-1.5 border-b border-border-soft bg-inset/35 px-3 py-1.5">
+                                <div className="flex min-w-0 flex-wrap items-center gap-1">
                                   {activeNodeResult.ports.length > 1 ? (
                                     activeNodeResult.ports.map((p) => (
                                       <button
@@ -1090,7 +1180,7 @@ export function BacktestRoundTracePanel({
                                           setMemberKind("members");
                                         }}
                                         className={cn(
-                                          "rounded-md border px-2 py-0.5 text-2xs transition-colors",
+                                          "cursor-pointer rounded-md border px-2 py-0.5 text-2xs transition-colors",
                                           p.port_id === resolvedPortId
                                             ? "border-border bg-card font-medium text-foreground shadow-control"
                                             : "border-border-soft bg-inset/50 text-muted-foreground hover:text-foreground",
@@ -1101,13 +1191,13 @@ export function BacktestRoundTracePanel({
                                       </button>
                                     ))
                                   ) : (
-                                    <span className="text-2xs font-medium text-foreground">
+                                    <span className="truncate text-2xs font-medium text-foreground">
                                       {displayNodeName(activeNode, activeNodeResult.node_id)} · 出口明细
                                     </span>
                                   )}
                                 </div>
 
-                                <div className="flex flex-wrap items-center gap-1.5">
+                                <div className="flex flex-none items-center gap-1.5">
                                   <SortOrderToggle
                                     size="xs"
                                     order={memberOrder}
@@ -1120,7 +1210,7 @@ export function BacktestRoundTracePanel({
                                       type="button"
                                       onClick={() => setMemberKind("members")}
                                       className={cn(
-                                        "rounded px-2 py-0.5 text-2xs transition-colors",
+                                        "cursor-pointer rounded px-2 py-0.5 text-2xs transition-colors",
                                         memberKind === "members"
                                           ? "bg-card font-medium text-foreground shadow-control"
                                           : "text-muted-foreground hover:text-foreground",
@@ -1133,7 +1223,7 @@ export function BacktestRoundTracePanel({
                                       type="button"
                                       onClick={() => setMemberKind("skipped-members")}
                                       className={cn(
-                                        "rounded px-2 py-0.5 text-2xs transition-colors",
+                                        "cursor-pointer rounded px-2 py-0.5 text-2xs transition-colors",
                                         memberKind === "skipped-members"
                                           ? "bg-card font-medium text-foreground shadow-control"
                                           : "text-muted-foreground hover:text-foreground",
@@ -1148,158 +1238,163 @@ export function BacktestRoundTracePanel({
                                 </div>
                               </div>
 
-                              {(activeNodeResult.position_limit_actions?.length ?? 0) > 0 && (
-                                <PositionLimitActionsList
-                                  title="单元总仓位上限变更"
-                                  actions={activeNodeResult.position_limit_actions}
-                                  unitNameOf={unitNameOf}
-                                />
-                              )}
+                              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-2">
+                                {(activeNodeResult.position_limit_actions?.length ?? 0) > 0 && (
+                                  <PositionLimitActionsList
+                                    title="单元总仓位上限变更"
+                                    actions={activeNodeResult.position_limit_actions}
+                                    unitNameOf={unitNameOf}
+                                  />
+                                )}
 
-                              {portMembersQuery.isError ? (
-                                <ErrorBanner error={portMembersQuery.error} />
-                              ) : portMembersQuery.isLoading ? (
-                                <Skeleton className="h-20 w-full rounded-lg" />
-                              ) : (portMembersQuery.data?.items.length ?? 0) === 0 ? (
-                                <p className="rounded-lg bg-inset/45 px-3 py-3 text-2xs text-faint">
-                                  当前节点出口无{memberKind === "members" ? "交付" : "跳过"}成员记录。
-                                </p>
-                              ) : (
-                                <ul className="divide-y divide-border-soft/80 overflow-hidden rounded-lg border border-border-soft bg-inset/30">
-                                  {portMembersQuery.data!.items.map((m: Member, idx: number) => {
-                                    const s = subjectParts(m.subject);
-                                    const computedFields = m.computed_fields ?? [];
+                                {portMembersQuery.isError ? (
+                                  <ErrorBanner error={portMembersQuery.error} />
+                                ) : portMembersQuery.isLoading ? (
+                                  <Skeleton className="h-20 w-full rounded-lg" />
+                                ) : (portMembersQuery.data?.items.length ?? 0) === 0 ? (
+                                  <p className="rounded-lg bg-inset/45 px-3 py-3 text-2xs text-faint">
+                                    当前节点出口无{memberKind === "members" ? "交付" : "跳过"}成员记录。
+                                  </p>
+                                ) : (
+                                  <ul className="divide-y divide-border-soft/80 overflow-hidden rounded-lg border border-border-soft bg-inset/30">
+                                    {portMembersQuery.data!.items.map((m: Member, idx: number) => {
+                                      const s = subjectParts(m.subject);
+                                      const computedFields = m.computed_fields ?? [];
 
-                                    return (
-                                      <li
-                                        key={idx}
-                                        className="flex flex-col gap-1 px-2.5 py-2 text-2xs"
-                                      >
-                                        <div className="flex flex-wrap items-center justify-between gap-2">
-                                          <div className="flex min-w-0 items-center gap-1.5">
-                                            <span className="font-medium text-foreground">
-                                              {s.name || s.code}
-                                            </span>
-                                            {s.name && (
-                                              <span className="font-mono text-muted-foreground">
-                                                {s.code}
+                                      return (
+                                        <li
+                                          key={idx}
+                                          className="flex flex-col gap-1 px-2.5 py-2 text-2xs"
+                                        >
+                                          <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div className="flex min-w-0 items-center gap-1.5">
+                                              <span className="font-medium text-foreground">
+                                                {s.name || s.code}
                                               </span>
-                                            )}
-                                            {m.rank != null && (
-                                              <Badge tone="ok" className="font-mono tabular-nums">
-                                                第 {m.rank} 名
-                                              </Badge>
-                                            )}
-                                            {m.score != null && (
-                                              <span className="font-mono text-muted-foreground tabular-nums">
-                                                分 {roundDecimal(String(m.score), 2)}
-                                              </span>
-                                            )}
+                                              {s.name && (
+                                                <span className="font-mono text-muted-foreground">
+                                                  {s.code}
+                                                </span>
+                                              )}
+                                              {m.rank != null && (
+                                                <Badge tone="ok" className="font-mono tabular-nums">
+                                                  第 {m.rank} 名
+                                                </Badge>
+                                              )}
+                                              {m.score != null && (
+                                                <span className="font-mono text-muted-foreground tabular-nums">
+                                                  分 {roundDecimal(String(m.score), 2)}
+                                                </span>
+                                              )}
+                                            </div>
+
+                                            <Button
+                                              type="button"
+                                              size="sm"
+                                              variant="ghost"
+                                              className="h-5 px-1.5 text-[10.5px]"
+                                              onClick={() => {
+                                                setStockInput("");
+                                                setStockQuery("");
+                                                setTracedSubject(m.subject);
+                                              }}
+                                            >
+                                              <Route className="size-3" />
+                                              路径高亮
+                                            </Button>
                                           </div>
 
-                                          <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="ghost"
-                                            className="h-5 px-1.5 text-[10.5px]"
-                                            onClick={() => {
-                                              setStockInput("");
-                                              setStockQuery("");
-                                              setTracedSubject(m.subject);
-                                            }}
-                                          >
-                                            <Route className="size-3" />
-                                            路径高亮
-                                          </Button>
-                                        </div>
-
-                                        {computedFields.length > 0 && (
-                                          <div className="flex flex-wrap gap-1">
-                                            {computedFields.map((cf) => (
-                                              <span
-                                                key={`${cf.source_node_id}:${cf.name}`}
-                                                className={cn(
-                                                  "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums",
-                                                  cf.value == null
-                                                    ? "bg-warn-surface text-warn-fg"
-                                                    : "bg-card text-body ring-1 ring-border-soft",
-                                                )}
-                                              >
-                                                <span className="font-sans text-muted-foreground">
-                                                  {cf.name}
-                                                </span>
-                                                <span>
-                                                  {cf.value == null
-                                                    ? "不可计算"
-                                                    : formatValueWithUnit(cf.value, cf.unit)}
-                                                </span>
-                                              </span>
-                                            ))}
-                                          </div>
-                                        )}
-
-                                        {m.evaluations.length > 0 && (
-                                          <div className="flex flex-wrap items-center gap-1">
-                                            {m.evaluations.map((ev) => {
-                                              const ruleTitle = portDisplayLabel(
-                                                activeNode,
-                                                ev.port_id,
-                                              );
-                                              const statusText =
-                                                ev.hold_reason ||
-                                                (RULE_EVAL_STATUS_LABEL[ev.status] ?? ev.status);
-                                              const measurements = collectLeafMeasurements(
-                                                ev.condition,
-                                              );
-                                              const isWarn =
-                                                ev.status === "not_computable" ||
-                                                (ev.status === "matched" && ev.passed === false);
-                                              return (
+                                          {computedFields.length > 0 && (
+                                            <div className="flex flex-wrap gap-1">
+                                              {computedFields.map((cf) => (
                                                 <span
-                                                  key={ev.port_id}
+                                                  key={`${cf.source_node_id}:${cf.name}`}
                                                   className={cn(
-                                                    "inline-flex flex-wrap items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px]",
-                                                    isWarn
+                                                    "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums",
+                                                    cf.value == null
                                                       ? "bg-warn-surface text-warn-fg"
-                                                      : ev.status === "matched"
-                                                        ? "bg-card font-medium text-foreground ring-1 ring-border-soft"
-                                                        : "bg-inset text-faint",
+                                                      : "bg-card text-body ring-1 ring-border-soft",
                                                   )}
                                                 >
-                                                  <span>
-                                                    {ruleTitle} · {statusText}
+                                                  <span className="font-sans text-muted-foreground">
+                                                    {cf.name}
                                                   </span>
-                                                  {measurements.length > 0 && (
-                                                    <span className="font-mono text-muted-foreground tabular-nums">
-                                                      （{measurements.join("；")}）
-                                                    </span>
-                                                  )}
+                                                  <span>
+                                                    {cf.value == null
+                                                      ? "不可计算"
+                                                      : formatValueWithUnit(cf.value, cf.unit)}
+                                                  </span>
                                                 </span>
-                                              );
-                                            })}
-                                            {m.stop_reason && ROUTE_STOP_REASON[m.stop_reason] && (
-                                              <span className="text-[10.5px] text-faint">
-                                                （{ROUTE_STOP_REASON[m.stop_reason]}）
-                                              </span>
-                                            )}
-                                          </div>
-                                        )}
+                                              ))}
+                                            </div>
+                                          )}
 
-                                        {m.problem?.message && (
-                                          <p className="text-[10.5px] text-warn-fg">
-                                            {m.problem.message}
-                                            {m.problem.field && <> · 字段 {issueField(m.problem.field)}</>}
-                                          </p>
-                                        )}
-                                      </li>
-                                    );
-                                  })}
-                                </ul>
-                              )}
+                                          {m.evaluations.length > 0 && (
+                                            <div className="flex flex-wrap items-center gap-1">
+                                              {m.evaluations.map((ev) => {
+                                                const ruleTitle = portDisplayLabel(
+                                                  activeNode,
+                                                  ev.port_id,
+                                                );
+                                                const statusText =
+                                                  ev.hold_reason ||
+                                                  (RULE_EVAL_STATUS_LABEL[ev.status] ?? ev.status);
+                                                const measurements = collectLeafMeasurements(
+                                                  ev.condition,
+                                                );
+                                                const isWarn =
+                                                  ev.status === "not_computable" ||
+                                                  (ev.status === "matched" && ev.passed === false);
+                                                return (
+                                                  <span
+                                                    key={ev.port_id}
+                                                    className={cn(
+                                                      "inline-flex flex-wrap items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px]",
+                                                      isWarn
+                                                        ? "bg-warn-surface text-warn-fg"
+                                                        : ev.status === "matched"
+                                                          ? "bg-card font-medium text-foreground ring-1 ring-border-soft"
+                                                          : "bg-inset text-faint",
+                                                    )}
+                                                  >
+                                                    <span>
+                                                      {ruleTitle} · {statusText}
+                                                    </span>
+                                                    {measurements.length > 0 && (
+                                                      <span className="font-mono text-muted-foreground tabular-nums">
+                                                        （{measurements.join("；")}）
+                                                      </span>
+                                                    )}
+                                                  </span>
+                                                );
+                                              })}
+                                              {m.stop_reason && ROUTE_STOP_REASON[m.stop_reason] && (
+                                                <span className="text-[10.5px] text-faint">
+                                                  （{ROUTE_STOP_REASON[m.stop_reason]}）
+                                                </span>
+                                              )}
+                                            </div>
+                                          )}
+
+                                          {m.problem?.message && (
+                                            <p className="text-[10.5px] text-warn-fg">
+                                              {m.problem.message}
+                                              {m.problem.field && (
+                                                <> · 字段 {issueField(m.problem.field)}</>
+                                              )}
+                                            </p>
+                                          )}
+                                        </li>
+                                      );
+                                    })}
+                                  </ul>
+                                )}
+                              </div>
+
                               {resolvedMemberTotal !== undefined && (
                                 <PaginationBar
                                   density="compact"
-                                  className="rounded-lg border border-border-soft"
+                                  className="flex-none border-t border-border-soft"
                                   page={memberPagination.page}
                                   pageSize={memberPagination.pageSize}
                                   total={resolvedMemberTotal}
@@ -1318,7 +1413,8 @@ export function BacktestRoundTracePanel({
                   )}
 
                   {inspectorTab === "round-actions" && (
-                    <div className="flex flex-col gap-2.5">
+                    <div className="min-h-0 flex-1 overflow-y-auto p-3 text-xs">
+                      <div className="flex flex-col gap-2">
                       {roundPositionLimitActions.length > 0 && (
                         <PositionLimitActionsList
                           title="单元总仓位上限变更"
@@ -1441,6 +1537,7 @@ export function BacktestRoundTracePanel({
                           本轮未产生交易计划、规划跳过、撤单、仓位上限调整或股票池变更。
                         </p>
                       )}
+                      </div>
                     </div>
                   )}
                 </div>

@@ -19,6 +19,7 @@ from uuid import uuid4
 from tradedag_sdk.types import BEIJING, Clock, Problem, Rejected, Security, Side, Subject
 
 from tradedag.advice import AdviceRouter, AdviceService
+from tradedag.backtest._diagnostics import issue_node_count
 from tradedag.backtest._sql import (
     BacktestReportSortKey,
     BacktestStore,
@@ -770,6 +771,7 @@ class BacktestService:
                 has_trade_action=s.has_trade_action,
                 trace_detail_state=detail_state,
                 problem=s.problem,
+                issue_node_count=issue_node_count(trace.node_results),
             )
             by_entry[s.workflow_id, s.entry_id].append(round_summary)
             payload = StoredRoundPayload(
@@ -1420,6 +1422,7 @@ class BacktestService:
         workflow_id: str | None = None,
         entry_id: str | None = None,
         has_trade_action: bool | None = None,
+        has_issue: bool | None = None,
         order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
@@ -1435,6 +1438,7 @@ class BacktestService:
             workflow_id=workflow_id,
             entry_id=entry_id,
             has_trade_action=has_trade_action,
+            has_issue=has_issue,
             order=order,
             offset=offset,
             limit=limit,

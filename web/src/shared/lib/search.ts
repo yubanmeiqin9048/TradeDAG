@@ -46,8 +46,7 @@ export type BacktestReportTab =
   | "capital"
   | "dividends"
   | "trace"
-  | "diagnostics"
-  | "execution";
+  | "diagnostics";
 export type BacktestCompareTab = "performance" | "config" | "fills";
 export type BacktestOrderStatusFilter = "filled" | "remainder_cancelled" | "rejected" | "open" | "not_sent" | "unknown";
 
@@ -88,13 +87,13 @@ const REPORT_TABS = [
   "dividends",
   "trace",
   "diagnostics",
-  "execution",
 ] as const;
 
-/** 旧链接中的回撤视图并入「回撤与波动」，分期视图并入「日历与分期」。 */
+/** 旧链接中的回撤视图并入「回撤与波动」，分期视图并入「日历与分期」，执行统计并入「异常与执行」。 */
 const LEGACY_REPORT_TABS: Record<string, BacktestReportTab> = {
   periods: "calendar",
   drawdown: "risk",
+  execution: "diagnostics",
 };
 
 function reportTab(value: unknown): BacktestReportTab | undefined {

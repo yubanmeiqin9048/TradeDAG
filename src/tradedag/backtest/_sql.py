@@ -45,6 +45,13 @@ _BUSY_TIMEOUT_MS = 5000
 _RATE_QUANT = Decimal("0.0001")
 
 _SQL_SORT_DIR: dict[SortOrder, Literal["ASC", "DESC"]] = {"asc": "ASC", "desc": "DESC"}
+# 异常轮次：执行未成功、带主原因、有规划跳过或存在异常节点。旧报告摘要缺少节点计数时按 0 处理。
+_ROUND_ISSUE_SQL = (
+    "json_extract(summary_json, '$.status') != 'succeeded'"
+    " OR json_extract(summary_json, '$.problem') IS NOT NULL"
+    " OR json_extract(summary_json, '$.skip_count') > 0"
+    " OR COALESCE(json_extract(summary_json, '$.issue_node_count'), 0) > 0"
+)
 _BACKTEST_NUMERIC_SORT_COLS: dict[str, str] = {
     "total_return": "total_return",
     "cagr": "cagr",
@@ -1477,6 +1484,7 @@ class BacktestStore:
         workflow_id: str | None = None,
         entry_id: str | None = None,
         has_trade_action: bool | None = None,
+        has_issue: bool | None = None,
         order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
@@ -1499,6 +1507,8 @@ class BacktestStore:
         if has_trade_action is not None:
             clauses.append("has_trade_action = ?")
             params.append(1 if has_trade_action else 0)
+        if has_issue is not None:
+            clauses.append(f"({_ROUND_ISSUE_SQL})" if has_issue else f"NOT ({_ROUND_ISSUE_SQL})")
         where_sql = " AND ".join(clauses)
         direction = _SQL_SORT_DIR[order]
         with self._lock:
