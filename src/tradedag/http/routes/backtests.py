@@ -44,6 +44,7 @@ from tradedag.http.forms import (
     UpdateBacktestReportRequest,
 )
 from tradedag.kernel.types import Page, SortOrder
+from tradedag.trading.models import OrderTermination
 from tradedag.workflow.models import Member, MemberTrace, PortResult, RunStockTrace
 
 type Offset = Annotated[int, Query(ge=0)]
@@ -218,6 +219,7 @@ def list_backtest_orders(
     end_date: date | None = None,
     symbol: str | None = None,
     side: Side | None = None,
+    termination: OrderTermination | None = None,
     order: SortOrder = "asc",
     offset: Offset = 0,
     limit: Limit = 50,
@@ -233,6 +235,7 @@ def list_backtest_orders(
         end_date=end_date,
         symbol=symbol,
         side=side,
+        termination=termination,
         order=order,
         offset=offset,
         limit=limit,

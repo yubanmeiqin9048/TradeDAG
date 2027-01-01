@@ -1,12 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { backtestAttributionQueryOptions } from "@/shared/api/queries";
 import type { BacktestReportDetail, BacktestScopePerformance } from "@/shared/api/resources";
 import {
   CalendarHeatmapPanel,
   DistributionPanel,
-  ExecutionFunnelPanel,
   OrderStatsPanel,
 } from "@/shared/components/analytics-panels";
 import { SecurityLabel } from "@/shared/components/security-label";
@@ -20,8 +19,11 @@ import {
   unsignedRatioPercent,
   yuan,
 } from "@/shared/lib/format";
+import type { BacktestAnalyticsSubTab } from "@/shared/lib/search";
 import { ErrorBanner } from "@/shared/ui/banner";
-import { Card } from "@/shared/ui/card";
+import { Button } from "@/shared/ui/button";
+import { Card, CardHeader } from "@/shared/ui/card";
+import { Input } from "@/shared/ui/input";
 import { PaginationBar, paginateItems, usePagination } from "@/shared/ui/pagination";
 import {
   DataTable,
@@ -32,13 +34,21 @@ import {
   DataTableRow,
 } from "@/shared/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
+
+import { BacktestPositionChart, BacktestRollingChart } from "./charts";
 import type { LedgerFilter } from "./ledgers";
 
-interface AnalysisProps {
+export interface AnalysisProps {
   detail: BacktestReportDetail;
   scope: BacktestScopePerformance;
+  activeSub: BacktestAnalyticsSubTab;
+  onSubChange: (next: BacktestAnalyticsSubTab) => void;
+  period?: Period;
+  onPeriodChange: (next: Period | undefined) => void;
   selectedDate: string | null;
   onSelectDay: (date: string, tab?: "positions" | "fills") => void;
+  onOpenDayTrace: (date: string) => void;
   onLedger: (filter: LedgerFilter, unit?: string) => void;
 }
 
@@ -65,17 +75,28 @@ function Rows<T>({
   data,
   cells,
   empty = "暂无记录",
+  aside,
+  framed = false,
 }: {
   title: string;
   columns: string[];
   data: readonly T[];
   cells: (row: T) => ReactNode[];
   empty?: string;
+  aside?: ReactNode;
+  framed?: boolean;
 }) {
   const page = usePagination({ initialPageSize: 10, scopeKey: title, resetDeps: [data.length] });
-  return (
-    <section className="border-t border-border-soft">
-      <h4 className="px-5 py-3 text-xs font-semibold">{title}</h4>
+  const body = (
+    <>
+      {framed ? (
+        <CardHeader title={title} aside={aside} />
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3">
+          <h4 className="text-xs font-semibold text-foreground">{title}</h4>
+          {aside}
+        </div>
+      )}
       {data.length === 0 ? (
         <p className={note}>{empty}</p>
       ) : (
@@ -111,8 +132,13 @@ function Rows<T>({
           density="compact"
         />
       )}
-    </section>
+    </>
   );
+
+  if (framed) {
+    return <Card className="overflow-hidden">{body}</Card>;
+  }
+  return <section className="border-t border-border-soft">{body}</section>;
 }
 
 function money(pnl: string | undefined | null) {
@@ -132,7 +158,9 @@ function RiskPanel({
 }) {
   const { risk } = scope;
   const worstMonth = risk.worst_month;
-  const [annual, setAnnual] = useState(false);
+  const [granularity, setGranularity] = useState<"month" | "year">("month");
+  const annual = granularity === "year";
+
   return (
     <>
       <Summary
@@ -142,8 +170,11 @@ function RiskPanel({
             "最差单日",
             risk.worst_day_date ? (
               <button
+                type="button"
                 className={link}
-                onClick={() => onPeriod({ start_date: risk.worst_day_date!, end_date: risk.worst_day_date! })}
+                onClick={() =>
+                  onPeriod({ start_date: risk.worst_day_date!, end_date: risk.worst_day_date! })
+                }
               >
                 {risk.worst_day_date} ↗
               </button>
@@ -156,20 +187,18 @@ function RiskPanel({
           [
             "完整月份胜率",
             risk.complete_months > 0
-              ? unsignedRatioPercent(risk.monthly_win_rate) +
-                "（" +
-                risk.positive_months +
-                "/" +
-                risk.complete_months +
-                "）"
+              ? `${unsignedRatioPercent(risk.monthly_win_rate)}（${risk.positive_months}/${risk.complete_months}）`
               : "暂无完整月份",
           ],
           [
             "最差完整月",
             worstMonth ? (
               <button
+                type="button"
                 className={link}
-                onClick={() => onPeriod({ start_date: worstMonth.start_date, end_date: worstMonth.end_date })}
+                onClick={() =>
+                  onPeriod({ start_date: worstMonth.start_date, end_date: worstMonth.end_date })
+                }
               >
                 {worstMonth.start_date.slice(0, 7)} {percent(worstMonth.return_rate)} ↗
               </button>
@@ -179,20 +208,25 @@ function RiskPanel({
           ],
         ]}
       />
-      <div className="flex gap-3 px-5 pb-3 text-xs">
-        {[false, true].map((year) => (
-          <button
-            key={String(year)}
-            aria-pressed={annual === year}
-            className="cursor-pointer text-muted-foreground aria-pressed:font-semibold aria-pressed:text-primary"
-            onClick={() => setAnnual(year)}
-          >
-            {year ? "按年" : "按月"}
-          </button>
-        ))}
-      </div>
       <Rows
         title={annual ? "年度收益" : "月度收益"}
+        aside={
+          <ToggleGroup
+            value={[granularity]}
+            onValueChange={(vals) => {
+              const next = vals[0] as "month" | "year" | undefined;
+              if (next) setGranularity(next);
+            }}
+            aria-label="分期收益粒度切换"
+          >
+            <ToggleGroupItem value="month" className="h-6 px-2.5 text-2xs">
+              按月
+            </ToggleGroupItem>
+            <ToggleGroupItem value="year" className="h-6 px-2.5 text-2xs">
+              按年
+            </ToggleGroupItem>
+          </ToggleGroup>
+        }
         columns={[
           "期间 · 查贡献",
           "实际区间",
@@ -206,6 +240,7 @@ function RiskPanel({
         data={[...(annual ? risk.yearly_returns : risk.monthly_returns)].reverse()}
         cells={(p) => [
           <button
+            type="button"
             className={link}
             onClick={() => onPeriod({ start_date: p.start_date, end_date: p.end_date })}
           >
@@ -234,6 +269,7 @@ function RiskPanel({
           maxDrawdownPercent(d.depth),
           yuan(d.loss_amount),
           <button
+            type="button"
             className={link}
             onClick={() => onPeriod({ start_date: d.start_date, end_date: d.trough_date })}
           >
@@ -241,6 +277,7 @@ function RiskPanel({
           </button>,
         ]}
       />
+      <BacktestRollingChart data={risk.rolling} />
       <Rows
         title="滚动 60 个交易日"
         columns={["窗口末日", "累计收益率", "年化波动率"]}
@@ -254,10 +291,11 @@ function RiskPanel({
 
 function CapitalPanel({ scope, onSelectDay, selectedDate }: AnalysisProps) {
   const { analysis, equity_curve: curve } = scope;
-  const [view, setView] = useState("position");
+  const [view, setView] = useState<"position" | "cash">("position");
   const dates = [...curve].reverse();
   const day = (date: string) => (
     <button
+      type="button"
       className={link}
       aria-pressed={selectedDate === date}
       onClick={() => onSelectDay(date, view === "position" ? "positions" : "fills")}
@@ -271,26 +309,36 @@ function CapitalPanel({ scope, onSelectDay, selectedDate }: AnalysisProps) {
         items={[
           ["平均仓位", unsignedRatioPercent(analysis.average_position)],
           ["最高仓位", unsignedRatioPercent(analysis.maximum_position)],
-          ["收盘空仓", analysis.cash_days + " 日"],
+          ["收盘空仓", `${analysis.cash_days} 日`],
           ["期末异常估值占总资产", unsignedRatioPercent(analysis.unsettled_ratio)],
-          ["现金核对差异", curve.filter((p) => Number(p.cash_flow.difference) !== 0).length + " 日"],
+          ["现金核对差异", `${curve.filter((p) => Number(p.cash_flow.difference) !== 0).length} 日`],
         ]}
       />
-      <div className="flex gap-4 px-5 pb-3 text-xs">
-        <button
-          className="cursor-pointer text-muted-foreground aria-pressed:font-semibold aria-pressed:text-primary"
-          aria-pressed={view === "position"}
-          onClick={() => setView("position")}
+      <div className="border-t border-border-soft">
+        <BacktestPositionChart
+          data={curve}
+          wide
+          selectedDate={selectedDate}
+          onSelectDate={(date) => onSelectDay(date, view === "position" ? "positions" : "fills")}
+        />
+      </div>
+      <div className="flex items-center justify-between border-t border-border-soft bg-inset/35 px-5 py-2.5">
+        <ToggleGroup
+          value={[view]}
+          onValueChange={(vals) => {
+            const next = vals[0] as "position" | "cash" | undefined;
+            if (next) setView(next);
+          }}
+          aria-label="仓位与现金明细视图切换"
         >
-          仓位与集中度
-        </button>
-        <button
-          className="cursor-pointer text-muted-foreground aria-pressed:font-semibold aria-pressed:text-primary"
-          aria-pressed={view === "cash"}
-          onClick={() => setView("cash")}
-        >
-          每日现金核对
-        </button>
+          <ToggleGroupItem value="position" className="h-7 px-3 text-xs">
+            仓位与集中度
+          </ToggleGroupItem>
+          <ToggleGroupItem value="cash" className="h-7 px-3 text-xs">
+            每日现金核对
+          </ToggleGroupItem>
+        </ToggleGroup>
+        <span className="text-2xs text-faint">点击日期直达对应交易日持仓或成交账本</span>
       </div>
       {view === "position" ? (
         <Rows
@@ -344,14 +392,22 @@ function AttributionPanel({
   detail,
   scope,
   period,
+  onPeriodChange,
   onLedger,
-  onReset,
-}: AnalysisProps & { period?: Period; onReset: () => void }) {
+}: AnalysisProps) {
   const unit = scope.unit_config?.unit_id;
+  const [startInput, setStartInput] = useState(period?.start_date ?? detail.summary.start_date);
+  const [endInput, setEndInput] = useState(period?.end_date ?? detail.summary.end_date);
+
+  useEffect(() => {
+    setStartInput(period?.start_date ?? detail.summary.start_date);
+    setEndInput(period?.end_date ?? detail.summary.end_date);
+  }, [period?.start_date, period?.end_date, detail.summary.start_date, detail.summary.end_date]);
+
   const result = useQuery(
     backtestAttributionQueryOptions(detail.summary.report_id, { ...period, unit_id: unit }),
   );
-  if (result.isError) return <ErrorBanner error={result.error} />;
+  if (result.isError) return <div className="p-4"><ErrorBanner error={result.error} /></div>;
   const data = result.data;
   if (!data) return <p className={note}>正在核对区间持仓与账本…</p>;
   const range = { start_date: data.start_date, end_date: data.end_date };
@@ -367,47 +423,115 @@ function AttributionPanel({
     yuan(row.turnover),
     yuan(row.ending_value),
   ];
+
   return (
-    <>
-      <Summary
-        items={[
-          ["归因区间", data.start_date + " — " + data.end_date],
-          ["期初资产（元）", yuan(data.opening_equity)],
-          ["区间盈亏（元）", money(data.total_pnl)],
-        ]}
-      />
-      {period && (
-        <button className={link + " px-5 text-xs"} onClick={onReset}>
-          恢复全期
-        </button>
-      )}
-      <p className={note}>净贡献 = 卖出已实现盈亏 + 浮盈变动 + 现金分红。费用已计入盈亏，金额单位为元。</p>
+    <div className="space-y-4 p-4 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-soft bg-inset/40 px-4 py-3">
+        <dl className="flex flex-wrap gap-x-7 gap-y-2 text-xs">
+          <div>
+            <dt className="text-muted-foreground">归因区间</dt>
+            <dd className="mt-0.5 font-mono text-sm font-semibold tabular-nums">
+              {data.start_date} — {data.end_date}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">期初资产（元）</dt>
+            <dd className="mt-0.5 font-mono text-sm font-semibold tabular-nums">
+              {yuan(data.opening_equity)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">区间盈亏（元）</dt>
+            <dd className="mt-0.5 font-mono text-sm font-semibold tabular-nums">
+              {money(data.total_pnl)}
+            </dd>
+          </div>
+        </dl>
+
+        <form
+          className="flex flex-wrap items-center gap-1.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (startInput && endInput && startInput <= endInput) {
+              onPeriodChange({ start_date: startInput, end_date: endInput });
+            }
+          }}
+        >
+          <Input
+            type="date"
+            aria-label="归因开始日期"
+            value={startInput}
+            min={detail.summary.start_date}
+            max={detail.summary.end_date}
+            onChange={(e) => setStartInput(e.target.value)}
+            className="h-7 w-36 font-mono text-xs tabular-nums"
+          />
+          <span className="text-2xs text-faint">至</span>
+          <Input
+            type="date"
+            aria-label="归因结束日期"
+            value={endInput}
+            min={detail.summary.start_date}
+            max={detail.summary.end_date}
+            onChange={(e) => setEndInput(e.target.value)}
+            className="h-7 w-36 font-mono text-xs tabular-nums"
+          />
+          <Button type="submit" size="sm" variant="secondary" className="h-7 px-2.5 text-2xs">
+            应用区间
+          </Button>
+          {period && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-2xs text-primary"
+              onClick={() => onPeriodChange(undefined)}
+            >
+              恢复全期
+            </Button>
+          )}
+        </form>
+      </div>
+
+      <p className="text-2xs text-muted-foreground">
+        净贡献 = 卖出已实现盈亏 + 浮盈变动 + 现金分红。费用已计入盈亏，金额单位为元。点击单元或证券可直达对应区间的交易账本。
+      </p>
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <Rows
+          framed
+          title="品种贡献"
+          columns={["品种", ...columns]}
+          data={Object.entries(data.by_asset)}
+          cells={([asset, r]) => [asset === "etf" ? "场内 ETF" : "普通股票", ...values(r)]}
+        />
+        <Rows
+          framed
+          title="单元贡献"
+          columns={["单元 · 查账本", ...columns]}
+          data={data.by_unit}
+          cells={(r) => [
+            <button type="button" className={link} onClick={() => onLedger(range, r.unit_id!)}>
+              {names.get(r.unit_id!)} ↗
+            </button>,
+            ...values(r),
+          ]}
+        />
+      </div>
+
       <Rows
-        title="品种贡献"
-        columns={["品种", ...columns]}
-        data={Object.entries(data.by_asset)}
-        cells={([asset, r]) => [asset === "etf" ? "场内 ETF" : "普通股票", ...values(r)]}
-      />
-      <Rows
-        title="单元贡献"
-        columns={["单元 · 查账本", ...columns]}
-        data={data.by_unit}
-        cells={(r) => [
-          <button className={link} onClick={() => onLedger(range, r.unit_id!)}>
-            {names.get(r.unit_id!)} ↗
-          </button>,
-          ...values(r),
-        ]}
-      />
-      <Rows
+        framed
         title="证券贡献"
         columns={["证券 · 查账本", ...columns]}
         data={data.by_security}
         cells={(r) => [
           r.security && (
             <button
+              type="button"
               className={link}
-              onClick={() => onLedger({ ...range, symbol: r.security!.market + "." + r.security!.code })}
+              onClick={() =>
+                onLedger({ ...range, symbol: `${r.security!.market}.${r.security!.code}` })
+              }
             >
               <SecurityLabel security={r.security} /> ↗
             </button>
@@ -415,7 +539,7 @@ function AttributionPanel({
           ...values(r),
         ]}
       />
-    </>
+    </div>
   );
 }
 
@@ -449,7 +573,7 @@ function TradePanel({ scope }: AnalysisProps) {
           signedRatioPercent(row.avg_return),
           money(row.best_pnl),
           money(row.worst_pnl),
-          row.max_win_streak + " / " + row.max_loss_streak,
+          `${row.max_win_streak} / ${row.max_loss_streak}`,
         ]}
       />
       <Summary
@@ -476,7 +600,9 @@ function TradePanel({ scope }: AnalysisProps) {
           unsignedRatioPercent(row.fees.min_commission_ratio),
         ]}
       />
-      <DistributionPanel distributions={distributions} batching />
+      <div className="border-t border-border-soft">
+        <DistributionPanel distributions={distributions} batching />
+      </div>
       <p className={note}>
         每笔卖出按实际匹配的买入批次拆分，净卖出款按数量分配至分。持有天数按交易日计算，买入当日记 0 天。
       </p>
@@ -484,131 +610,33 @@ function TradePanel({ scope }: AnalysisProps) {
   );
 }
 
-function coverage(value: number, total: number) {
-  return total ? value + " / " + total + "（" + unsignedRatioPercent(String(value / total)) + "）" : "—";
-}
-
-function ExecutionPanel({ scope, detail }: AnalysisProps) {
-  const { analysis } = scope;
-  const assumptions = detail.assumptions;
-  const fine = detail.locked_config.matching.matching_mode === "fine";
-  const days = detail.summary.trading_days_count;
-  const entries = assumptions?.entry_activity ?? [];
-  const orders = detail.ledger_totals.orders;
-  return (
-    <>
-      <ExecutionFunnelPanel execution={analysis.execution} />
-      <Rows
-        title="按原单提交时段统计 · 北京时间"
-        columns={["时段", "委托", "成交原单", "数量成交率", "最终成交额（元）"]}
-        data={analysis.sessions}
-        cells={(s) => [
-          s.label,
-          s.execution.submitted_order_count,
-          s.execution.any_filled_order_count,
-          unsignedRatioPercent(s.execution.fill_rate),
-          yuan(s.turnover),
-        ]}
-      />
-      <Rows
-        title="主交易节点执行"
-        columns={[
-          "工作流 / 节点",
-          "方向",
-          "委托",
-          "全成",
-          "部分成交",
-          "零成交",
-          "拒绝或未发",
-          "数量成交率",
-          "原单有成交率",
-        ]}
-        data={analysis.nodes}
-        cells={(n) => [
-          n.workflow_name + " / " + n.node_id,
-          n.side === "buy" ? "买入" : "卖出",
-          n.execution.submitted_order_count,
-          n.execution.fully_filled_count,
-          n.execution.partial_count,
-          n.execution.unfilled_count,
-          n.rejected,
-          unsignedRatioPercent(n.execution.fill_rate),
-          unsignedRatioPercent(n.execution.order_fill_rate),
-        ]}
-      />
-      <Rows
-        title="全报告 · 触发入口"
-        columns={["工作流 / 入口", "触发轮次", "超时轮次", "有效计划", "跳过意图", "委托", "保留明细 / 轮次"]}
-        data={entries}
-        cells={(r) => [
-          r.workflow_name + " / " + r.entry_name,
-          r.runs,
-          r.timeouts,
-          r.plans,
-          r.skips,
-          r.submitted,
-          coverage(r.detail_runs, r.runs),
-        ]}
-      />
-      {assumptions && (
-        <>
-          <h4 className="border-t border-border-soft px-5 pt-4 text-xs font-semibold">
-            全报告 · 撮合与估值精度
-          </h4>
-          <Summary
-            items={[
-              [
-                "保留逐股明细 / 总轮次",
-                coverage(
-                  entries.reduce((sum, r) => sum + r.detail_runs, 0),
-                  detail.ledger_totals.runs,
-                ),
-              ],
-              ["分时包络日 / 交易日", coverage(assumptions.tick_series_days.length, days)],
-              [
-                "分笔插值日 / 交易日",
-                fine ? coverage(assumptions.minute_precision_trade_days.length, days) : "—",
-              ],
-              ["降级原单 / 委托", fine ? coverage(assumptions.fine_degraded_order_count, orders) : "—"],
-              ["缺分笔拒单 / 委托", fine ? coverage(assumptions.strict_rejections, orders) : "—"],
-              ["期末异常估值占总资产", unsignedRatioPercent(detail.portfolio?.analysis.unsettled_ratio)],
-            ]}
-          />
-          <p className={note}>
-            盘口定价近似 {assumptions.book_pricing_count} 次 · 静态属性近似 {assumptions.static_facts_count}{" "}
-            次 · 非时点选股目录 {assumptions.non_pit_sources_count} 次。各项可重叠。
-          </p>
-        </>
-      )}
-    </>
-  );
-}
-
 export function BacktestAnalysis(props: AnalysisProps) {
-  const [tab, setTab] = useState("risk");
-  const [period, setPeriod] = useState<Period>();
-  const { scope } = props;
+  const { scope, activeSub, onSubChange } = props;
   return (
     <Card className="min-w-0 overflow-hidden">
-      <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
-        <div className="flex flex-wrap items-center gap-3 border-b border-border-soft px-5 py-3">
-          <h3 className="text-sm font-semibold">报告分析 · {scope.name}</h3>
+      <Tabs
+        value={activeSub}
+        onValueChange={(value) => onSubChange(value as BacktestAnalyticsSubTab)}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-soft bg-inset/35 px-4 py-2.5">
           <TabsList aria-label="回测分析维度" className="max-w-full overflow-x-auto">
             <TabsTrigger value="risk">分期与回撤</TabsTrigger>
             <TabsTrigger value="attribution">收益归因</TabsTrigger>
-            <TabsTrigger value="capital">仓位与现金</TabsTrigger>
             <TabsTrigger value="trades">平仓与费用</TabsTrigger>
+            <TabsTrigger value="capital">仓位与现金</TabsTrigger>
             <TabsTrigger value="calendar">盈亏日历</TabsTrigger>
-            <TabsTrigger value="execution">执行与精度</TabsTrigger>
           </TabsList>
+          <span className="text-2xs text-muted-foreground">当前视角：{scope.name}</span>
         </div>
+
         {props.detail.intraday_cutoff && (
-          <p className="border-b border-border-soft px-5 py-2 text-xs text-warn-fg">
+          <p className="border-b border-border-soft bg-warn-surface/40 px-5 py-2 text-xs text-warn-fg">
             末日估值截至北京时间 {beijingDateTime(props.detail.intraday_cutoff)}
             。最差单日、年化波动率和滚动窗口统计至上一收盘。
           </p>
         )}
-        <TabsContent value="risk">
+
+        <TabsContent value="risk" className="rounded-none">
           {props.detail.benchmark_carried_days.length > 0 && (
             <details className={note}>
               <summary className="cursor-pointer text-warn-fg">
@@ -620,30 +648,31 @@ export function BacktestAnalysis(props: AnalysisProps) {
           <RiskPanel
             scope={scope}
             onPeriod={(range) => {
-              setPeriod(range);
-              setTab("attribution");
+              props.onPeriodChange(range);
+              onSubChange("attribution");
             }}
           />
         </TabsContent>
-        <TabsContent value="attribution">
-          <AttributionPanel {...props} period={period} onReset={() => setPeriod(undefined)} />
+
+        <TabsContent value="attribution" className="rounded-none">
+          <AttributionPanel {...props} />
         </TabsContent>
-        <TabsContent value="capital">
-          <CapitalPanel {...props} />
-        </TabsContent>
-        <TabsContent value="trades">
+
+        <TabsContent value="trades" className="rounded-none">
           <TradePanel {...props} />
         </TabsContent>
-        <TabsContent value="calendar">
+
+        <TabsContent value="capital" className="rounded-none">
+          <CapitalPanel {...props} />
+        </TabsContent>
+
+        <TabsContent value="calendar" className="rounded-none">
           <CalendarHeatmapPanel
             mode="total"
             data={scope.equity_curve}
             selectedDate={props.selectedDate}
-            onSelectDate={props.onSelectDay}
+            onSelectDate={(date) => props.onSelectDay(date, "fills")}
           />
-        </TabsContent>
-        <TabsContent value="execution">
-          <ExecutionPanel {...props} />
         </TabsContent>
       </Tabs>
     </Card>

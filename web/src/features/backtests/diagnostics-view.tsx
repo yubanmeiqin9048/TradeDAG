@@ -1,0 +1,626 @@
+import { AlertTriangle, ArrowRight, CheckCircle2, ShieldAlert } from "lucide-react";
+
+import type {
+  BacktestAssumptionsSummary,
+  BacktestReportDetail,
+  BacktestScopePerformance,
+} from "@/shared/api/resources";
+import { ExecutionFunnelPanel } from "@/shared/components/analytics-panels";
+import { Badge } from "@/shared/ui/badge";
+import { Banner } from "@/shared/ui/banner";
+import { Button } from "@/shared/ui/button";
+import { Card, CardHeader } from "@/shared/ui/card";
+import { PaginationBar, paginateItems, usePagination } from "@/shared/ui/pagination";
+import {
+  DataTable,
+  DataTableBody,
+  DataTableCell,
+  DataTableHead,
+  DataTableHeader,
+  DataTableRow,
+} from "@/shared/ui/table";
+import { STATIC_FACTS_LABEL } from "@/shared/lib/backtest-trace";
+import { formatPrice, shares, unsignedRatioPercent, yuan } from "@/shared/lib/format";
+import { cn } from "@/shared/lib/utils";
+
+import { DataIssueList, type IssueTarget } from "./diagnostics";
+import { UNSETTLED_STATUS_LABEL } from "./helpers";
+
+export interface DiagnosticsCounts {
+  planningSkips: number;
+  dataIssueRoots: number;
+  incomputableNodes: number;
+  fineDegradations: number;
+  unsettledHoldings: number;
+  approximationCount: number;
+  hasCritical: boolean;
+  hasWarning: boolean;
+  totalAttention: number;
+}
+
+export function summarizeDiagnostics(
+  assumptions: BacktestAssumptionsSummary | null | undefined,
+): DiagnosticsCounts {
+  if (!assumptions) {
+    return {
+      planningSkips: 0,
+      dataIssueRoots: 0,
+      incomputableNodes: 0,
+      fineDegradations: 0,
+      unsettledHoldings: 0,
+      approximationCount: 0,
+      hasCritical: false,
+      hasWarning: false,
+      totalAttention: 0,
+    };
+  }
+  const dataIssueRoots = assumptions.data_issues?.root_count ?? 0;
+  const incomputableNodes = assumptions.incomputable_node_count;
+  const planningSkips = assumptions.planning_skip_count;
+  const fineDegradations = assumptions.fine_degraded_order_count;
+  const unsettledHoldings = assumptions.unsettled_holdings.length;
+  const approx = assumptions.approximations;
+  const approximationCount =
+    (approx.book_pricing ? 1 : 0) +
+    (approx.static_facts ? 1 : 0) +
+    (approx.non_pit_sources ? 1 : 0);
+
+  const hasCritical = dataIssueRoots > 0 || incomputableNodes > 0 || assumptions.data_issue_reasons.length > 0;
+  const hasWarning =
+    planningSkips > 0 ||
+    assumptions.planning_skip_reasons.length > 0 ||
+    fineDegradations > 0 ||
+    unsettledHoldings > 0 ||
+    assumptions.coalesced_triggers.length > 0 ||
+    approximationCount > 0;
+
+  const totalAttention =
+    (dataIssueRoots > 0 ? dataIssueRoots : incomputableNodes) +
+    planningSkips +
+    fineDegradations +
+    unsettledHoldings;
+
+  return {
+    planningSkips,
+    dataIssueRoots,
+    incomputableNodes,
+    fineDegradations,
+    unsettledHoldings,
+    approximationCount,
+    hasCritical,
+    hasWarning,
+    totalAttention,
+  };
+}
+
+export function BacktestHealthStrip({
+  assumptions,
+  onOpenDiagnostics,
+}: {
+  assumptions: BacktestAssumptionsSummary;
+  onOpenDiagnostics: () => void;
+}) {
+  const counts = summarizeDiagnostics(assumptions);
+  const { approximations: approx } = assumptions;
+
+  if (
+    !counts.hasCritical &&
+    !counts.hasWarning &&
+    assumptions.tick_series_days.length === 0 &&
+    assumptions.minute_precision_trade_days.length === 0
+  ) {
+    return null;
+  }
+
+  return (
+    <section
+      aria-label="数据质量与回测假设摘要"
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs",
+        counts.hasCritical
+          ? "border-fail-border bg-fail-surface/45"
+          : "border-warn-border bg-warn-surface/55",
+      )}
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <AlertTriangle
+          aria-hidden
+          className={cn("size-3.5 flex-none", counts.hasCritical ? "text-fail-fg" : "text-warn-fg")}
+        />
+        <span className="font-semibold text-foreground">
+          {counts.hasCritical ? "检测到数据异常，建议核查后再评估收益" : "存在回测假设或执行提示"}
+        </span>
+        {counts.dataIssueRoots > 0 && (
+          <Badge tone="fail" className="font-mono tabular-nums">
+            异常根因 {counts.dataIssueRoots}
+          </Badge>
+        )}
+        {counts.incomputableNodes > 0 && counts.dataIssueRoots === 0 && (
+          <Badge tone="fail" className="font-mono tabular-nums">
+            异常节点 {counts.incomputableNodes}
+          </Badge>
+        )}
+        {counts.planningSkips > 0 && (
+          <Badge tone="warn" className="font-mono tabular-nums">
+            规划跳过 {counts.planningSkips}
+          </Badge>
+        )}
+        {counts.fineDegradations > 0 && (
+          <Badge tone="warn" className="font-mono tabular-nums">
+            分笔降级 {counts.fineDegradations} 笔
+          </Badge>
+        )}
+        {counts.unsettledHoldings > 0 && (
+          <Badge tone="warn" className="font-mono tabular-nums">
+            未了结持仓 {counts.unsettledHoldings} 只
+          </Badge>
+        )}
+        {approx.book_pricing && <Badge tone="warn">盘口定价近似</Badge>}
+        {approx.static_facts && <Badge tone="warn">{STATIC_FACTS_LABEL}近似</Badge>}
+        {approx.non_pit_sources && <Badge tone="warn">非时点目录近似</Badge>}
+      </div>
+
+      <Button
+        type="button"
+        size="sm"
+        variant="secondary"
+        className="h-7 shrink-0 gap-1 px-2.5 text-2xs"
+        onClick={onOpenDiagnostics}
+      >
+        查看诊断与执行
+        <ArrowRight className="size-3" />
+      </Button>
+    </section>
+  );
+}
+
+export function BacktestAssumptionsBanner({
+  assumptions,
+  onTrace,
+}: {
+  assumptions: BacktestAssumptionsSummary;
+  onTrace?: (target: IssueTarget) => void;
+}) {
+  const { approximations: approx } = assumptions;
+  const planningSkipCount = assumptions.planning_skip_count;
+  const planningSkipReasons = assumptions.planning_skip_reasons;
+  const incomputableNodeCount = assumptions.incomputable_node_count;
+  const dataIssueReasons = assumptions.data_issue_reasons;
+  const minutePrecisionTradeDays = assumptions.minute_precision_trade_days;
+  const hasPlanningSkips = planningSkipCount > 0 || planningSkipReasons.length > 0;
+  const issues = assumptions.data_issues;
+  const hasDataIssues =
+    (issues?.root_count ?? 0) > 0 || incomputableNodeCount > 0 || dataIssueReasons.length > 0;
+  const hasDiagnostics = hasPlanningSkips || hasDataIssues;
+
+  return (
+    <section aria-label="假设与数据质量警示" className="space-y-4">
+      <Card className="overflow-hidden">
+        <div
+          className={cn(
+            "flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 text-xs",
+            hasDataIssues
+              ? "border-fail-border bg-fail-surface/40"
+              : hasPlanningSkips
+                ? "border-warn-border bg-warn-surface/50"
+                : "border-border-soft bg-inset/45",
+          )}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            {hasDataIssues || hasPlanningSkips ? (
+              <ShieldAlert
+                aria-hidden
+                className={cn("size-4 flex-none", hasDataIssues ? "text-fail-fg" : "text-warn-fg")}
+              />
+            ) : (
+              <CheckCircle2 aria-hidden className="size-4 flex-none text-muted-foreground" />
+            )}
+            <span className="text-[13px] font-semibold text-foreground">回测假设与数据质量诊断</span>
+            {planningSkipCount > 0 && (
+              <Badge tone="warn" className="font-mono tabular-nums">
+                规划跳过 {planningSkipCount} 次
+              </Badge>
+            )}
+            {incomputableNodeCount > 0 && (
+              <Badge tone="fail" className="font-mono tabular-nums">
+                不可计算/异常节点 {incomputableNodeCount} 次
+              </Badge>
+            )}
+            {approx.book_pricing && (
+              <Badge tone="warn" className="font-mono tabular-nums">
+                盘口档位定价近似
+                {assumptions.book_pricing_count > 0 ? ` ×${assumptions.book_pricing_count}` : ""}
+              </Badge>
+            )}
+            {approx.static_facts && (
+              <Badge tone="warn" className="font-mono tabular-nums">
+                {STATIC_FACTS_LABEL}近似
+                {assumptions.static_facts_count > 0 ? ` ×${assumptions.static_facts_count}` : ""}
+              </Badge>
+            )}
+            {approx.non_pit_sources && (
+              <Badge tone="warn" className="font-mono tabular-nums">
+                非时点选股目录近似
+                {assumptions.non_pit_sources_count > 0 ? ` ×${assumptions.non_pit_sources_count}` : ""}
+              </Badge>
+            )}
+            {!approx.book_pricing && !approx.static_facts && !approx.non_pit_sources && (
+              <Badge tone="mute">未开启任何历史近似开关</Badge>
+            )}
+          </div>
+          {(assumptions.unknown_listing_count ?? 0) > 0 && (
+            <span className="text-2xs text-warn-fg">
+              近似目录保留了 {assumptions.unknown_listing_count} 只上市日期未知的证券
+            </span>
+          )}
+        </div>
+
+        <div className="space-y-4 p-4 text-xs">
+          {hasDiagnostics && (
+            <Banner
+              tone={hasDataIssues ? "fail" : "warn"}
+              variant="inline"
+              role="alert"
+              className={cn(
+                "items-start",
+                hasDataIssues
+                  ? "border-fail-border bg-fail-surface/65"
+                  : "border-warn-border bg-warn-surface/65",
+              )}
+            >
+              <div className="w-full space-y-3">
+                <p className="font-medium text-foreground">
+                  检测到执行跳过或节点数据异常，请核查以下原因后再评估回测结果。
+                </p>
+
+                {hasPlanningSkips && (
+                  <div className="space-y-1.5">
+                    <div className="font-medium text-warn-fg">
+                      规划跳过原因（共 {planningSkipCount} 次）
+                    </div>
+                    {planningSkipReasons.length > 0 && (
+                      <ul
+                        aria-label="规划跳过原因列表"
+                        className="divide-y divide-border-soft/75 rounded-lg border border-warn-border/60 bg-card/80 px-3 text-2xs text-body"
+                      >
+                        {planningSkipReasons.map((item) => (
+                          <li
+                            key={item.reason}
+                            className="flex items-baseline justify-between gap-3 py-1.5"
+                          >
+                            <span className="min-w-0 break-words">{item.reason}</span>
+                            <span className="shrink-0 font-mono text-warn-fg tabular-nums">
+                              ×{item.count}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+
+                {issues && issues.root_count > 0 && (
+                  <DataIssueList issues={issues} onTrace={onTrace} expanded />
+                )}
+
+                {!issues && hasDataIssues && (
+                  <div className="space-y-1.5">
+                    <div className="font-medium text-fail-fg">
+                      不可计算/异常节点原因（共 {incomputableNodeCount} 次）
+                    </div>
+                    {dataIssueReasons.length > 0 && (
+                      <ul
+                        aria-label="数据异常原因列表"
+                        className="divide-y divide-border-soft/75 rounded-lg border border-fail-border/60 bg-card/80 px-3 text-2xs text-body"
+                      >
+                        {dataIssueReasons.map((item) => (
+                          <li
+                            key={item.reason}
+                            className="flex items-baseline justify-between gap-3 py-1.5"
+                          >
+                            <span className="min-w-0 break-words">{item.reason}</span>
+                            <span className="shrink-0 font-mono text-fail-fg tabular-nums">
+                              ×{item.count}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+            </Banner>
+          )}
+
+          <ul className="divide-y divide-border-soft rounded-lg border border-border-soft bg-inset/35 text-2xs text-body">
+            {assumptions.coalesced_triggers.length > 0 && (
+              <li className="px-3.5 py-2.5">
+                <span className="font-medium text-warn-fg">亚分钟间隔触发合并：</span>
+                {assumptions.coalesced_triggers
+                  .map(
+                    (ct) =>
+                      `${ct.entry_name}（${ct.original_seconds}s → ${ct.coalesced_seconds}s，每分钟至多触发 1 次）`,
+                  )
+                  .join("；")}
+              </li>
+            )}
+
+            {(assumptions.fine_degraded_order_count > 0 ||
+              assumptions.fine_degradations.length > 0) && (
+              <li className="px-3.5 py-2.5">
+                <span className="font-medium text-warn-fg">
+                  精细模式分笔降级 {assumptions.fine_degraded_order_count} 笔：
+                </span>
+                <span className="font-mono tabular-nums">
+                  {assumptions.fine_degradations
+                    .map(
+                      (d) =>
+                        `${d.trading_date} ${d.security.market}.${d.security.code}${d.security.name ? ` ${d.security.name}` : ""}（${d.order_count} 笔：${d.reason}）`,
+                    )
+                    .join("；")}
+                </span>
+              </li>
+            )}
+
+            {assumptions.tick_series_days.length > 0 && (
+              <li className="px-3.5 py-2.5">
+                <span className="font-medium text-warn-fg">
+                  远期 240 点历史分时包络（{assumptions.tick_series_days.length} 个交易日）：
+                </span>
+                <span className="font-mono tabular-nums">
+                  {assumptions.tick_series_days.slice(0, 12).join("、")}
+                  {assumptions.tick_series_days.length > 12
+                    ? ` 等共 ${assumptions.tick_series_days.length} 日`
+                    : ""}
+                </span>
+              </li>
+            )}
+
+            {minutePrecisionTradeDays.length > 0 && (
+              <li className="px-3.5 py-2.5">
+                <span className="font-medium text-warn-fg">
+                  分钟级分笔序号插值（{minutePrecisionTradeDays.length} 个交易日）：
+                </span>
+                <span className="font-mono tabular-nums">
+                  {minutePrecisionTradeDays.slice(0, 12).join("、")}
+                  {minutePrecisionTradeDays.length > 12
+                    ? ` 等共 ${minutePrecisionTradeDays.length} 日`
+                    : ""}
+                </span>
+              </li>
+            )}
+
+            {assumptions.unsettled_holdings.length > 0 && (
+              <li className="px-3.5 py-2.5">
+                <span className="font-medium text-warn-fg">
+                  尾部未了结停牌/退市持仓警示（{assumptions.unsettled_holdings.length} 只）：
+                </span>
+                <span className="font-mono tabular-nums">
+                  {assumptions.unsettled_holdings
+                    .map((w) => {
+                      const secCode = `${w.security.market}.${w.security.code}`;
+                      const secName = w.security.name?.trim() ? ` ${w.security.name.trim()}` : "";
+                      const statusLabel = UNSETTLED_STATUS_LABEL[w.status];
+                      const valPrice = formatPrice(w.last_valuation_price, w.security);
+                      return `${secCode}${secName}（${statusLabel}，${shares(w.shares)} 股/份 @ ${valPrice} 元，冻结市值 ${yuan(w.market_value)} 元：${w.reason}）`;
+                    })
+                    .join("；")}
+                </span>
+              </li>
+            )}
+
+            {assumptions.dividend_tax_note && (
+              <li className="px-3.5 py-2.5 text-muted-foreground">
+                <span className="font-medium text-body">除权派息口径：</span>
+                {assumptions.dividend_tax_note}
+              </li>
+            )}
+
+            {!hasDiagnostics &&
+              assumptions.coalesced_triggers.length === 0 &&
+              assumptions.fine_degraded_order_count === 0 &&
+              assumptions.fine_degradations.length === 0 &&
+              assumptions.tick_series_days.length === 0 &&
+              minutePrecisionTradeDays.length === 0 &&
+              assumptions.unsettled_holdings.length === 0 &&
+              !assumptions.dividend_tax_note && (
+                <li className="px-3.5 py-3 text-muted-foreground">
+                  本次回测未检测到规划跳过、节点数据异常、分笔降级或停牌未了结持仓。
+                </li>
+              )}
+          </ul>
+        </div>
+      </Card>
+    </section>
+  );
+}
+
+function coverage(value: number, total: number) {
+  return total ? `${value} / ${total}（${unsignedRatioPercent(String(value / total))}）` : "—";
+}
+
+function AuditTable<T>({
+  title,
+  columns,
+  data,
+  cells,
+  empty = "暂无记录",
+}: {
+  title: string;
+  columns: string[];
+  data: readonly T[];
+  cells: (row: T) => React.ReactNode[];
+  empty?: string;
+}) {
+  const page = usePagination({ initialPageSize: 10, scopeKey: title, resetDeps: [data.length] });
+  return (
+    <Card className="overflow-hidden">
+      <CardHeader title={title} />
+      {data.length === 0 ? (
+        <p className="px-4 py-4 text-xs text-muted-foreground">{empty}</p>
+      ) : (
+        <DataTable aria-label={title}>
+          <DataTableHeader>
+            <tr>
+              {columns.map((column, i) => (
+                <DataTableHead key={column} numeric={i > 0}>
+                  {column}
+                </DataTableHead>
+              ))}
+            </tr>
+          </DataTableHeader>
+          <DataTableBody>
+            {paginateItems(data, page.page, page.pageSize).map((row, index) => (
+              <DataTableRow key={index}>
+                {cells(row).map((value, i) => (
+                  <DataTableCell key={columns[i]} numeric={i > 0}>
+                    {value}
+                  </DataTableCell>
+                ))}
+              </DataTableRow>
+            ))}
+          </DataTableBody>
+        </DataTable>
+      )}
+      {data.length > page.pageSize && (
+        <PaginationBar
+          page={page.page}
+          pageSize={page.pageSize}
+          total={data.length}
+          onPageChange={page.setPage}
+          density="compact"
+        />
+      )}
+    </Card>
+  );
+}
+
+export function BacktestDiagnosticsView({
+  detail,
+  scope,
+  onTrace,
+}: {
+  detail: BacktestReportDetail;
+  scope: BacktestScopePerformance | null;
+  onTrace?: (target: IssueTarget) => void;
+}) {
+  const assumptions = detail.assumptions;
+  const fine = detail.locked_config.matching.matching_mode === "fine";
+  const days = detail.summary.trading_days_count;
+  const entries = assumptions?.entry_activity ?? [];
+  const orders = detail.ledger_totals.orders;
+
+  return (
+    <div className="space-y-4">
+      {assumptions && <BacktestAssumptionsBanner assumptions={assumptions} onTrace={onTrace} />}
+
+      {assumptions && (
+        <Card className="overflow-hidden">
+          <CardHeader title="全报告 · 撮合与估值精度" />
+          <dl className="grid grid-cols-2 divide-border-soft border-b border-border-soft sm:grid-cols-3 lg:grid-cols-6 [&>*]:border-border-soft [&>*:nth-child(n+3)]:border-t sm:[&>*:nth-child(3)]:border-t-0 sm:[&>*:nth-child(n+4)]:border-t lg:[&>*:nth-child(n+4)]:border-t-0 [&>*:not(:first-child)]:border-l">
+            {[
+              [
+                "保留逐股明细 / 总轮次",
+                coverage(
+                  entries.reduce((sum, r) => sum + r.detail_runs, 0),
+                  detail.ledger_totals.runs,
+                ),
+              ],
+              ["分时包络日 / 交易日", coverage(assumptions.tick_series_days.length, days)],
+              [
+                "分笔插值日 / 交易日",
+                fine ? coverage(assumptions.minute_precision_trade_days.length, days) : "—",
+              ],
+              ["降级原单 / 委托", fine ? coverage(assumptions.fine_degraded_order_count, orders) : "—"],
+              ["缺分笔拒单 / 委托", fine ? coverage(assumptions.strict_rejections, orders) : "—"],
+              [
+                "期末异常估值占总资产",
+                unsignedRatioPercent(detail.portfolio?.analysis.unsettled_ratio),
+              ],
+            ].map(([label, value]) => (
+              <div key={label} className="px-4 py-3">
+                <dt className="text-2xs text-muted-foreground">{label}</dt>
+                <dd className="mt-1 font-mono text-xs font-semibold text-foreground tabular-nums">
+                  {value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <p className="px-4 py-2.5 text-2xs text-muted-foreground">
+            盘口定价近似 {assumptions.book_pricing_count} 次 · 静态属性近似{" "}
+            {assumptions.static_facts_count} 次 · 非时点选股目录 {assumptions.non_pit_sources_count}{" "}
+            次。各项可重叠。
+          </p>
+        </Card>
+      )}
+
+      {scope && (
+        <Card className="overflow-hidden">
+          <CardHeader title={`执行漏斗 · ${scope.name}`} />
+          <ExecutionFunnelPanel execution={scope.analysis.execution} />
+        </Card>
+      )}
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        {scope && (
+          <AuditTable
+            title="按原单提交时段统计 · 北京时间"
+            columns={["时段", "委托", "成交原单", "数量成交率", "最终成交额（元）"]}
+            data={scope.analysis.sessions}
+            cells={(s) => [
+              s.label,
+              s.execution.submitted_order_count,
+              s.execution.any_filled_order_count,
+              unsignedRatioPercent(s.execution.fill_rate),
+              yuan(s.turnover),
+            ]}
+          />
+        )}
+
+        <AuditTable
+          title="全报告 · 触发入口"
+          columns={["工作流 / 入口", "触发轮次", "超时轮次", "有效计划", "跳过意图", "委托", "保留明细 / 轮次"]}
+          data={entries}
+          cells={(r) => [
+            `${r.workflow_name} / ${r.entry_name}`,
+            r.runs,
+            r.timeouts,
+            r.plans,
+            r.skips,
+            r.submitted,
+            coverage(r.detail_runs, r.runs),
+          ]}
+        />
+      </div>
+
+      {scope && (
+        <AuditTable
+          title="主交易节点执行"
+          columns={[
+            "工作流 / 节点",
+            "方向",
+            "委托",
+            "全成",
+            "部分成交",
+            "零成交",
+            "拒绝或未发",
+            "数量成交率",
+            "原单有成交率",
+          ]}
+          data={scope.analysis.nodes}
+          cells={(n) => [
+            `${n.workflow_name} / ${n.node_id}`,
+            n.side === "buy" ? "买入" : "卖出",
+            n.execution.submitted_order_count,
+            n.execution.fully_filled_count,
+            n.execution.partial_count,
+            n.execution.unfilled_count,
+            n.rejected,
+            unsignedRatioPercent(n.execution.fill_rate),
+            unsignedRatioPercent(n.execution.order_fill_rate),
+          ]}
+        />
+      )}
+    </div>
+  );
+}

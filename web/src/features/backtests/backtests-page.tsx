@@ -1,4 +1,4 @@
-import { useMatch } from "@tanstack/react-router";
+import { useLocation, useMatch, useNavigate } from "@tanstack/react-router";
 import { GitCompareArrows, X } from "lucide-react";
 import { useState } from "react";
 
@@ -13,24 +13,52 @@ import { BacktestReportListView } from "./report-list";
 const MIN_COMPARE = 2;
 const MAX_COMPARE = 5;
 
+function parseCompareIds(raw: string | undefined): string[] {
+  if (!raw) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(",")) {
+    const id = part.trim();
+    if (id && !seen.has(id) && out.length < MAX_COMPARE) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
+}
+
 export function BacktestsPage() {
+  const navigate = useNavigate();
   const reportMatch = useMatch({ from: "/backtests/$reportId", shouldThrow: false });
+  const compareMatch = useMatch({ from: "/backtests/compare", shouldThrow: false });
+  const restoredIds = useLocation({
+    select: (l) => {
+      const raw = (l.state as unknown as Record<string, unknown> | undefined)?.compareIds;
+      return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : [];
+    },
+  });
   const reportId = reportMatch?.params.reportId;
 
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [comparingIds, setComparingIds] = useState<string[] | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>(restoredIds);
+
+  if (compareMatch) {
+    const compareIds = parseCompareIds(compareMatch.search.ids);
+    return (
+      <BacktestCompareView
+        reportIds={compareIds}
+        initialBenchmark={compareMatch.search.benchmark}
+        onBack={() =>
+          void navigate({
+            to: "/backtests",
+            state: ((prev: Record<string, unknown>) => ({ ...prev, compareIds })) as never,
+          })
+        }
+      />
+    );
+  }
 
   if (reportId) {
     return <BacktestReportDetailView reportId={reportId} />;
-  }
-
-  if (comparingIds && comparingIds.length >= MIN_COMPARE) {
-    return (
-      <BacktestCompareView
-        reportIds={comparingIds}
-        onBack={() => setComparingIds(null)}
-      />
-    );
   }
 
   const canCompare = selectedIds.length >= MIN_COMPARE && selectedIds.length <= MAX_COMPARE;
@@ -83,7 +111,12 @@ export function BacktestsPage() {
                 size="sm"
                 variant={canCompare ? "primary" : "secondary"}
                 disabled={!canCompare}
-                onClick={() => setComparingIds([...selectedIds])}
+                onClick={() =>
+                  void navigate({
+                    to: "/backtests/compare",
+                    search: { ids: selectedIds.join(",") },
+                  })
+                }
                 className="gap-1.5"
               >
                 <GitCompareArrows className="size-3.5" />

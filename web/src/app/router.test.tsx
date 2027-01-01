@@ -28,7 +28,9 @@ it.each([
   ["/workflows/w/edit", "/workflows/$workflowId/edit"],
   ["/workflows/w/runs/r", "/workflows/$workflowId/runs/$runId"],
   ["/backtests", "/backtests"],
+  ["/backtests/compare?ids=r1,r2", "/backtests/compare"],
   ["/backtests/rep-1", "/backtests/$reportId"],
+  ["/backtests/rep-1?tab=ledgers&sub=fills", "/backtests/$reportId"],
 ])("深链 %s 由路由树直接匹配", async (path, id) => {
   const router = createWorkbenchRouter(createMemoryHistory({ initialEntries: [path] }));
   await router.load();

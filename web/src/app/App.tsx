@@ -10,7 +10,17 @@ import { LiveProvider } from "@/shared/hooks/use-live";
 import { UnsavedGuardProvider } from "@/shared/hooks/use-unsaved-guard";
 import { fieldCatalogQueryOptions } from "@/shared/lib/field-catalog";
 import { createWorkbenchHistory } from "@/shared/lib/hash-history";
-import { commonSearch, executionSearch, fillsSearch, parseSearch, plansSearch, stringifySearch, workflowSearch } from "@/shared/lib/search";
+import {
+  backtestCompareSearch,
+  backtestReportSearch,
+  commonSearch,
+  executionSearch,
+  fillsSearch,
+  parseSearch,
+  plansSearch,
+  stringifySearch,
+  workflowSearch,
+} from "@/shared/lib/search";
 import { tabs, workspaces, type Route, type PluginsTab, type UnitsTab } from "@/shared/lib/workspaces";
 
 const root = createRootRoute({
@@ -67,7 +77,8 @@ const workflowEdit = createRoute({ getParentRoute: () => workflow, path: "edit" 
 const workflowRuns = createRoute({ getParentRoute: () => workflow, path: "runs" });
 const workflowRun = createRoute({ getParentRoute: () => workflow, path: "runs/$runId" });
 const formula = createRoute({ getParentRoute: () => formulas, path: "$formulaId" });
-const backtestReport = createRoute({ getParentRoute: () => backtests, path: "$reportId" });
+const backtestCompare = createRoute({ getParentRoute: () => backtests, path: "compare", validateSearch: backtestCompareSearch });
+const backtestReport = createRoute({ getParentRoute: () => backtests, path: "$reportId", validateSearch: backtestReportSearch });
 const unit = createRoute({ getParentRoute: () => units, path: "$unitId" });
 const unassigned = createRoute({ getParentRoute: () => units, path: "unassigned", staticData: { tab: "unassigned" } });
 const fees = createRoute({ getParentRoute: () => units, path: "fee-rule", staticData: { tab: "fee-rule" } });
@@ -82,7 +93,7 @@ const routeTree = root.addChildren([
   workflows.addChildren([workflow.addChildren([workflowEdit, workflowRuns, workflowRun])]),
   watchlists,
   formulas.addChildren([formula]),
-  backtests.addChildren([backtestReport]),
+  backtests.addChildren([backtestCompare, backtestReport]),
   units.addChildren([unit, unassigned, fees]),
   plugins.addChildren([plugin, backups]),
 ]);
@@ -102,6 +113,9 @@ function Workbench() {
   const active = useMatches({ select: matches => matches.at(-1)?.staticData.tab }) ?? page;
   const workspace = workspaces[page];
   const isWorkflowStudio = Boolean(useMatch({ from: "/workflows/$workflowId", shouldThrow: false }));
+  const backtestReportMatch = useMatch({ from: "/backtests/$reportId", shouldThrow: false });
+  const backtestCompareMatch = useMatch({ from: "/backtests/compare", shouldThrow: false });
+  const isBacktestWorkspace = Boolean(backtestReportMatch || backtestCompareMatch);
   const { from } = root.useSearch();
   const workspaceTabs = workspace === "ledger" || workspace === "orders" || workspace === "settings"
     ? tabs[workspace].map(tab => ({ ...tab, active: tab.id === active })) : undefined;
@@ -111,7 +125,7 @@ function Workbench() {
       <LiveProvider>
         <UnsavedGuardProvider>
           <QuickPeekProvider>
-            <Shell route={page} tabs={workspaceTabs} from={from} immersive={isWorkflowStudio}>
+            <Shell route={page} tabs={workspaceTabs} from={from} immersive={isWorkflowStudio || isBacktestWorkspace}>
               {catalogQuery.isPending ? (
                 <div role="status" className="p-6">正在加载工作台目录…</div>
               ) : (

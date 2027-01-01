@@ -36,7 +36,7 @@ from tradedag.backtest.models import (
 )
 from tradedag.kernel.types import Page, SortOrder
 from tradedag.platform.db import BACKTEST_DATABASE_NAME, canonical_json, load_json
-from tradedag.trading.models import BookedFill, Plan
+from tradedag.trading.models import BookedFill, OrderTermination, Plan
 from tradedag.watchlist.models import WatchlistDiff
 from tradedag.workflow.models import Member, NodeResult, Run, TracePlanningSkip
 
@@ -1237,6 +1237,7 @@ class BacktestStore:
         end_date: date | None = None,
         symbol: str | None = None,
         side: Side | None = None,
+        termination: OrderTermination | None = None,
         order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
@@ -1252,6 +1253,7 @@ class BacktestStore:
             end_date=end_date,
             symbol=symbol,
             side=side,
+            termination=termination,
             order=order,
             offset=offset,
             limit=limit,
@@ -1397,6 +1399,7 @@ class BacktestStore:
         end_date: date | None,
         symbol: str | None,
         side: Side | None,
+        termination: OrderTermination | None = None,
         order: SortOrder,
         offset: int,
         limit: int,
@@ -1416,13 +1419,40 @@ class BacktestStore:
         if end_date is not None:
             clauses.append("trading_date <= ?")
             params.append(end_date.isoformat())
-        if symbol:
+        if symbol is not None and symbol.strip():
+            needle = symbol.strip().upper()
             path = "$.position.security" if table == "backtest_fills" else "$.security"
-            clauses.append("json_extract(data_json, ?) || '.' || json_extract(data_json, ?) = ?")
-            params.extend((path + ".market", path + ".code", symbol))
+            if "." in needle:
+                clauses.append("UPPER(json_extract(data_json, ?) || '.' || json_extract(data_json, ?)) = ?")
+                params.extend((path + ".market", path + ".code", needle))
+            else:
+                escaped = needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                like = f"%{escaped}%"
+                clauses.append(
+                    "("
+                    "UPPER(json_extract(data_json, ?) || '.' || json_extract(data_json, ?)) LIKE ? ESCAPE '\\' "
+                    "OR UPPER(json_extract(data_json, ?) || json_extract(data_json, ?)) LIKE ? ESCAPE '\\' "
+                    "OR UPPER(COALESCE(json_extract(data_json, ?), '')) LIKE ? ESCAPE '\\'"
+                    ")"
+                )
+                params.extend(
+                    (
+                        path + ".market",
+                        path + ".code",
+                        like,
+                        path + ".market",
+                        path + ".code",
+                        like,
+                        path + ".name",
+                        like,
+                    )
+                )
         if side is not None:
             clauses.append("side = ?")
             params.append(side)
+        if termination is not None and table == "backtest_orders":
+            clauses.append("json_extract(data_json, '$.order.termination') = ?")
+            params.append(termination)
         where_sql = " AND ".join(clauses)
         direction = _SQL_SORT_DIR[order]
         with self._lock:

@@ -95,7 +95,7 @@ from tradedag.market.point_in_time import PointInTimeSourceBackend
 from tradedag.platform.logging import logger
 from tradedag.sources.models import Sources
 from tradedag.trading.ledger.service import WorkbenchLedger
-from tradedag.trading.models import DEFAULT_SIMULATION_FEE, BookedFill, FeeRule
+from tradedag.trading.models import DEFAULT_SIMULATION_FEE, BookedFill, FeeRule, OrderTermination
 from tradedag.trading.venues.sim_historical import HistoricalTickMatcher
 from tradedag.watchlist.service import WatchlistService
 from tradedag.workflow.environments.live import pin_providers
@@ -1296,6 +1296,7 @@ class BacktestService:
         end_date: date | None = None,
         symbol: str | None = None,
         side: Side | None = None,
+        termination: OrderTermination | None = None,
         order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
@@ -1312,6 +1313,7 @@ class BacktestService:
             end_date=end_date,
             symbol=symbol,
             side=side,
+            termination=termination,
             order=order,
             offset=offset,
             limit=limit,

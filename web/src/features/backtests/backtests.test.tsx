@@ -930,28 +930,29 @@ it("报告详情页醒目展示锁定修订、假设与降级/停牌警示横幅
   renderApp();
 
   expect(await screen.findByText("双图精调正式报告")).toBeInTheDocument();
-  expect(screen.getByText("早盘竞价主图")).toBeInTheDocument();
-  expect(screen.getByText("午盘止损副图")).toBeInTheDocument();
-  expect(screen.getByText(/r-A1B2/)).toBeInTheDocument();
-  expect(screen.getByText(/精细模式（缺分笔自动降级）/)).toBeInTheDocument();
 
-  const warnBanner = screen.getByRole("region", { name: "假设与数据质量警示" });
-  expect(within(warnBanner).getByText(/盘口档位定价近似/)).toBeInTheDocument();
-  expect(within(warnBanner).getByText(/静态板块\/行业、ST 与 ETF 属性近似/)).toBeInTheDocument();
-  expect(within(warnBanner).getByText(/非时点选股目录近似/)).toBeInTheDocument();
-  expect(within(warnBanner).getByText(/高频轮询入口.*15s → 60s/)).toBeInTheDocument();
-  expect(within(warnBanner).getByText(/分笔降级 3 笔/)).toBeInTheDocument();
-  expect(within(warnBanner).getByText(/SZ\.000001/)).toBeInTheDocument();
-  expect(within(warnBanner).getByText(/2026-09-12/)).toBeInTheDocument();
-  expect(within(warnBanner).getByText(/240 点历史分时.*2/)).toBeInTheDocument();
-  expect(within(warnBanner).getByText(/分钟级分笔序号插值（2 个交易日）：/)).toBeInTheDocument();
-  expect(within(warnBanner).getByText("2026-09-03、2026-09-04")).toBeInTheDocument();
-  expect(within(warnBanner).getByText(/不模拟持股期限差异化红利税/)).toBeInTheDocument();
-  expect(within(warnBanner).getByText(/SZ\.000506.*4\.50/)).toBeInTheDocument();
-  expect(within(warnBanner).getByText(/SH\.510300.*3\.845/)).toBeInTheDocument();
+  // 打开配置快照抽屉核对锁定修订与撮合参数
+  await user.click(screen.getByRole("button", { name: /配置快照/ }));
+  const configDialog = await screen.findByRole("dialog", { name: /锁定回测配置快照/ });
+  expect(within(configDialog).getByText("早盘竞价主图")).toBeInTheDocument();
+  expect(within(configDialog).getByText("午盘止损副图")).toBeInTheDocument();
+  expect(within(configDialog).getByText(/r-A1B2/)).toBeInTheDocument();
+  expect(within(configDialog).getByText(/精细模式（缺分笔自动降级）/)).toBeInTheDocument();
+  fireEvent.keyDown(configDialog, { key: "Escape" });
 
+  // 总览展示紧凑健康度摘要条、8 项 KPI 与联动主副图（回撤/仓位/日盈亏）
+  const healthStrip = screen.getByRole("region", { name: "数据质量与回测假设摘要" });
+  expect(within(healthStrip).getByText(/盘口定价近似/)).toBeInTheDocument();
+  expect(within(healthStrip).getByText(/分笔降级 3 笔/)).toBeInTheDocument();
   expect(screen.getByRole("img", { name: "策略净值与对比基准曲线" })).toBeInTheDocument();
   expect(screen.getByRole("img", { name: "水下回撤曲线" })).toBeInTheDocument();
+
+  const auxSwitcher = screen.getByRole("group", { name: "辅助图表视图切换" });
+  await user.click(within(auxSwitcher).getByRole("button", { name: "仓位" }));
+  expect(await screen.findByRole("img", { name: "每日仓位与集中度曲线" })).toBeInTheDocument();
+  await user.click(within(auxSwitcher).getByRole("button", { name: "日盈亏" }));
+  expect(await screen.findByRole("img", { name: "每日盈亏柱状图" })).toBeInTheDocument();
+  await user.click(within(auxSwitcher).getByRole("button", { name: "回撤" }));
 
   const kpiSection = screen.getByRole("region", { name: "核心回测绩效指标" });
   expect(within(kpiSection).getByText("+18.45%")).toBeInTheDocument();
@@ -989,6 +990,23 @@ it("报告详情页醒目展示锁定修订、假设与降级/停牌警示横幅
   });
   expect(await within(kpiSection).findByText("+6.45%")).toBeInTheDocument();
   expect(within(kpiSection).getByText(/\+12\.00%/)).toBeInTheDocument();
+
+  // 切换到「诊断与执行」查看完整假设、分笔降级、分时包络与未了结停牌警示
+  await user.click(within(healthStrip).getByRole("button", { name: /查看诊断与执行/ }));
+  const warnBanner = await screen.findByRole("region", { name: "假设与数据质量警示" });
+  expect(within(warnBanner).getByText(/盘口档位定价近似/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/静态板块\/行业、ST 与 ETF 属性近似/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/非时点选股目录近似/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/高频轮询入口.*15s → 60s/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/分笔降级 3 笔/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/SZ\.000001/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/2026-09-12/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/240 点历史分时.*2/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/分钟级分笔序号插值（2 个交易日）：/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText("2026-09-03、2026-09-04")).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/不模拟持股期限差异化红利税/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/SZ\.000506.*4\.50/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/SH\.510300.*3\.845/)).toBeInTheDocument();
 });
 
 it("从月度收益下钻至证券账本，并能切换到仓位、平仓和执行分析", async () => {
@@ -1036,7 +1054,7 @@ it("从月度收益下钻至证券账本，并能切换到仓位、平仓和执�
       },
     ],
   });
-  window.history.replaceState(null, "", "#/backtests/bt-detail-1");
+  window.history.replaceState(null, "", "#/backtests/bt-detail-1?tab=analytics&sub=risk");
   renderApp();
   await waitFor(() => expect(api.getBacktestReport).toHaveBeenCalled(), { timeout: 3000 });
   const monthly = await screen.findByRole("table", { name: "月度收益" });
@@ -1054,13 +1072,15 @@ it("从月度收益下钻至证券账本，并能切换到仓位、平仓和执�
     ),
   );
   fireEvent.click(screen.getByRole("button", { name: "清除区间和证券筛选" }));
-  const tabs = screen.getByRole("tablist", { name: "回测分析维度" });
+  const workspaceTabs = screen.getByRole("tablist", { name: "回测报告主视图" });
+  fireEvent.click(within(workspaceTabs).getByRole("tab", { name: "归因与绩效" }));
+  const tabs = await screen.findByRole("tablist", { name: "回测分析维度" });
   fireEvent.click(within(tabs).getByRole("tab", { name: "仓位与现金" }));
-  fireEvent.click(await screen.findByText("每日现金核对"));
+  fireEvent.click(await screen.findByRole("button", { name: "每日现金核对" }));
   expect(await screen.findByText("实际减复算")).toBeInTheDocument();
   fireEvent.click(within(tabs).getByRole("tab", { name: "平仓与费用" }));
   expect(await screen.findByText(/FIFO 匹配批次 ·/)).toBeInTheDocument();
-  fireEvent.click(within(tabs).getByRole("tab", { name: "执行与精度" }));
+  fireEvent.click(within(workspaceTabs).getByRole("tab", { name: /诊断与执行/ }));
   expect(await screen.findByText("降级原单 / 委托")).toBeInTheDocument();
 });
 
@@ -1265,7 +1285,7 @@ it("报告分栏账本支持委托、成交、除权派息与每日持仓切换�
     return { items, total: items.length, refreshed_at: NOW };
   });
 
-  window.history.replaceState(null, "", "#/backtests/bt-detail-1");
+  window.history.replaceState(null, "", "#/backtests/bt-detail-1?tab=ledgers");
   renderApp();
 
   const ledgersRegion = await screen.findByRole("region", { name: "回测交易账本明细" });
@@ -1275,6 +1295,29 @@ it("报告分栏账本支持委托、成交、除权派息与每日持仓切换�
   expect(within(ledgersRegion).queryByText("12.400")).not.toBeInTheDocument();
   expect(within(ledgersRegion).getByText("38,450.00")).toBeInTheDocument();
   expect(within(ledgersRegion).getByText("5.12")).toBeInTheDocument();
+
+  // 测试账本主动筛选：买卖方向与证券代码搜索
+  const sideGroup = within(ledgersRegion).getByRole("group", { name: "按买卖方向筛选" });
+  await user.click(within(sideGroup).getByRole("button", { name: "卖出" }));
+  await waitFor(() => {
+    expect(ordersSpy).toHaveBeenCalledWith(
+      "bt-detail-1",
+      expect.objectContaining({ side: "sell" }),
+      expect.anything(),
+    );
+  });
+  await user.click(within(sideGroup).getByRole("button", { name: "全部方向" }));
+
+  const symInput = within(ledgersRegion).getByLabelText("按证券代码或名称筛选账本");
+  await user.type(symInput, "510300");
+  await waitFor(() => {
+    expect(ordersSpy).toHaveBeenCalledWith(
+      "bt-detail-1",
+      expect.objectContaining({ symbol: "510300" }),
+      expect.anything(),
+    );
+  });
+  await user.click(within(ledgersRegion).getByRole("button", { name: "清空证券筛选" }));
 
   await user.click(within(ledgersRegion).getByRole("tab", { name: /成交明细/ }));
   expect(await within(ledgersRegion).findByText("3.845")).toBeInTheDocument();
@@ -1346,7 +1389,7 @@ it("报告详情页在存在规划跳过或不可计算节点时醒目展示汇�
   vi.spyOn(api, "listBacktestDividends").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
   vi.spyOn(api, "listBacktestPositions").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
 
-  window.history.replaceState(null, "", "#/backtests/bt-detail-diag");
+  window.history.replaceState(null, "", "#/backtests/bt-detail-diag?tab=diagnostics");
   renderApp();
 
   const warnBanner = await screen.findByRole("region", { name: "假设与数据质量警示" });
@@ -1378,7 +1421,7 @@ it("报告详情页在诊断计数为 0 时不误报", async () => {
   vi.spyOn(api, "listBacktestDividends").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
   vi.spyOn(api, "listBacktestPositions").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
 
-  window.history.replaceState(null, "", "#/backtests/bt-detail-zero");
+  window.history.replaceState(null, "", "#/backtests/bt-detail-zero?tab=diagnostics");
   renderApp();
 
   const zeroBanner = await screen.findByRole("region", { name: "假设与数据质量警示" });
@@ -1678,7 +1721,7 @@ it("报告分栏账本四标签页支持统一分页、每页条数切换、页�
     return { items: positions.slice(offset, offset + limit), total: positions.length, refreshed_at: NOW };
   });
 
-  window.history.replaceState(null, "", "#/backtests/bt-detail-1");
+  window.history.replaceState(null, "", "#/backtests/bt-detail-1?tab=ledgers");
   renderApp();
 
   const ledgersRegion = await screen.findByRole("region", { name: "回测交易账本明细" });

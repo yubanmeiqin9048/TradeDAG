@@ -34,8 +34,57 @@ export function fillsSearch(query: Query): Scope & { order_id?: string } {
   return { ...scope(query), order_id: text(query.order_id) };
 }
 
+export type BacktestReportTab = "overview" | "analytics" | "ledgers" | "trace" | "diagnostics";
+export type BacktestAnalyticsSubTab = "risk" | "attribution" | "trades" | "capital" | "calendar";
+export type BacktestLedgerSubTab = "orders" | "fills" | "dividends" | "positions";
+export type BacktestOrderStatusFilter = "filled" | "remainder_cancelled" | "rejected" | "open" | "not_sent" | "unknown";
+
+export interface BacktestReportSearch {
+  tab?: BacktestReportTab;
+  sub?: BacktestAnalyticsSubTab | BacktestLedgerSubTab;
+  unit?: string;
+  benchmark?: string;
+  date?: string;
+  start?: string;
+  end?: string;
+  symbol?: string;
+  side?: "buy" | "sell";
+  status?: BacktestOrderStatusFilter;
+  run?: string;
+  node?: string;
+}
+
+export interface BacktestCompareSearch {
+  ids?: string;
+  benchmark?: string;
+}
+
 export function workflowSearch(query: Query): { status?: "running"; node?: string } {
   return { status: choice(query.status, ["running"]), node: text(query.node) };
+}
+
+export function backtestReportSearch(query: Query): BacktestReportSearch {
+  return {
+    tab: choice(query.tab, ["overview", "analytics", "ledgers", "trace", "diagnostics"]),
+    sub: choice(query.sub, ["risk", "attribution", "trades", "capital", "calendar", "orders", "fills", "dividends", "positions"]),
+    unit: text(query.unit),
+    benchmark: text(query.benchmark),
+    date: text(query.date),
+    start: text(query.start),
+    end: text(query.end),
+    symbol: text(query.symbol),
+    side: choice(query.side, ["buy", "sell"]),
+    status: choice(query.status, ["filled", "remainder_cancelled", "rejected", "open", "not_sent", "unknown"]),
+    run: text(query.run),
+    node: text(query.node),
+  };
+}
+
+export function backtestCompareSearch(query: Query): BacktestCompareSearch {
+  return {
+    ids: text(query.ids),
+    benchmark: text(query.benchmark),
+  };
 }
 
 export function parseSearch(raw: string) {

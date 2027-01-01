@@ -2632,3 +2632,131 @@ def test_backtest_store_persists_and_reloads_minute_precision_trade_days(tmp_pat
         assert core.assumptions.minute_precision_trade_days == (D1, D2)
     finally:
         reopened.close()
+
+
+def test_backtest_store_queries_orders_by_flexible_symbol_and_termination(tmp_path: Path) -> None:
+    from typing import Literal
+
+    from tradedag.backtest._sql import BacktestStore, StoredBenchmark
+    from tradedag.backtest.models import (
+        BacktestAssumptionsSummary,
+        BacktestMatchingConfig,
+        BacktestOrderRecord,
+        HistoricalApproximations,
+        LockedBacktestConfig,
+        LockedBacktestWorkflowMeta,
+    )
+    from tradedag.trading.models import Order
+
+    store_dir = tmp_path / f"ledger-filter-{uuid4().hex}"
+    at_0935 = datetime.combine(D1, time(9, 35), BEIJING)
+    locked_cfg = LockedBacktestConfig(
+        workflows=(LockedBacktestWorkflowMeta("wf-lf", "筛选测试图", "rev-1", "revision"),),
+        formula_snapshots=(),
+        units=(),
+        manual_schedules={},
+        matching=BacktestMatchingConfig(),
+        approximations=HistoricalApproximations(),
+        benchmark_security=BENCH_HS300,
+        retain_all_node_traces=False,
+    )
+
+    def _order_rec(
+        order_id: str,
+        sec: Security,
+        side: Literal["buy", "sell"],
+        termination: Literal["filled", "rejected"],
+    ) -> BacktestOrderRecord:
+        return BacktestOrderRecord(
+            order_id=order_id,
+            plan_id=f"plan-{order_id}",
+            batch_id=f"batch-{order_id}",
+            run_id="run-1",
+            workflow_id="wf-lf",
+            workflow_name="筛选测试图",
+            node_id="n-trade",
+            trading_date=D1,
+            unit_id="u-1",
+            unit_name="单元一",
+            security=sec,
+            side=side,
+            limit_price=Decimal("10.00"),
+            shares=100,
+            estimated_fee=Decimal("5.00"),
+            submitted_at=at_0935,
+            order=Order(
+                order_id=order_id,
+                plan_id=f"plan-{order_id}",
+                external_order_id=None,
+                send_state="terminal_received",
+                acceptance="rejected" if termination == "rejected" else "accepted",
+                termination=termination,
+                cancel_state="none",
+                filled_shares=0 if termination == "rejected" else 100,
+                filled_amount=Decimal("0.00") if termination == "rejected" else Decimal("1000.00"),
+                calculated_fee=Decimal("0.00") if termination == "rejected" else Decimal("5.00"),
+                reconciliation="reconciled",
+                waiting_reason="缺分笔数据" if termination == "rejected" else None,
+            ),
+        )
+
+    rec_maotai = _order_rec("o-1", Security("SH", "600519", "贵州茅台"), "buy", "filled")
+    rec_pingan = _order_rec("o-2", Security("SZ", "000001", "平安银行"), "sell", "rejected")
+
+    store = BacktestStore(store_dir, synchronous="OFF")
+    try:
+        store.create_task(
+            report_id="rep-lf",
+            name="账本筛选报告",
+            notes="",
+            origin="formal",
+            status="running",
+            created_at=at_0935,
+            start_date=D1,
+            end_date=D1,
+            total_days=1,
+            initial_capital=Decimal("100000.00"),
+            locked_config=locked_cfg,
+            locked_workflows=(),
+        )
+        store.complete_report(
+            "rep-lf",
+            started_at=at_0935,
+            ended_at=at_0935,
+            assumptions=BacktestAssumptionsSummary(approximations=HistoricalApproximations()),
+            benchmark=StoredBenchmark(valuation_at=at_0935, nav_by_day={}, available=False, carried_days=()),
+            ending_equity=Decimal("100000.00"),
+            ending_nav=Decimal("1.000000"),
+            total_return=Decimal(0),
+            cagr=None,
+            max_drawdown=Decimal(0),
+            sharpe_ratio=None,
+            excess_return=None,
+            daily_snapshots_by_scope={},
+            daily_positions=(),
+            orders=(rec_maotai, rec_pingan),
+            booked_fills_by_order={},
+            fills=(),
+            cancels=(),
+            dividends=(),
+            rounds=(),
+            terminal_holdings_by_unit={},
+            unsettled_holdings_by_unit={},
+        )
+
+        exact = store.query_orders("rep-lf", symbol="SH.600519", refreshed_at=at_0935)
+        assert [o.order_id for o in exact.items] == ["o-1"]
+
+        by_code = store.query_orders("rep-lf", symbol="600519", refreshed_at=at_0935)
+        assert [o.order_id for o in by_code.items] == ["o-1"]
+
+        by_compact = store.query_orders("rep-lf", symbol="sz000001", refreshed_at=at_0935)
+        assert [o.order_id for o in by_compact.items] == ["o-2"]
+
+        by_name = store.query_orders("rep-lf", symbol="茅台", refreshed_at=at_0935)
+        assert [o.order_id for o in by_name.items] == ["o-1"]
+
+        by_term = store.query_orders("rep-lf", termination="rejected", refreshed_at=at_0935)
+        assert [o.order_id for o in by_term.items] == ["o-2"]
+    finally:
+        store.close()

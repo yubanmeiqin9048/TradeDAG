@@ -99,16 +99,22 @@ export interface BacktestRoundTracePanelProps {
   detail: BacktestReportDetail;
   target?: IssueTarget | null;
   sourceRun?: string;
+  initialNodeId?: string;
+  initialSymbol?: string;
   selectedDate?: string | null;
   onSelectDate?: (next: string | null) => void;
+  fullHeight?: boolean;
 }
 
 export function BacktestRoundTracePanel({
   detail,
   target,
   sourceRun,
+  initialNodeId,
+  initialSymbol,
   selectedDate,
   onSelectDate,
+  fullHeight = false,
 }: BacktestRoundTracePanelProps) {
   const reportId = detail.summary.report_id;
   const multiWorkflow = detail.locked_config.workflows.length > 1;
@@ -140,14 +146,16 @@ export function BacktestRoundTracePanel({
   });
 
   const [inspectorTab, setInspectorTab] = useState<"nodes" | "round-actions">("nodes");
-  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(issue?.group.source_node_id ?? null);
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(
+    issue?.group.source_node_id ?? initialNodeId ?? null,
+  );
   const [focusedPortId, setFocusedPortId] = useState<string | undefined>(undefined);
   const [activePortId, setActivePortId] = useState<string>("");
   const [memberKind, setMemberKind] = useState<"members" | "skipped-members">("members");
   const [memberOrder, setMemberOrder] = useState<SortOrder>("asc");
 
-  const [stockInput, setStockInput] = useState("");
-  const [stockQuery, setStockQuery] = useState("");
+  const [stockInput, setStockInput] = useState(initialSymbol ?? "");
+  const [stockQuery, setStockQuery] = useState(initialSymbol ?? "");
   const [tracedSubject, setTracedSubject] = useState<Subject | undefined>(undefined);
 
   const [knownDates, setKnownDates] = useState<string[]>([]);
@@ -234,16 +242,22 @@ export function BacktestRoundTracePanel({
   }, [issue, rounds]);
 
   useEffect(() => {
-    setFocusedNodeId(issue?.group.source_node_id ?? null);
+    setFocusedNodeId(
+      issue?.group.source_node_id ?? (selectedRunId === sourceRun ? (initialNodeId ?? null) : null),
+    );
     setFocusedPortId(undefined);
     setActivePortId("");
     setMemberKind("members");
     const security = issue?.sample.security;
-    const query = security ? security.market + security.code : "";
+    const query = security
+      ? security.market + security.code
+      : selectedRunId === sourceRun
+        ? (initialSymbol ?? "")
+        : "";
     setStockInput(query);
     setStockQuery(query);
     setTracedSubject(undefined);
-  }, [selectedRunId, issue]);
+  }, [selectedRunId, issue, sourceRun, initialNodeId, initialSymbol]);
 
   const runDetailQuery = useQuery(
     backtestRunDetailQueryOptions(reportId, selectedRunId ?? "", {
@@ -538,7 +552,14 @@ export function BacktestRoundTracePanel({
   const totalRounds = runsQuery.data?.total ?? 0;
 
   return (
-    <section ref={panelRef} aria-label="运行轮次追溯视图" className="flex flex-col scroll-mt-12">
+    <section
+      ref={panelRef}
+      aria-label="运行轮次追溯视图"
+      className={cn(
+        "flex flex-col scroll-mt-12 bg-card",
+        fullHeight && "min-h-0 flex-1 overflow-hidden",
+      )}
+    >
       {runFilter && (
         <button className="cursor-pointer self-start px-4 py-2 text-xs text-primary hover:underline" onClick={() => setRunFilter(undefined)}>
           当前仅显示账本来源轮次 · 查看全部轮次
@@ -643,7 +664,12 @@ export function BacktestRoundTracePanel({
         </Banner>
       )}
 
-      <div className="flex flex-col lg:h-[clamp(660px,76vh,800px)] lg:flex-row lg:overflow-hidden">
+      <div
+        className={cn(
+          "flex flex-col lg:flex-row lg:overflow-hidden",
+          fullHeight ? "min-h-0 flex-1" : "lg:h-[clamp(660px,76vh,800px)]",
+        )}
+      >
         <div
           role="region"
           aria-label="运行轮次列表"
@@ -846,7 +872,12 @@ export function BacktestRoundTracePanel({
 
               <div
                 aria-label="报告锁定只读画布"
-                className="relative h-[360px] w-full flex-none overflow-hidden border-b border-border-soft bg-inset xl:h-[380px]"
+                className={cn(
+                  "relative w-full overflow-hidden border-b border-border-soft bg-inset",
+                  fullHeight
+                    ? "min-h-[280px] flex-[1.15]"
+                    : "h-[360px] flex-none xl:h-[380px]",
+                )}
               >
                 <Canvas
                   ref={canvasRef}
@@ -900,7 +931,12 @@ export function BacktestRoundTracePanel({
                 />
               </div>
 
-              <div className="flex h-[320px] min-h-0 flex-1 flex-col lg:h-auto">
+              <div
+                className={cn(
+                  "flex min-h-0 flex-col",
+                  fullHeight ? "min-h-[220px] flex-[0.85]" : "h-[320px] flex-1 lg:h-auto",
+                )}
+              >
                 <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/40 px-3.5 py-1.5">
                   <Tabs
                     value={inspectorTab}

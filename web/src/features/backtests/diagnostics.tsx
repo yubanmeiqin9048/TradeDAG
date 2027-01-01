@@ -51,13 +51,14 @@ export function IssueEvidence({ group, sample }: { group?: IssueGroup; sample: I
   );
 }
 
-export function DataIssueList({ issues, onTrace }: {
+export function DataIssueList({ issues, onTrace, expanded = false }: {
   issues: DataIssues;
   onTrace?: (target: IssueTarget) => void;
+  expanded?: boolean;
 }) {
   const shown = issues.groups.reduce((sum, group) => sum + group.root_count, 0);
   return (
-    <div className="space-y-1">
+    <div className="space-y-1.5">
       <div className="flex flex-wrap gap-x-3 font-medium text-fail-fg">
         <span>根因 {issues.root_count} 次</span>
         <span>下游传播 {issues.propagation_count} 次</span>
@@ -69,7 +70,14 @@ export function DataIssueList({ issues, onTrace }: {
         同一轮次、源节点和证券的同一问题只计一次。下游传播按节点和跳过的证券去重，阻断与覆盖失败按轮次和节点去重。
         {shown < issues.root_count && <>仅列出前 {issues.groups.length} 组。</>}
       </p>
-      <ul aria-label="数据异常原因列表" className="max-h-72 divide-y divide-border-soft overflow-y-auto">
+      <ul
+        aria-label="数据异常原因列表"
+        className={
+          expanded
+            ? "max-h-[540px] divide-y divide-border-soft overflow-y-auto rounded-lg border border-fail-border/60 bg-card/85 px-3"
+            : "max-h-72 divide-y divide-border-soft overflow-y-auto"
+        }
+      >
         {issues.groups.map((group, index) => (
           <li key={index} className="space-y-1 py-1.5">
             <IssueHeading group={group} />

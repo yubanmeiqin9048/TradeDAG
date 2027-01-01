@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, BarChart3, GitCompareArrows } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -33,6 +33,7 @@ import {
 } from "@/shared/ui/table";
 import { UNKNOWN, roundDecimal, shares, yuan } from "@/shared/lib/format";
 import { refetchAll, workbenchQueryOptions } from "@/shared/lib/query";
+import { useOrigin } from "@/shared/lib/return-link";
 import { cn } from "@/shared/lib/utils";
 import { SidePill } from "@/features/trading-desk/plans/helpers";
 
@@ -575,25 +576,43 @@ function FillDifferences({
 
 export interface BacktestCompareViewProps {
   reportIds: readonly string[];
+  initialBenchmark?: string;
   onBack: () => void;
 }
 
-export function BacktestCompareView({ reportIds, onBack }: BacktestCompareViewProps) {
-  const [benchmarkParam, setBenchmarkParam] = useState<string | null>(null);
+export function BacktestCompareView({
+  reportIds,
+  initialBenchmark,
+  onBack,
+}: BacktestCompareViewProps) {
+  const navigate = useNavigate({ from: "/backtests/compare" });
+  const origin = useOrigin();
   const [benchmarkChoice, setBenchmarkChoice] = useState<string>("");
   const [customEtfInput, setCustomEtfInput] = useState("");
   const [customEtfError, setCustomEtfError] = useState<string | null>(null);
   const [onlyDiffs, setOnlyDiffs] = useState(false);
   const [useCommonPeriod, setUseCommonPeriod] = useState(false);
 
+  const benchmarkParam = initialBenchmark ?? null;
   const reportIdsKey = reportIds.join(",");
   useEffect(() => {
     setUseCommonPeriod(false);
-    setBenchmarkParam(null);
     setBenchmarkChoice("");
     setCustomEtfInput("");
     setCustomEtfError(null);
   }, [reportIdsKey]);
+
+  const setBenchmarkUrl = (nextBenchmark: string | undefined) => {
+    void navigate({
+      to: "/backtests/compare",
+      replace: true,
+      search: (prev) => ({
+        ...prev,
+        ids: reportIdsKey,
+        benchmark: nextBenchmark,
+      }),
+    });
+  };
 
   const compareQuery = useQuery({
     ...workbenchQueryOptions<BacktestComparisonResponse>({
@@ -644,7 +663,7 @@ export function BacktestCompareView({ reportIds, onBack }: BacktestCompareViewPr
     setBenchmarkChoice(next);
     setCustomEtfError(null);
     if (next !== CUSTOM_ETF_OPTION) {
-      setBenchmarkParam(next);
+      setBenchmarkUrl(next);
     }
   };
 
@@ -655,29 +674,69 @@ export function BacktestCompareView({ reportIds, onBack }: BacktestCompareViewPr
       return;
     }
     setCustomEtfError(null);
-    setBenchmarkParam(parsed.benchmark);
+    setBenchmarkUrl(parsed.benchmark);
   };
+
+  if (reportIds.length < 2) {
+    return (
+      <div className="flex h-full min-h-0 flex-col bg-background">
+        <header className="flex h-12 flex-none items-center gap-2 border-b border-border-soft px-4">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={onBack}
+            className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeft className="size-3.5" />
+            返回报告列表
+          </Button>
+        </header>
+        <div className="mx-auto w-full max-w-[1560px] p-5">
+          <Card>
+            <EmptyState
+              icon={GitCompareArrows}
+              title="请选择 2 至 5 份已完成报告进行并排对比"
+              description="返回历史回测列表勾选需要对比的报告后，即可进入多报告对比工作台。"
+              action={
+                <Button type="button" size="sm" variant="secondary" onClick={onBack}>
+                  返回回测列表
+                </Button>
+              }
+            />
+          </Card>
+        </div>
+      </div>
+    );
+  }
 
   if (compareQuery.isPending && !data) {
     return (
-      <div className="mx-auto flex w-full max-w-[1560px] flex-col gap-4 p-4 sm:p-5">
-        <Skeleton className="h-12 w-96 rounded-xl" />
-        <Skeleton className="h-64 w-full rounded-xl" />
-        <Skeleton className="h-64 w-full rounded-xl" />
+      <div className="flex h-full min-h-0 flex-col bg-background">
+        <div className="flex h-12 flex-none items-center gap-3 border-b border-border-soft px-4">
+          <Skeleton className="h-6 w-24" />
+          <Skeleton className="h-6 w-56" />
+        </div>
+        <div className="mx-auto flex w-full max-w-[1560px] flex-col gap-4 p-5">
+          <Skeleton className="h-64 w-full rounded-xl" />
+          <Skeleton className="h-64 w-full rounded-xl" />
+        </div>
       </div>
     );
   }
 
   if (compareQuery.error && !data) {
     return (
-      <div className="mx-auto flex w-full max-w-[1560px] flex-col gap-4 p-4 sm:p-5">
-        <div>
+      <div className="flex h-full min-h-0 flex-col bg-background">
+        <header className="flex h-12 flex-none items-center gap-2 border-b border-border-soft px-4">
           <Button type="button" size="sm" variant="ghost" onClick={onBack}>
             <ArrowLeft className="size-3.5" />
             返回报告列表
           </Button>
+        </header>
+        <div className="mx-auto w-full max-w-[1560px] p-5">
+          <ErrorBanner error={compareQuery.error} />
         </div>
-        <ErrorBanner error={compareQuery.error} />
       </div>
     );
   }
@@ -688,8 +747,7 @@ export function BacktestCompareView({ reportIds, onBack }: BacktestCompareViewPr
   const common = data.common_period;
   const commonSeries = common?.aligned_series ?? [];
   const commonRange = commonSeries.length
-    ? [commonSeries[0]!.trading_date, commonSeries.at(-1)!.trading_date].join(" ~ ") +
-      "（" + commonSeries.length + " 交易日）"
+    ? `${commonSeries[0]!.trading_date} ~ ${commonSeries.at(-1)!.trading_date}（${commonSeries.length} 交易日）`
     : "";
   const active = useCommonPeriod && common ? common : data;
   const diffCount = data.config_diffs.filter((d) => d.has_diff).length;
@@ -698,100 +756,99 @@ export function BacktestCompareView({ reportIds, onBack }: BacktestCompareViewPr
     : data.config_diffs;
 
   return (
-    <div className="mx-auto flex w-full max-w-[1560px] flex-col gap-4 p-4 sm:p-5">
-      <Card className="space-y-3 p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={onBack}
-                className="-ml-1.5 h-6 px-1.5 text-2xs text-muted-foreground hover:text-foreground"
-              >
-                <ArrowLeft className="size-3.5" />
-                返回报告列表
-              </Button>
-              <Badge tone="mute">{data.reports.length} 份报告并排对比</Badge>
-              {data.aligned_dates.length > 0 && (
-                <Badge tone="mute" className="font-mono tabular-nums">
-                  对齐区间 {data.aligned_dates[0]} ~ {data.aligned_dates.at(-1)}（
-                  {data.aligned_dates.length} 交易日）
-                </Badge>
-              )}
-            </div>
-
-            <h2 className="flex items-center gap-2 text-[16px] font-semibold tracking-[-0.015em] text-foreground">
-              <GitCompareArrows aria-hidden className="size-4 text-muted-foreground" />
-              多回测报告并排对比
-            </h2>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-2xs font-medium text-muted-foreground">统一对比基准</span>
-            <div className="w-56">
-              <Select
-                items={benchmarkSelectItems}
-                value={effectiveSelectValue}
-                onValueChange={handleBenchmarkSelect}
-              >
-                <SelectTrigger size="sm" aria-label="对比视图切换基准">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent align="end">
-                  {benchmarkIndexOptions.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                  <SelectItem value={CUSTOM_ETF_OPTION}>自定义场内 ETF…</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {effectiveSelectValue === CUSTOM_ETF_OPTION && (
-              <form
-                className="flex items-center gap-1.5"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  applyCustomEtfBenchmark();
-                }}
-              >
-                <Input
-                  aria-label="对比视图自定义基准 ETF 代码"
-                  value={customEtfInput}
-                  onChange={(e) => setCustomEtfInput(e.target.value)}
-                  placeholder="如 510300"
-                  className="h-7 w-28 font-mono text-xs tabular-nums"
-                />
-                <Button type="submit" size="sm" variant="secondary" className="h-7 px-2.5">
-                  切换
-                </Button>
-              </form>
-            )}
-
-            <RefreshButton
-              tip="刷新多报告对比数据"
-              aria-label="刷新多报告对比数据"
-              refreshing={compareQuery.isRefetching}
-              onRefresh={() => refetchAll(compareQuery)}
-            />
-          </div>
+    <div className="flex h-full min-h-0 flex-col bg-background">
+      <header className="flex min-h-12 flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-background px-3 py-1.5 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={onBack}
+            className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeft className="size-3.5" />
+            返回报告列表
+          </Button>
+          <span aria-hidden className="h-4 w-px flex-none bg-border-soft" />
+          <h1 className="flex items-center gap-2 text-[14px] font-semibold tracking-[-0.015em] text-foreground">
+            <GitCompareArrows aria-hidden className="size-4 text-muted-foreground" />
+            <span>多回测报告并排对比</span>
+          </h1>
+          <Badge tone="mute">{data.reports.length} 份报告并排对比</Badge>
+          {data.aligned_dates.length > 0 && (
+            <Badge tone="mute" className="hidden font-mono tabular-nums lg:inline-flex">
+              对齐区间 {data.aligned_dates[0]} ~ {data.aligned_dates.at(-1)}（
+              {data.aligned_dates.length} 交易日）
+            </Badge>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-2xs font-medium text-muted-foreground">统一对比基准</span>
+          <div className="w-52">
+            <Select
+              items={benchmarkSelectItems}
+              value={effectiveSelectValue}
+              onValueChange={handleBenchmarkSelect}
+            >
+              <SelectTrigger size="sm" aria-label="对比视图切换基准" className="h-7 text-2xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                {benchmarkIndexOptions.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </SelectItem>
+                ))}
+                <SelectItem value={CUSTOM_ETF_OPTION}>自定义场内 ETF…</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {effectiveSelectValue === CUSTOM_ETF_OPTION && (
+            <form
+              className="flex items-center gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                applyCustomEtfBenchmark();
+              }}
+            >
+              <Input
+                aria-label="对比视图自定义基准 ETF 代码"
+                value={customEtfInput}
+                onChange={(e) => setCustomEtfInput(e.target.value)}
+                placeholder="如 510300"
+                className="h-7 w-28 font-mono text-xs tabular-nums"
+              />
+              <Button type="submit" size="sm" variant="secondary" className="h-7 px-2.5">
+                切换
+              </Button>
+            </form>
+          )}
+
+          <RefreshButton
+            tip="刷新多报告对比数据"
+            aria-label="刷新多报告对比数据"
+            refreshing={compareQuery.isRefetching}
+            onRefresh={() => refetchAll(compareQuery)}
+          />
+        </div>
+      </header>
+
+      <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/75 px-3 py-1.5 text-xs sm:px-4">
+        <div className="flex flex-wrap items-center gap-1.5">
           {data.reports.map((rep, idx) => {
             const style = REPORT_SERIES_PALETTE[idx % REPORT_SERIES_PALETTE.length]!;
             return (
               <span
                 key={rep.summary.report_id}
-                className="inline-flex items-center gap-1.5 rounded-md border border-border-soft bg-inset/60 px-2.5 py-1"
+                className="inline-flex items-center gap-1.5 rounded-md border border-border-soft bg-card px-2.5 py-1 shadow-control"
               >
                 <i aria-hidden className={cn("size-2.5 flex-none rounded-full", style.dotClass)} />
                 <Link
                   to="/backtests/$reportId"
                   params={{ reportId: rep.summary.report_id }}
+                  search={{ from: origin }}
                   className="font-medium text-foreground hover:text-primary hover:underline"
                 >
                   {rep.summary.name}
@@ -801,56 +858,77 @@ export function BacktestCompareView({ reportIds, onBack }: BacktestCompareViewPr
             );
           })}
         </div>
-      </Card>
 
-      {compareQuery.error && <ErrorBanner error={compareQuery.error} />}
-      {customEtfError && (
-        <Banner tone="warn" variant="inline" role="alert">
-          {customEtfError}
-        </Banner>
-      )}
+        {common && (
+          <label className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
+            <span className="font-mono tabular-nums">共同完整区间 {commonRange}</span>
+            <Switch
+              size="sm"
+              aria-label="按共同完整区间比较净值和绩效"
+              checked={useCommonPeriod}
+              onCheckedChange={setUseCommonPeriod}
+            />
+          </label>
+        )}
+      </div>
 
-      <section aria-label="配置差异对比">
-        <Card className="overflow-hidden">
-          <CardHeader
-            title="配置差异对比"
-            aside={
-              <div className="flex items-center gap-3">
-                <Badge tone={diffCount > 0 ? "warn" : "mute"} className="font-mono tabular-nums">
-                  {diffCount} 项差异 / 共 {data.config_diffs.length} 项
-                </Badge>
-                <div className="flex items-center gap-1.5 text-2xs">
-                  <span className="text-muted-foreground">仅看差异项</span>
-                  <Switch
-                    size="sm"
-                    aria-label="仅看配置差异项"
-                    checked={onlyDiffs}
-                    onCheckedChange={setOnlyDiffs}
-                  />
-                </div>
-              </div>
-            }
-          />
-          {visibleConfigRows.length === 0 ? (
-            <div className="px-4 py-5 text-center text-xs text-muted-foreground">
-              所选报告在全部回测配置维度上完全一致。
-            </div>
-          ) : (
-            <DataTable>
-              <DataTableHeader>
-                <tr>
-                  <DataTableHead className="w-44">配置维度</DataTableHead>
-                    <DataTableHead className="w-24">比对结论</DataTableHead>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-[1560px] flex-col gap-4 p-4 sm:p-5">
+          {compareQuery.error && <ErrorBanner error={compareQuery.error} />}
+          {customEtfError && (
+            <Banner tone="warn" variant="inline" role="alert">
+              {customEtfError}
+            </Banner>
+          )}
+
+          <Card className="overflow-hidden">
+            <CardHeader
+              title="净值对比曲线"
+              aside={
+                <span className="text-2xs text-muted-foreground">
+                  {active === data ? "各报告原区间" : commonRange} · 基准 {benchmarkLabel}
+                </span>
+              }
+            />
+            <p className="border-b border-border-soft px-4 py-2 text-xs text-muted-foreground">
+              {!common
+                ? "所选报告没有共同完整交易区间，无法比较区间绩效和成交。下方展示各报告原区间。"
+                : useCommonPeriod
+                  ? "仅比较各报告均已收盘的交易日。组合按前次收盘总资产归一，承接原持仓。报告首日按初始本金归一。"
+                  : "各报告按原区间计算净值和绩效，曲线空缺处为报告未覆盖的交易日。"}
+            </p>
+            <BacktestComparisonNavChart
+              reports={data.reports}
+              series={active.aligned_series}
+              benchmarkLabel={benchmarkLabel}
+              benchmarkAvailable={active.benchmark_available}
+            />
+          </Card>
+
+          <section aria-label="核心绩效指标并排对比">
+            <Card className="overflow-hidden">
+              <CardHeader
+                title="核心绩效指标并排对比"
+                aside={
+                  <span className="text-2xs text-muted-foreground">
+                    {active === data ? "各报告原区间" : commonRange} · 基准 {benchmarkLabel}
+                  </span>
+                }
+              />
+              <DataTable>
+                <DataTableHeader>
+                  <tr>
+                    <DataTableHead className="w-52">绩效指标</DataTableHead>
                     {data.reports.map((rep, idx) => {
                       const style = REPORT_SERIES_PALETTE[idx % REPORT_SERIES_PALETTE.length]!;
                       return (
-                        <DataTableHead key={rep.summary.report_id}>
-                          <span className="inline-flex items-center gap-1.5">
+                        <DataTableHead key={rep.summary.report_id} numeric>
+                          <span className="inline-flex items-center justify-end gap-1.5">
                             <i
                               aria-hidden
                               className={cn("size-2 flex-none rounded-full", style.dotClass)}
                             />
-                            <span className="max-w-[220px] truncate text-foreground">
+                            <span className="max-w-[200px] truncate font-sans text-foreground">
                               {rep.summary.name}
                             </span>
                           </span>
@@ -860,30 +938,28 @@ export function BacktestCompareView({ reportIds, onBack }: BacktestCompareViewPr
                   </tr>
                 </DataTableHeader>
                 <DataTableBody>
-                  {visibleConfigRows.map((row) => (
-                    <DataTableRow
-                      key={row.key}
-                      className={row.has_diff ? "bg-warn-surface/40" : undefined}
-                    >
+                  {active.metric_rows.map((row: BacktestMetricComparisonRow) => (
+                    <DataTableRow key={row.key}>
                       <DataTableCell className="font-medium text-foreground">
                         {row.label}
                       </DataTableCell>
-                      <DataTableCell>
-                        <Badge tone={row.has_diff ? "warn" : "mute"}>
-                          {row.has_diff ? "存在差异" : "一致"}
-                        </Badge>
-                      </DataTableCell>
                       {data.reports.map((rep) => {
-                        const val = row.values[rep.summary.report_id] ?? "—";
+                        const cell = formatMetricCell(
+                          row.key,
+                          row.values[rep.summary.report_id],
+                          active.benchmark_available,
+                        );
                         return (
                           <DataTableCell
                             key={rep.summary.report_id}
+                            numeric
                             className={cn(
-                              "max-w-xs whitespace-normal font-mono text-2xs leading-relaxed break-words tabular-nums",
-                              row.has_diff ? "font-medium text-foreground" : "text-muted-foreground",
+                              "tabular-nums",
+                              row.key === "total_return" && "font-semibold",
+                              cell.toneClass,
                             )}
                           >
-                            {val}
+                            {cell.text}
                           </DataTableCell>
                         );
                       })}
@@ -891,107 +967,97 @@ export function BacktestCompareView({ reportIds, onBack }: BacktestCompareViewPr
                   ))}
                 </DataTableBody>
               </DataTable>
-          )}
-        </Card>
-      </section>
+            </Card>
+          </section>
 
-      <Card className="overflow-hidden">
-        <CardHeader
-          title="净值对比曲线"
-          aside={
-            common && (
-              <label className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span className="tabular-nums">共同完整区间 {commonRange}</span>
-                <Switch
-                  size="sm"
-                  aria-label="按共同完整区间比较净值和绩效"
-                  checked={useCommonPeriod}
-                  onCheckedChange={setUseCommonPeriod}
-                />
-              </label>
-            )
-          }
-        />
-        <p className="px-4 py-2 text-xs text-muted-foreground">
-          {!common
-            ? "所选报告没有共同完整交易区间，无法比较区间绩效和成交。下方展示各报告原区间。"
-            : useCommonPeriod
-              ? "仅比较各报告均已收盘的交易日。组合按前次收盘总资产归一，承接原持仓。报告首日按初始本金归一。"
-              : "各报告按原区间计算净值和绩效，曲线空缺处为报告未覆盖的交易日。"}
-        </p>
-        <BacktestComparisonNavChart
-          reports={data.reports}
-          series={active.aligned_series}
-          benchmarkLabel={benchmarkLabel}
-          benchmarkAvailable={active.benchmark_available}
-        />
-      </Card>
-
-      <section aria-label="核心绩效指标并排对比">
-        <Card className="overflow-hidden">
-          <CardHeader
-            title="核心绩效指标并排对比"
-            aside={
-              <span className="text-2xs text-muted-foreground">
-                {active === data ? "各报告原区间" : commonRange} · 基准 {benchmarkLabel}
-              </span>
-            }
-          />
-          <DataTable>
-            <DataTableHeader>
-              <tr>
-                <DataTableHead className="w-52">绩效指标</DataTableHead>
-                  {data.reports.map((rep, idx) => {
-                    const style = REPORT_SERIES_PALETTE[idx % REPORT_SERIES_PALETTE.length]!;
-                    return (
-                      <DataTableHead key={rep.summary.report_id} numeric>
-                        <span className="inline-flex items-center justify-end gap-1.5">
-                          <i
-                            aria-hidden
-                            className={cn("size-2 flex-none rounded-full", style.dotClass)}
-                          />
-                          <span className="max-w-[200px] truncate font-sans text-foreground">
-                            {rep.summary.name}
-                          </span>
-                        </span>
-                      </DataTableHead>
-                    );
-                  })}
-                </tr>
-              </DataTableHeader>
-              <DataTableBody>
-                {active.metric_rows.map((row: BacktestMetricComparisonRow) => (
-                  <DataTableRow key={row.key}>
-                    <DataTableCell className="font-medium text-foreground">
-                      {row.label}
-                    </DataTableCell>
-                    {data.reports.map((rep) => {
-                      const cell = formatMetricCell(
-                        row.key,
-                        row.values[rep.summary.report_id],
-                        active.benchmark_available,
-                      );
-                      return (
-                        <DataTableCell
-                          key={rep.summary.report_id}
-                          numeric
-                          className={cn(
-                            "tabular-nums",
-                            row.key === "total_return" && "font-semibold",
-                            cell.toneClass,
-                          )}
-                        >
-                          {cell.text}
+          <section aria-label="配置差异对比">
+            <Card className="overflow-hidden">
+              <CardHeader
+                title="配置差异对比"
+                aside={
+                  <div className="flex items-center gap-3">
+                    <Badge tone={diffCount > 0 ? "warn" : "mute"} className="font-mono tabular-nums">
+                      {diffCount} 项差异 / 共 {data.config_diffs.length} 项
+                    </Badge>
+                    <div className="flex items-center gap-1.5 text-2xs">
+                      <span className="text-muted-foreground">仅看差异项</span>
+                      <Switch
+                        size="sm"
+                        aria-label="仅看配置差异项"
+                        checked={onlyDiffs}
+                        onCheckedChange={setOnlyDiffs}
+                      />
+                    </div>
+                  </div>
+                }
+              />
+              {visibleConfigRows.length === 0 ? (
+                <div className="px-4 py-5 text-center text-xs text-muted-foreground">
+                  所选报告在全部回测配置维度上完全一致。
+                </div>
+              ) : (
+                <DataTable>
+                  <DataTableHeader>
+                    <tr>
+                      <DataTableHead className="w-44">配置维度</DataTableHead>
+                      <DataTableHead className="w-24">比对结论</DataTableHead>
+                      {data.reports.map((rep, idx) => {
+                        const style = REPORT_SERIES_PALETTE[idx % REPORT_SERIES_PALETTE.length]!;
+                        return (
+                          <DataTableHead key={rep.summary.report_id}>
+                            <span className="inline-flex items-center gap-1.5">
+                              <i
+                                aria-hidden
+                                className={cn("size-2 flex-none rounded-full", style.dotClass)}
+                              />
+                              <span className="max-w-[220px] truncate text-foreground">
+                                {rep.summary.name}
+                              </span>
+                            </span>
+                          </DataTableHead>
+                        );
+                      })}
+                    </tr>
+                  </DataTableHeader>
+                  <DataTableBody>
+                    {visibleConfigRows.map((row) => (
+                      <DataTableRow
+                        key={row.key}
+                        className={row.has_diff ? "bg-warn-surface/40" : undefined}
+                      >
+                        <DataTableCell className="font-medium text-foreground">
+                          {row.label}
                         </DataTableCell>
-                      );
-                    })}
-                  </DataTableRow>
-                ))}
-              </DataTableBody>
-            </DataTable>
-        </Card>
-      </section>
-      {common && <FillDifferences reports={data.reports} period={common} range={commonRange} />}
+                        <DataTableCell>
+                          <Badge tone={row.has_diff ? "warn" : "mute"}>
+                            {row.has_diff ? "存在差异" : "一致"}
+                          </Badge>
+                        </DataTableCell>
+                        {data.reports.map((rep) => {
+                          const val = row.values[rep.summary.report_id] ?? "—";
+                          return (
+                            <DataTableCell
+                              key={rep.summary.report_id}
+                              className={cn(
+                                "max-w-xs whitespace-normal font-mono text-2xs leading-relaxed break-words tabular-nums",
+                                row.has_diff ? "font-medium text-foreground" : "text-muted-foreground",
+                              )}
+                            >
+                              {val}
+                            </DataTableCell>
+                          );
+                        })}
+                      </DataTableRow>
+                    ))}
+                  </DataTableBody>
+                </DataTable>
+              )}
+            </Card>
+          </section>
+
+          {common && <FillDifferences reports={data.reports} period={common} range={commonRange} />}
+        </div>
+      </div>
     </div>
   );
 }

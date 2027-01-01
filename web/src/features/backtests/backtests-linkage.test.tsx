@@ -1230,12 +1230,12 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     window.history.replaceState(null, "", "#/backtests/bt-trace-1");
     const { container } = renderApp();
 
-    const ledgersRegion = await screen.findByRole("region", { name: "回测交易账本明细" });
-    await user.click(within(ledgersRegion).getByRole("tab", { name: /运行轮次追溯/ }));
+    const workspaceTabs = await screen.findByRole("tablist", { name: "回测报告主视图" });
+    await user.click(within(workspaceTabs).getByRole("tab", { name: "轮次画布" }));
 
     const traceRegion = await screen.findByRole("region", { name: "运行轮次追溯视图" });
     const roundListRegion = within(traceRegion).getByRole("region", { name: "运行轮次列表" });
-    expect(roundListRegion.parentElement).toHaveClass("lg:h-[clamp(660px,76vh,800px)]", "lg:overflow-hidden");
+    expect(roundListRegion.parentElement).toHaveClass("min-h-0", "flex-1", "lg:overflow-hidden");
     expect(within(roundListRegion).getByText("计划 1")).toBeInTheDocument();
     expect(within(roundListRegion).getByText("委托 1")).toBeInTheDocument();
     expect(within(roundListRegion).getByText("跳过 1")).toBeInTheDocument();
@@ -1559,7 +1559,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     const portMembersSpy = vi.spyOn(api, "backtestRunPortMembers");
     const stockSpy = vi.spyOn(api, "traceBacktestRunStock");
 
-    window.history.replaceState(null, "", "#/backtests/bt-summary-only-1");
+    window.history.replaceState(null, "", "#/backtests/bt-summary-only-1?tab=diagnostics");
     renderApp();
 
     const diagnostics = await screen.findByRole("region", { name: "假设与数据质量警示" });
@@ -1599,7 +1599,10 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(stockSpy).not.toHaveBeenCalled();
     await user.click(within(traceRegion).getByRole("button", { name: /历史锁定候选池.*入 0 · 出 2 · 跳 0/ }));
     expect(await within(traceRegion).findByText("历史锁定候选池 · 出口计数摘要")).toBeInTheDocument();
-    await user.click(within(diagnostics).getByRole("button", { name: "查看第 52 轮" }));
+    const workspaceTabs = screen.getByRole("tablist", { name: "回测报告主视图" });
+    await user.click(within(workspaceTabs).getByRole("tab", { name: /诊断与执行/ }));
+    const diagnosticsAgain = await screen.findByRole("region", { name: "假设与数据质量警示" });
+    await user.click(within(diagnosticsAgain).getByRole("button", { name: "查看第 52 轮" }));
     expect(await screen.findByText("涨幅分流 · 出口计数摘要")).toBeInTheDocument();
   }, 15_000);
 
@@ -2287,8 +2290,8 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     window.history.replaceState(null, "", "#/backtests/bt-trace-page-1");
     renderApp();
 
-    const ledgersRegion = await screen.findByRole("region", { name: "回测交易账本明细" });
-    await user.click(within(ledgersRegion).getByRole("tab", { name: /运行轮次追溯/ }));
+    const workspaceTabs = await screen.findByRole("tablist", { name: "回测报告主视图" });
+    await user.click(within(workspaceTabs).getByRole("tab", { name: "轮次画布" }));
 
     const traceRegion = await screen.findByRole("region", { name: "运行轮次追溯视图" });
     const roundListRegion = within(traceRegion).getByRole("region", { name: "运行轮次列表" });
