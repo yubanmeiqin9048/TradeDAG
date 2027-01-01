@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
   ArrowUpRight,
+  ChevronRight,
   History,
   Pencil,
   Plus,
@@ -11,9 +12,9 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { backtestsListQueryOptions } from "@/shared/api/queries";
+import { backtestReportQueryOptions, backtestsListQueryOptions } from "@/shared/api/queries";
 import {
   api,
   type BacktestReportSortKey,
@@ -87,16 +88,100 @@ function serverStatuses(filter: StatusFilterKey): BacktestTaskStatus[] | undefin
 export interface BacktestReportListViewProps {
   headerActionsExtra?: ReactNode;
   renderSelectionHead?: () => ReactNode;
-  renderSelectionCell?: (report: BacktestReportSummary) => ReactNode;
+  renderSelectionCell?: (report: BacktestReportSummary, unit?: BacktestReportSummary["units"][number]) => ReactNode;
+  initialExpanded?: string[];
   onReportDeleted?: (reportId: string) => void;
+}
+
+function PerformanceCells({
+  metrics,
+  equity,
+  capital,
+}: {
+  metrics: Pick<BacktestReportSummary, "total_return" | "cagr" | "max_drawdown" | "sharpe_ratio">;
+  equity?: string | null;
+  capital: string;
+}) {
+  const numeric = "px-3 py-2 text-right font-mono whitespace-nowrap tabular-nums";
+  return (
+    <>
+      <td className={cn(numeric, "font-semibold", metricToneClass(metrics.total_return))}>
+        {metrics.total_return != null ? signedRatioPercent(metrics.total_return) : "—"}
+      </td>
+      <td className={cn(numeric, metricToneClass(metrics.cagr))}>
+        {metrics.cagr != null ? signedRatioPercent(metrics.cagr) : "—"}
+      </td>
+      <td className={cn(numeric, Number(metrics.max_drawdown) > 0 && "text-loss-fg")}>
+        {metrics.max_drawdown != null ? maxDrawdownPercent(metrics.max_drawdown) : "—"}
+      </td>
+      <td className={numeric}>
+        {metrics.sharpe_ratio != null ? roundDecimal(metrics.sharpe_ratio, 2) : "—"}
+      </td>
+      <td className={cn(numeric, equity == null && "text-faint")}>{yuan(equity ?? capital)}</td>
+    </>
+  );
+}
+
+function UnitRows({
+  report,
+  renderSelectionCell,
+}: {
+  report: BacktestReportSummary;
+  renderSelectionCell: BacktestReportListViewProps["renderSelectionCell"];
+}) {
+  const detail = useQuery(backtestReportQueryOptions(report.report_id));
+  const scopes = new Map(detail.data?.units.map((scope) => [scope.scope_id, scope]));
+  return (
+    <>
+      {detail.error && (
+        <DataTableRow>
+          <td colSpan={renderSelectionCell ? 10 : 9} className="p-2">
+            <ErrorBanner error={detail.error} />
+            <Button size="sm" variant="ghost" onClick={() => void detail.refetch()}>重新加载单元绩效</Button>
+          </td>
+        </DataTableRow>
+      )}
+      {report.units.map((unit) => {
+        const scope = scopes.get(unit.unit_id);
+        return (
+          <DataTableRow key={unit.unit_id} className="bg-inset/40">
+            {renderSelectionCell && <td className="px-3">{renderSelectionCell(report, unit)}</td>}
+            <td className="py-2 pr-3 pl-9" colSpan={2}>
+              <Link
+                to="/backtests/$reportId"
+                params={{ reportId: report.report_id }}
+                search={{ unit: unit.unit_id }}
+                className="border-l-2 border-border pl-2 font-medium text-foreground hover:text-primary hover:underline"
+              >
+                {unit.name}
+              </Link>
+            </td>
+            <td className="px-3 text-2xs whitespace-nowrap text-muted-foreground">
+              初始资金 <span className="font-mono tabular-nums">{yuan(unit.initial_capital)}</span>
+            </td>
+            {scope ? (
+              <PerformanceCells metrics={scope.metrics} equity={scope.ending_equity} capital={unit.initial_capital} />
+            ) : (
+              <td colSpan={5} className="px-3 text-center text-faint">
+                {detail.isPending ? <Skeleton className="h-4 w-full" /> : "暂无单元绩效"}
+              </td>
+            )}
+            <td />
+          </DataTableRow>
+        );
+      })}
+    </>
+  );
 }
 
 export function BacktestReportListView({
   headerActionsExtra,
   renderSelectionHead,
   renderSelectionCell,
+  initialExpanded = [],
   onReportDeleted,
 }: BacktestReportListViewProps = {}) {
+  const [expanded, setExpanded] = useState(initialExpanded);
   const [createOpen, setCreateOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilterKey>("all");
   const [searchInput, setSearchInput] = useState("");
@@ -459,182 +544,153 @@ export function BacktestReportListView({
                   const reasonText = report.error?.message ?? report.status_reason;
                   const planningSkipCount = report.planning_skip_count ?? 0;
                   const incomputableNodeCount = report.incomputable_node_count ?? 0;
+                  const isExpanded = expanded.includes(report.report_id);
+                  const hasUnits = report.status === "completed" && report.units.length > 0;
                   return (
-                    <DataTableRow key={report.report_id}>
-                      {renderSelectionCell && (
-                        <td className="px-3 py-2.5 align-middle">{renderSelectionCell(report)}</td>
-                      )}
-                      <td className="max-w-md px-4 py-2.5">
-                        <div className="flex flex-col gap-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
+                    <Fragment key={report.report_id}>
+                      <DataTableRow>
+                        {renderSelectionCell && (
+                          <td className="px-3 py-2.5 align-middle">{renderSelectionCell(report)}</td>
+                        )}
+                        <td className="max-w-md px-4 py-2.5">
+                          <div className="flex flex-col gap-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {hasUnits && (
+                                <button
+                                  type="button"
+                                  aria-expanded={isExpanded}
+                                  aria-label={`${isExpanded ? "收起" : "展开"}单元绩效 ${report.name}`}
+                                  onClick={() => setExpanded((prev) => isExpanded
+                                    ? prev.filter((id) => id !== report.report_id)
+                                    : [...prev, report.report_id])}
+                                  className="inline-flex h-6 cursor-pointer items-center gap-0.5 rounded-md bg-inset px-1.5 text-2xs font-medium text-body hover:bg-accent"
+                                >
+                                  <ChevronRight className={cn("size-3.5", isExpanded && "rotate-90")} />
+                                  {report.units.length} 单元
+                                </button>
+                              )}
+                              <Link
+                                to="/backtests/$reportId"
+                                params={{ reportId: report.report_id }}
+                                className="font-semibold text-foreground hover:text-primary hover:underline"
+                              >
+                                {report.name}
+                              </Link>
+                              {report.origin === "canvas_replay" && (
+                                <Badge tone="mute">画布回放转存</Badge>
+                              )}
+                              {planningSkipCount > 0 && (
+                                <Badge
+                                  tone="warn"
+                                  title={`规划跳过 ${planningSkipCount} 次`}
+                                  className="font-mono tabular-nums"
+                                >
+                                  <AlertTriangle aria-hidden className="size-3 flex-none" />
+                                  规划跳过 {planningSkipCount}
+                                </Badge>
+                              )}
+                              {incomputableNodeCount > 0 && (
+                                <Badge
+                                  tone="fail"
+                                  title={`不可计算/异常节点 ${incomputableNodeCount} 次`}
+                                  className="font-mono tabular-nums"
+                                >
+                                  <AlertTriangle aria-hidden className="size-3 flex-none" />
+                                  异常节点 {incomputableNodeCount}
+                                </Badge>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
+                              {report.workflows.map((wf) => (
+                                <span
+                                  key={`${wf.workflow_id}:${wf.revision_id}`}
+                                  className="inline-flex items-center gap-1 rounded bg-inset px-1.5 py-0.5 text-[11px] text-body"
+                                >
+                                  <span>{wf.workflow_name}</span>
+                                  <span className="font-mono text-faint">
+                                    {wf.source_kind === "draft"
+                                      ? "草稿"
+                                      : shortId(wf.revision_id, "r-")}
+                                  </span>
+                                </span>
+                              ))}
+                              <span className="font-mono text-faint tabular-nums">
+                                创建于 {beijingDateTime(report.created_at)}
+                              </span>
+                            </div>
+                            {report.notes && (
+                              <p className="truncate text-2xs text-faint">{report.notes}</p>
+                            )}
+                            {reasonText && (
+                              <p
+                                className={cn(
+                                  "text-2xs",
+                                  report.status === "failed" ? "text-fail-fg" : "text-warn-fg",
+                                )}
+                              >
+                                {reasonText}
+                              </p>
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
+                        </td>
+
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          <div className="flex flex-col gap-0.5 text-2xs">
+                            <span className="font-mono text-foreground tabular-nums">
+                              {report.start_date} ~ {report.end_date}（{report.trading_days_count} 日）
+                            </span>
+                            <span className="text-faint">
+                              {report.matching.matching_mode === "fine" ? "精细模式" : "标准模式"} · 基准{" "}
+                              <span className="font-mono">
+                                {formatBenchmarkSecurity(report.benchmark_security)}
+                              </span>
+                            </span>
+                          </div>
+                        </td>
+
+                        <PerformanceCells metrics={report} equity={report.ending_equity} capital={report.initial_capital} />
+
+                        <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1">
                             <Link
                               to="/backtests/$reportId"
                               params={{ reportId: report.report_id }}
-                              className="font-semibold text-foreground hover:text-primary hover:underline"
+                              className="inline-flex h-7 items-center gap-1 rounded-md border border-border-soft bg-card px-2 text-2xs font-medium text-foreground shadow-control transition-colors hover:bg-accent"
                             >
-                              {report.name}
+                              查看
                             </Link>
-                            {report.origin === "canvas_replay" && (
-                              <Badge tone="mute">画布回放转存</Badge>
-                            )}
-                            {planningSkipCount > 0 && (
-                              <Badge
-                                tone="warn"
-                                title={`规划跳过 ${planningSkipCount} 次`}
-                                className="font-mono tabular-nums"
-                              >
-                                <AlertTriangle aria-hidden className="size-3 flex-none" />
-                                规划跳过 {planningSkipCount}
-                              </Badge>
-                            )}
-                            {incomputableNodeCount > 0 && (
-                              <Badge
-                                tone="fail"
-                                title={`不可计算/异常节点 ${incomputableNodeCount} 次`}
-                                className="font-mono tabular-nums"
-                              >
-                                <AlertTriangle aria-hidden className="size-3 flex-none" />
-                                异常节点 {incomputableNodeCount}
-                              </Badge>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
-                            {report.workflows.map((wf) => (
-                              <span
-                                key={`${wf.workflow_id}:${wf.revision_id}`}
-                                className="inline-flex items-center gap-1 rounded bg-inset px-1.5 py-0.5 text-[11px] text-body"
-                              >
-                                <span>{wf.workflow_name}</span>
-                                <span className="font-mono text-faint">
-                                  {wf.source_kind === "draft"
-                                    ? "草稿"
-                                    : shortId(wf.revision_id, "r-")}
-                                </span>
-                              </span>
-                            ))}
-                            <span className="font-mono text-faint tabular-nums">
-                              创建于 {beijingDateTime(report.created_at)}
-                            </span>
-                          </div>
-                          {report.notes && (
-                            <p className="truncate text-2xs text-faint">{report.notes}</p>
-                          )}
-                          {reasonText && (
-                            <p
-                              className={cn(
-                                "text-2xs",
-                                report.status === "failed" ? "text-fail-fg" : "text-warn-fg",
-                              )}
-                            >
-                              {reasonText}
-                            </p>
-                          )}
-                        </div>
-                      </td>
-
-                      <td className="px-3 py-2.5 whitespace-nowrap">
-                        <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
-                      </td>
-
-                      <td className="px-3 py-2.5 whitespace-nowrap">
-                        <div className="flex flex-col gap-0.5 text-2xs">
-                          <span className="font-mono text-foreground tabular-nums">
-                            {report.start_date} ~ {report.end_date}（{report.trading_days_count} 日）
-                          </span>
-                          <span className="text-faint">
-                            {report.matching.matching_mode === "fine" ? "精细模式" : "标准模式"} · 基准{" "}
-                            <span className="font-mono">
-                              {formatBenchmarkSecurity(report.benchmark_security)}
-                            </span>
-                          </span>
-                        </div>
-                      </td>
-
-                      <td className="px-3 py-2.5 text-right font-mono whitespace-nowrap tabular-nums">
-                        {report.total_return != null ? (
-                          <span className={cn("font-semibold", metricToneClass(report.total_return))}>
-                            {signedRatioPercent(report.total_return)}
-                          </span>
-                        ) : (
-                          <span className="text-faint">—</span>
-                        )}
-                      </td>
-
-                      <td className="px-3 py-2.5 text-right font-mono whitespace-nowrap tabular-nums">
-                        {report.cagr != null ? (
-                          <span className={metricToneClass(report.cagr)}>
-                            {signedRatioPercent(report.cagr)}
-                          </span>
-                        ) : (
-                          <span className="text-faint">—</span>
-                        )}
-                      </td>
-
-                      <td className="px-3 py-2.5 text-right font-mono whitespace-nowrap tabular-nums">
-                        {report.max_drawdown != null ? (
-                          <span
-                            className={
-                              Number(report.max_drawdown) > 0 ? "text-loss-fg" : "text-foreground"
-                            }
-                          >
-                            {maxDrawdownPercent(report.max_drawdown)}
-                          </span>
-                        ) : (
-                          <span className="text-faint">—</span>
-                        )}
-                      </td>
-
-                      <td className="px-3 py-2.5 text-right font-mono whitespace-nowrap tabular-nums">
-                        {report.sharpe_ratio != null ? (
-                          <span className="text-foreground">
-                            {roundDecimal(report.sharpe_ratio, 2)}
-                          </span>
-                        ) : (
-                          <span className="text-faint">—</span>
-                        )}
-                      </td>
-
-                      <td className="px-3 py-2.5 text-right font-mono whitespace-nowrap tabular-nums">
-                        {report.ending_equity != null ? (
-                          <span className="text-foreground">{yuan(report.ending_equity)}</span>
-                        ) : (
-                          <span className="text-faint">{yuan(report.initial_capital)}</span>
-                        )}
-                      </td>
-
-                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center justify-end gap-1">
-                          <Link
-                            to="/backtests/$reportId"
-                            params={{ reportId: report.report_id }}
-                            className="inline-flex h-7 items-center gap-1 rounded-md border border-border-soft bg-card px-2 text-2xs font-medium text-foreground shadow-control transition-colors hover:bg-accent"
-                          >
-                            查看
-                          </Link>
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            aria-label={`编辑报告 ${report.name}`}
-                            onClick={() => setEditingReport(report)}
-                          >
-                            <Pencil className="size-3.5" />
-                          </Button>
-                          {!isRunning && (
                             <Button
                               type="button"
                               size="icon"
                               variant="ghost"
-                              aria-label={`删除报告 ${report.name}`}
-                              onClick={() => setDeletingReport(report)}
-                              className="text-muted-foreground hover:text-fail-fg"
+                              aria-label={`编辑报告 ${report.name}`}
+                              onClick={() => setEditingReport(report)}
                             >
-                              <Trash2 className="size-3.5" />
+                              <Pencil className="size-3.5" />
                             </Button>
-                          )}
-                        </div>
-                      </td>
-                    </DataTableRow>
+                            {!isRunning && (
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                aria-label={`删除报告 ${report.name}`}
+                                onClick={() => setDeletingReport(report)}
+                                className="text-muted-foreground hover:text-fail-fg"
+                              >
+                                <Trash2 className="size-3.5" />
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </DataTableRow>
+                      {hasUnits && isExpanded && (
+                        <UnitRows report={report} renderSelectionCell={renderSelectionCell} />
+                      )}
+                    </Fragment>
                   );
                 })}
               </DataTableBody>

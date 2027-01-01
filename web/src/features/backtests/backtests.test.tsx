@@ -912,6 +912,95 @@ function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReport
   };
 }
 
+it("从详情比较同报告单元，联动净值与回撤，返回列表后可展开并加入其他报告的单元", async () => {
+  const user = userEvent.setup();
+  mockBaseShell();
+  const detail = makeReportDetailFixture();
+  const first = detail.summary;
+  const other = { ...first, report_id: "bt-other", name: "另一份报告" };
+  const live = detail.units[0]!;
+  const sim = {
+    ...live,
+    scope_id: "u-sim",
+    name: "对冲虚拟单元",
+    unit_config: first.units[1]!,
+    metrics: { ...live.metrics, total_return: "-0.03" },
+  };
+  detail.units = [live, sim];
+  vi.spyOn(api, "getBacktestReport").mockImplementation(async (id) => ({
+    ...detail, summary: id === first.report_id ? first : other,
+  }));
+  vi.spyOn(api, "listBacktests").mockResolvedValue({ items: [first, other], total: 2, refreshed_at: NOW });
+  const compare = vi.spyOn(api, "compareBacktests").mockImplementation(async ({ targets }) => {
+    const reports = targets!.map(({ report_id, scope_id }) => {
+      const scope = scope_id === live.scope_id ? live : sim;
+      return {
+        summary: report_id === first.report_id ? first : other,
+        scope_id,
+        scope_name: scope.name,
+        comparison_id: `${report_id}:${scope_id}`,
+        locked_config: detail.locked_config,
+        assumptions: null,
+        metrics: scope.metrics,
+      };
+    });
+    return {
+      benchmark_security: detail.benchmark_security,
+      benchmark_available: true,
+      reports,
+      config_diffs: [],
+      aligned_dates: live.equity_curve.map((point) => point.trading_date),
+      aligned_series: live.equity_curve.map((point) => ({
+        trading_date: point.trading_date,
+        benchmark_nav: point.benchmark_nav,
+        nav_by_report: { "bt-detail-1:u-live": point.nav, "bt-detail-1:u-sim": "0.9700" },
+        drawdown_by_report: { "bt-detail-1:u-live": point.drawdown, "bt-detail-1:u-sim": "-0.03" },
+      })),
+      metric_rows: [{
+        key: "total_return", label: "累计收益率",
+        values: Object.fromEntries(reports.map((r) => [r.comparison_id, r.metrics.total_return])),
+      }],
+      common_period: null,
+    };
+  });
+
+  window.history.replaceState(null, "", "#/backtests/bt-detail-1?benchmark=SZ399006");
+  renderApp();
+  await user.click(await screen.findByRole("button", { name: "对比单元" }, { timeout: 10_000 }));
+  const picker = await screen.findByRole("dialog", { name: "选择对比对象" });
+  const simCheckbox = within(picker).getByRole("checkbox", { name: sim.name });
+  await user.click(simCheckbox);
+  expect(within(picker).getByRole("button", { name: /开始对比/ })).toBeDisabled();
+  await user.click(simCheckbox);
+  await user.click(within(picker).getByRole("button", { name: /开始对比/ }));
+  const metrics = await screen.findByRole("region", { name: "核心绩效指标并排对比" });
+  const targets = detail.units.map((unit) => ({ report_id: first.report_id, scope_id: unit.scope_id }));
+  expect(compare).toHaveBeenCalledWith({ targets, benchmark: "SZ399006" }, expect.anything());
+  expect(within(metrics).getByText("+24.10%")).toBeInTheDocument();
+  expect(within(metrics).getByText("-3.00%")).toBeInTheDocument();
+  const nav = screen.getByRole("img", { name: "净值与基准叠加对比曲线" });
+  const drawdown = screen.getByRole("img", { name: "回撤叠加对比曲线" });
+  expect(drawdown.querySelectorAll("path")).toHaveLength(2);
+  expect(screen.getByText("1.2410")).toBeInTheDocument();
+  fireEvent.mouseEnter(drawdown.querySelector("[data-hit-date='2026-09-01']")!);
+  expect(screen.queryByText("1.2410")).not.toBeInTheDocument();
+  expect(screen.queryByText("-1.50%", { selector: "b" })).not.toBeInTheDocument();
+  fireEvent.mouseEnter(nav.querySelector("[data-hit-date='2026-10-30']")!);
+  expect(screen.getByText("-1.50%", { selector: "b" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /对冲虚拟单元/ }).getAttribute("href")).toContain("unit=u-sim");
+
+  await user.click(screen.getByRole("button", { name: "返回报告列表" }));
+  expect(await screen.findByRole("checkbox", { name: /勾选对比单元 双图精调正式报告 · 主攻实盘单元/ })).toBeChecked();
+  expect(await screen.findByText("+24.10%")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "展开单元绩效 另一份报告" }));
+  await user.click(screen.getByRole("checkbox", { name: "勾选对比单元 另一份报告 · 主攻实盘单元" }));
+  await user.click(screen.getByRole("button", { name: "收起单元绩效 另一份报告" }));
+  await user.click(screen.getByRole("button", { name: "并排对比（3）" }));
+  await waitFor(() => expect(compare).toHaveBeenCalledWith({
+    targets: [...targets, { report_id: other.report_id, scope_id: live.scope_id }],
+  }, expect.anything()));
+}, 15_000);
+
 it("报告详情页醒目展示锁定修订、假设与降级/停牌警示横幅，并支持组合汇总/单回测单元及对比基准实时联动", async () => {
   const user = userEvent.setup();
   mockBaseShell();

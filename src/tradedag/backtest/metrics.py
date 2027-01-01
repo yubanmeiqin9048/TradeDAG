@@ -41,6 +41,7 @@ from tradedag.backtest.models import (
     BacktestAssumptionsSummary,
     BacktestCommonPeriod,
     BacktestComparisonResponse,
+    BacktestComparisonTarget,
     BacktestConfigDiffRow,
     BacktestDailySnapshot,
     BacktestDividendRecord,
@@ -438,71 +439,58 @@ def _format_fee_rule(rule: FeeRule) -> str:
     )
 
 
+def _format_limit(value: Decimal | None) -> str:
+    return f"{(value * 100).normalize():f}%" if value is not None else "不限"
+
+
 def _build_config_diffs(
-    entries: Sequence[tuple[BacktestReportSummary, LockedBacktestConfig]],
+    entries: Sequence[ComparedBacktestReport],
 ) -> tuple[BacktestConfigDiffRow, ...]:
-    dimensions: list[tuple[str, str, dict[str, str]]] = []
-
-    wf_vals = {
-        s.report_id: ", ".join(f"{w.workflow_name}@{w.revision_id[:8]}({w.source_kind})" for w in cfg.workflows)
-        for s, cfg in entries
-    }
-    dimensions.append(("workflows", "工作流与修订版本", wf_vals))
-
-    date_vals = {
-        s.report_id: f"{s.start_date.isoformat()} ~ {s.end_date.isoformat()} ({s.trading_days_count}日)"
-        for s, _ in entries
-    }
-    dimensions.append(("date_range", "回测起止区间", date_vals))
-
-    cap_vals = {s.report_id: ", ".join(f"{u.name}:{u.initial_capital}" for u in cfg.units) for s, cfg in entries}
-    dimensions.append(("unit_capital", "回测单元与初始资金", cap_vals))
-
-    fee_vals = {
-        s.report_id: "; ".join(f"{u.name}[{_format_fee_rule(u.fee_rule)}]" for u in cfg.units) for s, cfg in entries
-    }
-    dimensions.append(("fee_rules", "交易费用规则", fee_vals))
-
-    mode_vals = {
-        s.report_id: (f"精细模式({cfg.matching.fine_fallback})" if cfg.matching.matching_mode == "fine" else "标准模式")
-        for s, cfg in entries
-    }
-    dimensions.append(("matching_mode", "回测撮合模式", mode_vals))
-
-    slip_vals = {
-        s.report_id: f"{cfg.matching.slippage_value.normalize()} {'跳' if cfg.matching.slippage_mode == 'ticks' else 'bps'}"
-        for s, cfg in entries
-    }
-    dimensions.append(("slippage", "滑点配置", slip_vals))
-
-    cap_part_vals = {
-        s.report_id: (
-            f"{(cfg.matching.volume_participation_cap * Decimal(100)).normalize()}%"
-            if cfg.matching.volume_participation_cap is not None
-            else "不限"
+    rows: dict[tuple[str, str], dict[str, str]] = defaultdict(dict)
+    for entry in entries:
+        column = entry.comparison_id
+        summary = entry.summary
+        config = entry.locked_config
+        matching = config.matching
+        approx = config.approximations
+        units = config.units
+        if entry.scope_id != "portfolio":
+            units = tuple(u for u in units if u.unit_id == entry.scope_id)
+        rows["workflows", "工作流与修订版本"][column] = ", ".join(
+            f"{w.workflow_name}@{w.revision_id[:8]}({w.source_kind})" for w in config.workflows
         )
-        for s, cfg in entries
-    }
-    dimensions.append(("volume_participation_cap", "成交量参与比例上限", cap_part_vals))
-
-    approx_vals = {
-        s.report_id: (
-            f"盘口定价={'开' if cfg.approximations.book_pricing else '关'}, "
-            f"静态属性={'开' if cfg.approximations.static_facts else '关'}, "
-            f"非时点选股={'开' if cfg.approximations.non_pit_sources else '关'}"
+        rows["date_range", "回测起止区间"][column] = (
+            f"{summary.start_date} ~ {summary.end_date} ({summary.trading_days_count}日)"
         )
-        for s, cfg in entries
-    }
-    dimensions.append(("approximations", "历史近似开关", approx_vals))
+        rows["unit_capital", "回测单元与初始资金"][column] = ", ".join(f"{u.name}:{u.initial_capital}" for u in units)
+        rows["fee_rules", "交易费用规则"][column] = "; ".join(
+            f"{u.name}[{_format_fee_rule(u.fee_rule)}]" if len(units) > 1 else _format_fee_rule(u.fee_rule)
+            for u in units
+        )
+        rows["position_limits", "持股与仓位上限"][column] = "; ".join(
+            (f"{u.name} " if len(units) > 1 else "")
+            + f"持股 {u.max_holdings} 只，总仓位 {_format_limit(u.base_position_limit_pct)}，"
+            + f"单股 {_format_limit(u.max_single_position_pct)}"
+            for u in units
+        )
+        rows["matching_mode", "回测撮合模式"][column] = (
+            f"精细模式({matching.fine_fallback})" if matching.matching_mode == "fine" else "标准模式"
+        )
+        rows["slippage", "滑点配置"][column] = (
+            f"{matching.slippage_value.normalize():f} {'跳' if matching.slippage_mode == 'ticks' else 'bps'}"
+        )
+        rows["volume_participation_cap", "成交量参与比例上限"][column] = _format_limit(
+            matching.volume_participation_cap
+        )
+        rows["approximations", "历史近似开关"][column] = (
+            f"盘口定价={'开' if approx.book_pricing else '关'}, "
+            f"静态属性={'开' if approx.static_facts else '关'}, "
+            f"非时点选股={'开' if approx.non_pit_sources else '关'}"
+        )
 
     return tuple(
-        BacktestConfigDiffRow(
-            key=key,
-            label=label,
-            has_diff=len(set(vals.values())) > 1,
-            values=vals,
-        )
-        for key, label, vals in dimensions
+        BacktestConfigDiffRow(key=key, label=label, has_diff=len(set(values.values())) > 1, values=values)
+        for (key, label), values in rows.items()
     )
 
 
@@ -525,7 +513,7 @@ _COMPARISON_METRIC_FIELDS: tuple[tuple[str, str], ...] = (
 )
 
 
-type _ComparisonLedger = tuple[
+type ScopeLedger = tuple[
     Sequence[BacktestDailySnapshot],
     Sequence[BacktestOrderRecord],
     Sequence[BacktestFillRecord],
@@ -614,18 +602,21 @@ def _common_benchmark(
 def _common_period(
     reports: Sequence[ComparedBacktestReport],
     performances: Mapping[str, BacktestScopePerformance],
-    ledgers: Mapping[str, _ComparisonLedger],
+    ledgers: Mapping[str, ScopeLedger],
     aligned_dates: Sequence[date],
     aligned_benchmark_nav: Mapping[date, Decimal],
     valuation_at: datetime,
 ) -> BacktestCommonPeriod | None:
     cutoff = closed_session_cutoff(valuation_at)
     common_days = {day for day in aligned_dates if day <= cutoff}
-    unit_ids = {unit.unit_id for unit in reports[0].locked_config.units}
+    unit_ids = None
+    if all(report.scope_id == "portfolio" for report in reports):
+        unit_ids = {unit.unit_id for unit in reports[0].locked_config.units}
     for report in reports:
-        snapshots, _, _, _ = ledgers[report.summary.report_id]
+        snapshots, _, _, _ = ledgers[report.comparison_id]
         common_days.intersection_update(snap.trading_date for snap in snapshots)
-        unit_ids.intersection_update(unit.unit_id for unit in report.locked_config.units)
+        if unit_ids is not None:
+            unit_ids.intersection_update(unit.unit_id for unit in report.locked_config.units)
     if not common_days:
         return None
 
@@ -637,13 +628,14 @@ def _common_period(
     period_performances: dict[str, BacktestScopePerformance] = {}
     fills_by_report: dict[str, Sequence[BacktestFillRecord]] = {}
     for report in reports:
-        rid = report.summary.report_id
+        rid = report.comparison_id
         snapshots, orders, fills, dividends = ledgers[rid]
         opening = next((snap for snap in reversed(snapshots) if snap.trading_date < days[0]), None)
         fills_by_report[rid] = fills
         period_performances[rid] = compute_scope_performance(
-            scope_id="portfolio",
-            name="组合汇总",
+            scope_id=report.scope_id,
+            name=report.scope_name,
+            unit_config=performances[rid].unit_config,
             initial_capital=opening.total_equity if opening else performances[rid].initial_capital,
             daily_snapshots=tuple(snap for snap in snapshots if snap.trading_date in common_days),
             complete_through=cutoff,
@@ -660,7 +652,7 @@ def _common_period(
         benchmark_available=bool(benchmark_nav),
         aligned_series=_comparison_series(period_performances, days, benchmark_nav),
         metric_rows=_comparison_rows(period_performances, opening_label="期初总资产"),
-        comparable_unit_ids=tuple(sorted(unit_ids)),
+        comparable_unit_ids=tuple(sorted(unit_ids)) if unit_ids is not None else (),
         fill_diffs=compare_fills(fills_by_report, common_days, unit_ids),
     )
 
@@ -671,7 +663,7 @@ def build_comparison_response(
     aligned_benchmark_nav: Mapping[date, Decimal],
     aligned_benchmark_available: bool,
     valuation_at: datetime,
-    report_ledgers: Mapping[str, _ComparisonLedger],
+    report_ledgers: Mapping[str, ScopeLedger],
     report_bundles: Sequence[
         tuple[
             BacktestReportSummary,
@@ -682,21 +674,26 @@ def build_comparison_response(
     ],
 ) -> BacktestComparisonResponse:
     """
-    组装 2 至 5 份已完成回测报告的原区间比较，并按最早的估值截止时刻重算共同完整区间。
+    组装 2 至 5 个组合或单元的原区间比较，并按最早的估值截止时刻重算共同完整区间。
     """
     compared_reports = tuple(
         ComparedBacktestReport(
+            comparison_id=BacktestComparisonTarget(summary.report_id, perf.scope_id).comparison_id,
+            scope_id=perf.scope_id,
+            scope_name=perf.name,
             summary=summary,
             locked_config=locked_cfg,
             assumptions=assumptions,
-            metrics=portfolio_perf.metrics,
+            metrics=perf.metrics,
         )
-        for summary, locked_cfg, assumptions, portfolio_perf in report_bundles
+        for summary, locked_cfg, assumptions, perf in report_bundles
     )
 
-    config_diffs = _build_config_diffs(tuple((s, cfg) for s, cfg, _, _ in report_bundles))
+    config_diffs = _build_config_diffs(compared_reports)
 
-    performances = {summary.report_id: perf for summary, _, _, perf in report_bundles}
+    performances = {
+        report.comparison_id: perf for report, (_, _, _, perf) in zip(compared_reports, report_bundles, strict=True)
+    }
     aligned_dates = tuple(sorted({p.trading_date for perf in performances.values() for p in perf.equity_curve}))
     benchmark_nav = aligned_benchmark_nav if aligned_benchmark_available else {}
 
@@ -1351,6 +1348,7 @@ class BacktestValuationTracker:
 __all__ = [
     "DEFAULT_BENCHMARK_SECURITY",
     "BacktestValuationTracker",
+    "ScopeLedger",
     "build_comparison_response",
     "compute_scope_performance",
     "load_benchmark_nav_series",

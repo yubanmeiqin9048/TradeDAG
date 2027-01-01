@@ -832,7 +832,7 @@ def test_multi_workflow_async_backtest_preview_immutability_sse_backup_exclusion
 
         detail = _wait_report_terminal(http, report_id)
         assert detail["summary"]["status"] == "completed"
-        assert (harness.path / "backtest-v5.sqlite3").exists()
+        assert (harness.path / "backtest.sqlite3").exists()
         assert any("backtests" in topics for topics in rec_feed.published)
 
         locked_wfs = {w["workflow_id"]: w for w in detail["locked_config"]["workflows"]}
@@ -854,7 +854,7 @@ def test_multi_workflow_async_backtest_preview_immutability_sse_backup_exclusion
         b_resp = http.post("/api/workbench/backups", json={"destination": str(backup_dir)})
         assert b_resp.status_code == 200, b_resp.text
         backed_up_files = {p.name for p in backup_dir.rglob("*") if p.is_file()}
-        assert "backtest-v5.sqlite3" not in backed_up_files
+        assert "backtest.sqlite3" not in backed_up_files
 
         patch_resp = http.patch(
             f"/api/workbench/backtests/{report_id}",
@@ -2036,6 +2036,46 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
         metrics_by_key = {row["key"]: row for row in cmp_body["metric_rows"]}
         assert Decimal(metrics_by_key["total_return"]["values"][rep1_id]) == Decimal("-0.000921")
         assert Decimal(metrics_by_key["total_fees"]["values"][rep1_id]) == Decimal("184.20")
+
+        compare_url = "/api/workbench/backtests/compare"
+        stock = {"report_id": rep1_id, "scope_id": uid_stock}
+        etf = {"report_id": rep1_id, "scope_id": uid_etf}
+        for invalid in ([stock, stock], [stock, {"report_id": rep1_id, "scope_id": "absent"}]):
+            assert http.post(compare_url, json={"targets": invalid}).status_code == 422
+        same_report = http.post(compare_url, json={"targets": [stock, etf, {"report_id": rep1_id}]})
+        assert same_report.status_code == 200, same_report.text
+        compared = same_report.json()
+        keys = [entry["comparison_id"] for entry in compared["reports"]]
+        assert len(set(keys)) == 3 and keys[2] == rep1_id
+        for entry, scope in zip(compared["reports"], [u1, u2, port], strict=True):
+            assert entry["summary"]["report_id"] == rep1_id
+            assert entry["scope_id"] == scope["scope_id"] and entry["scope_name"] == scope["name"]
+            assert entry["metrics"] == scope["metrics"]
+            key = entry["comparison_id"]
+            for series in (compared, compared["common_period"]):
+                for point, expected in zip(series["aligned_series"], scope["equity_curve"], strict=True):
+                    assert point["nav_by_report"][key] == expected["nav"]
+                    assert point["drawdown_by_report"][key] == expected["drawdown"]
+                rows = {row["key"]: row["values"][key] for row in series["metric_rows"]}
+                assert rows["total_fees"] == scope["metrics"]["total_fees"]
+                assert rows["initial_capital"] == scope["initial_capital"]
+        config = {row["key"]: row["values"] for row in compared["config_diffs"]}
+        assert u2["name"] not in config["unit_capital"][keys[0]]
+        assert u1["name"] not in config["unit_capital"][keys[1]]
+        differences = compared["common_period"]["fill_diffs"]
+        assert differences and all(d["unit_id"] is None for d in differences)
+        for diff in differences:
+            values = diff["values"]
+            assert (values[keys[0]] is None) != (values[keys[1]] is None)
+            assert values[keys[2]] == (values[keys[0]] or values[keys[1]])
+
+        mixed = http.post(compare_url, json={"targets": [stock, {"report_id": rep3_id, "scope_id": uid_stock}, etf]})
+        assert mixed.status_code == 200, mixed.text
+        common = mixed.json()["common_period"]
+        opening = next(row["values"] for row in common["metric_rows"] if row["key"] == "initial_capital")
+        assert opening[keys[0]] == u1["equity_curve"][0]["total_equity"]
+        assert opening[keys[1]] == u2["equity_curve"][0]["total_equity"]
+        assert len(opening) == 3 and common["aligned_series"][0]["trading_date"] == D2.isoformat()
 
         one_day_id = http.post(
             "/api/workbench/backtests",

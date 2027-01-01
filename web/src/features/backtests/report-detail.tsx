@@ -27,6 +27,7 @@ import {
   BacktestRiskView,
   BacktestTradesView,
 } from "./analysis";
+import { ComparisonPicker } from "./comparison-picker";
 import { BacktestConfigSnapshotSheet } from "./config-sheet";
 import { type IssueTarget } from "./diagnostics";
 import {
@@ -38,6 +39,7 @@ import { EditBacktestDialog } from "./edit-dialog";
 import {
   CUSTOM_ETF_OPTION,
   TASK_STATUS_META,
+  comparisonId,
   formatBenchmarkSecurity,
   getBenchmarkIndexOptions,
   resolveCustomEtfBenchmark,
@@ -403,6 +405,20 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
           </SelectContent>
         </Select>
       </div>
+      {summary.status === "completed" && detail.units.length > 1 && (
+        <ComparisonPicker
+          label="对比单元"
+          reports={[summary]}
+          initialIds={detail.units
+            .map((u) => u.scope_id)
+            .sort((a, b) => Number(b === activeUnitId) - Number(a === activeUnitId))
+            .map((id) => comparisonId(reportId, id))}
+          onCompare={(ids) => void navigate({
+            to: "/backtests/compare",
+            search: { ids: ids.join(","), benchmark: search.benchmark },
+          })}
+        />
+      )}
       <div className="w-48">
         <Select items={benchmarkSelectItems} value={effectiveSelectValue} onValueChange={handleBenchmarkSelect}>
           <SelectTrigger size="sm" aria-label="对比基准" className="h-7 text-2xs">

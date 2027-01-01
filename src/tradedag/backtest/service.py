@@ -31,15 +31,16 @@ from tradedag.backtest._sql import (
 from tradedag.backtest.analysis import attribution
 from tradedag.backtest.clock import CLOSE_AUCTION_TIME
 from tradedag.backtest.metrics import (
+    ScopeLedger,
     build_comparison_response,
     compute_scope_performance,
     load_benchmark_nav_series,
     parse_benchmark_security,
 )
 from tradedag.backtest.models import (
-    BacktestAssumptionsSummary,
     BacktestAttribution,
     BacktestComparisonResponse,
+    BacktestComparisonTarget,
     BacktestConfigPreview,
     BacktestDailyPosition,
     BacktestDailySnapshot,
@@ -1047,76 +1048,47 @@ class BacktestService:
             return core.benchmark.valuation_at
         return core.summary.started_at or core.summary.created_at
 
-    def _compute_core_performances(
-        self,
-        core: StoredReportCore,
-        bench_sec: Security,
-    ) -> tuple[BacktestScopePerformance, tuple[BacktestScopePerformance, ...], bool, tuple[date, ...]]:
-        portfolio_snaps = core.daily_snapshots_by_scope.get("portfolio", ())
-        trading_days = tuple(s.trading_date for s in portfolio_snaps)
+    def _report_benchmark(self, core: StoredReportCore, security: Security) -> StoredBenchmark:
+        if core.benchmark is not None and security == core.locked_config.benchmark_security:
+            return core.benchmark
+        trading_days = tuple(s.trading_date for s in core.daily_snapshots_by_scope.get("portfolio", ()))
         valuation_at = self._valuation_at(core)
-        complete_through = closed_session_cutoff(valuation_at)
-        if core.benchmark is not None and bench_sec == core.locked_config.benchmark_security:
-            bench_nav, bench_avail, carried_days = (
-                core.benchmark.nav_by_day,
-                core.benchmark.available,
-                core.benchmark.carried_days,
-            )
-        else:
-            bench_nav, bench_avail, carried_days = load_benchmark_nav_series(
-                self._market_cache, bench_sec, trading_days, valuation_at
-            )
-        fee_rules_by_unit = {u.unit_id: u.fee_rule for u in core.locked_config.units}
-        total_init = sum((u.initial_capital for u in core.locked_config.units), Decimal("0.00")).quantize(CENT)
+        nav, available, carried_days = load_benchmark_nav_series(
+            self._market_cache, security, trading_days, valuation_at
+        )
+        return StoredBenchmark(valuation_at, nav, available, carried_days)
 
-        all_holdings = tuple(
-            h for u in core.locked_config.units for h in core.terminal_holdings_by_unit.get(u.unit_id, ())
+    @staticmethod
+    def _scope_performance(
+        core: StoredReportCore, benchmark: StoredBenchmark, unit: BacktestUnitConfig | None = None
+    ) -> tuple[BacktestScopePerformance, ScopeLedger]:
+        scope_id = unit.unit_id if unit else "portfolio"
+        units = (unit,) if unit else core.locked_config.units
+        snapshots = core.daily_snapshots_by_scope.get(scope_id, ())
+        orders = core.orders
+        fills = core.fills
+        dividends = core.dividends
+        if unit:
+            orders = tuple(o for o in orders if o.unit_id == scope_id)
+            fills = tuple(f for f in fills if f.position.unit_id == scope_id)
+            dividends = tuple(d for d in dividends if d.unit_id == scope_id)
+        performance = compute_scope_performance(
+            scope_id=scope_id,
+            name=unit.name if unit else "组合汇总",
+            unit_config=unit,
+            initial_capital=sum((u.initial_capital for u in units), Decimal("0.00")).quantize(CENT),
+            daily_snapshots=snapshots,
+            complete_through=closed_session_cutoff(benchmark.valuation_at),
+            benchmark_nav_by_day=benchmark.nav_by_day,
+            benchmark_available=benchmark.available,
+            orders=orders,
+            fills=fills,
+            dividends=dividends,
+            fee_rules_by_unit={u.unit_id: u.fee_rule for u in units},
+            holdings=tuple(h for u in units for h in core.terminal_holdings_by_unit.get(u.unit_id, ())),
+            unsettled_holdings=tuple(w for u in units for w in core.unsettled_holdings_by_unit.get(u.unit_id, ())),
         )
-        all_warnings = tuple(
-            w for u in core.locked_config.units for w in core.unsettled_holdings_by_unit.get(u.unit_id, ())
-        )
-        portfolio_perf = compute_scope_performance(
-            scope_id="portfolio",
-            name="组合汇总",
-            initial_capital=total_init,
-            daily_snapshots=portfolio_snaps,
-            complete_through=complete_through,
-            benchmark_nav_by_day=bench_nav,
-            benchmark_available=bench_avail,
-            orders=core.orders,
-            fills=core.fills,
-            dividends=core.dividends,
-            fee_rules_by_unit=fee_rules_by_unit,
-            holdings=all_holdings,
-            unsettled_holdings=all_warnings,
-        )
-
-        unit_perfs: list[BacktestScopePerformance] = []
-        for u_cfg in core.locked_config.units:
-            uid = u_cfg.unit_id
-            u_snaps = core.daily_snapshots_by_scope.get(uid, ())
-            u_orders = tuple(o for o in core.orders if o.unit_id == uid)
-            u_fills = tuple(f for f in core.fills if f.position.unit_id == uid)
-            u_divs = tuple(d for d in core.dividends if d.unit_id == uid)
-            unit_perfs.append(
-                compute_scope_performance(
-                    scope_id=uid,
-                    name=u_cfg.name,
-                    unit_config=u_cfg,
-                    initial_capital=u_cfg.initial_capital,
-                    daily_snapshots=u_snaps,
-                    complete_through=complete_through,
-                    benchmark_nav_by_day=bench_nav,
-                    benchmark_available=bench_avail,
-                    orders=u_orders,
-                    fills=u_fills,
-                    dividends=u_divs,
-                    fee_rules_by_unit=fee_rules_by_unit,
-                    holdings=core.terminal_holdings_by_unit.get(uid, ()),
-                    unsettled_holdings=core.unsettled_holdings_by_unit.get(uid, ()),
-                )
-            )
-        return portfolio_perf, tuple(unit_perfs), bench_avail, carried_days
+        return performance, (snapshots, orders, fills, dividends)
 
     def get_report_detail(
         self,
@@ -1149,15 +1121,17 @@ class BacktestService:
                 ledger_totals=core.ledger_totals,
             )
 
-        portfolio_perf, unit_perfs, bench_avail, carried_days = self._compute_core_performances(core, bench_sec)
-        valuation_at = self._valuation_at(core).astimezone(BEIJING)
+        report_benchmark = self._report_benchmark(core, bench_sec)
+        portfolio_perf, _ = self._scope_performance(core, report_benchmark)
+        unit_perfs = tuple(self._scope_performance(core, report_benchmark, u)[0] for u in core.locked_config.units)
+        valuation_at = report_benchmark.valuation_at.astimezone(BEIJING)
         return BacktestReportDetail(
             summary=core.summary,
             locked_config=core.locked_config,
             assumptions=core.assumptions,
             benchmark_security=bench_sec,
-            benchmark_available=bench_avail,
-            benchmark_carried_days=carried_days,
+            benchmark_available=report_benchmark.available,
+            benchmark_carried_days=report_benchmark.carried_days,
             intraday_cutoff=valuation_at if valuation_at.time() < CLOSE_AUCTION_TIME else None,
             portfolio=portfolio_perf,
             units=unit_perfs,
@@ -1167,69 +1141,72 @@ class BacktestService:
     def compare_reports(
         self,
         *,
-        report_ids: Sequence[str],
+        report_ids: Sequence[str] | None = None,
+        targets: Sequence[BacktestComparisonTarget] | None = None,
         benchmark: str | None = None,
     ) -> BacktestComparisonResponse:
         """
-        并排对比 2 至 5 份已完成回测报告的配置、原区间绩效及共同完整交易日的绩效与成交差异。
+        按请求顺序比较 2 至 5 个组合或单元，复用同一报告的锁定数据和基准。
         """
-        deduped: list[str] = []
-        for raw_id in report_ids:
-            rid = raw_id.strip()
-            if rid and rid not in deduped:
-                deduped.append(rid)
-        if len(deduped) < 2 or len(deduped) > 5:
-            raise Rejected(Problem("invalid", "并排对比须选择 2 至 5 份不重复的回测报告", field="report_ids"))
+        if report_ids is not None and targets is not None:
+            raise Rejected(Problem("invalid", "请仅指定一组对比对象", field="targets"))
+        if targets is None:
+            unique_ids = dict.fromkeys(rid.strip() for rid in report_ids or () if rid.strip())
+            targets = tuple(BacktestComparisonTarget(rid) for rid in unique_ids)
+        if not 2 <= len(targets) <= 5 or len(set(targets)) != len(targets):
+            field = "report_ids" if report_ids is not None else "targets"
+            raise Rejected(Problem("invalid", "请选择 2 至 5 个不同的组合或单元", field=field))
 
-        cores: list[StoredReportCore] = []
-        for rid in deduped:
-            core = self._store.load_report_core(rid)
+        cores: dict[str, StoredReportCore] = {}
+        for target in targets:
+            if target.report_id in cores:
+                continue
+            core = self._store.load_report_core(target.report_id)
             if core is None:
-                raise Rejected(Problem("not_found", f"回测报告 {rid} 不存在"))
+                raise Rejected(Problem("not_found", f"回测报告 {target.report_id} 不存在"))
             if core.summary.status != "completed":
-                raise Rejected(Problem("blocked", f"回测报告 {rid} 尚未完成（{core.summary.status}），无法参与对比"))
-            cores.append(core)
+                raise Rejected(Problem("blocked", f"回测报告 {target.report_id} 尚未完成（{core.summary.status}）"))
+            cores[target.report_id] = core
 
         bench_sec = (
             parse_benchmark_security(benchmark)
             if benchmark is not None and benchmark.strip()
-            else cores[0].locked_config.benchmark_security
+            else cores[targets[0].report_id].locked_config.benchmark_security
         )
-
-        bundles: list[
-            tuple[
-                BacktestReportSummary,
-                LockedBacktestConfig,
-                BacktestAssumptionsSummary | None,
-                BacktestScopePerformance,
-            ]
-        ] = []
+        benchmarks = {rid: self._report_benchmark(core, bench_sec) for rid, core in cores.items()}
+        bundles = []
+        ledgers: dict[str, ScopeLedger] = {}
         all_days_set: set[date] = set()
-        for core in cores:
-            portfolio_perf, _, _, _ = self._compute_core_performances(core, bench_sec)
-            bundles.append((core.summary, core.locked_config, core.assumptions, portfolio_perf))
-            for pt in portfolio_perf.equity_curve:
-                all_days_set.add(pt.trading_date)
+        for target in targets:
+            core = cores[target.report_id]
+            unit = None
+            if target.scope_id != "portfolio":
+                unit = next((u for u in core.locked_config.units if u.unit_id == target.scope_id), None)
+                if unit is None:
+                    raise Rejected(
+                        Problem("invalid", f"报告「{core.summary.name}」中没有所选回测单元", field="targets")
+                    )
+            perf, ledger = self._scope_performance(core, benchmarks[target.report_id], unit)
+            bundles.append((core.summary, core.locked_config, core.assumptions, perf))
+            ledgers[target.comparison_id] = ledger
+            all_days_set.update(point.trading_date for point in perf.equity_curve)
 
         aligned_days = tuple(sorted(all_days_set))
         reference = min(
             (
                 core
-                for core in cores
-                if core.daily_snapshots_by_scope.get("portfolio")
+                for core in cores.values()
+                if aligned_days
+                and core.daily_snapshots_by_scope.get("portfolio")
                 and core.daily_snapshots_by_scope["portfolio"][-1].trading_date == aligned_days[-1]
             ),
             key=self._valuation_at,
-            default=cores[0],
+            default=cores[targets[0].report_id],
         )
-        locked = reference.benchmark
-        if (
-            aligned_days
-            and locked is not None
-            and reference.locked_config.benchmark_security == bench_sec
-            and reference.daily_snapshots_by_scope["portfolio"][0].trading_date == aligned_days[0]
-        ):
-            aligned_bench_nav, aligned_bench_avail = locked.nav_by_day, locked.available
+        reference_days = tuple(s.trading_date for s in reference.daily_snapshots_by_scope.get("portfolio", ()))
+        if aligned_days == reference_days:
+            aligned = benchmarks[reference.summary.report_id]
+            aligned_bench_nav, aligned_bench_avail = aligned.nav_by_day, aligned.available
         else:
             aligned_bench_nav, aligned_bench_avail, _ = load_benchmark_nav_series(
                 self._market_cache,
@@ -1242,16 +1219,8 @@ class BacktestService:
             aligned_benchmark_nav=aligned_bench_nav,
             aligned_benchmark_available=aligned_bench_avail,
             report_bundles=bundles,
-            valuation_at=min(self._valuation_at(core) for core in cores),
-            report_ledgers={
-                core.summary.report_id: (
-                    core.daily_snapshots_by_scope.get("portfolio", ()),
-                    core.orders,
-                    core.fills,
-                    core.dividends,
-                )
-                for core in cores
-            },
+            valuation_at=min(b.valuation_at for b in benchmarks.values()),
+            report_ledgers=ledgers,
         )
 
     def get_attribution(

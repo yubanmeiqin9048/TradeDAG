@@ -7,11 +7,11 @@ import { Checkbox } from "@/shared/ui/checkbox";
 import { Tip } from "@/shared/ui/tooltip";
 
 import { BacktestCompareView } from "./compare-view";
+import { MAX_COMPARE, comparisonId, comparisonTarget, toggleComparison } from "./helpers";
 import { BacktestReportDetailView } from "./report-detail";
 import { BacktestReportListView } from "./report-list";
 
 const MIN_COMPARE = 2;
-const MAX_COMPARE = 5;
 
 function parseCompareIds(raw: string | undefined): string[] {
   if (!raw) return [];
@@ -45,15 +45,17 @@ export function BacktestsPage() {
     const compareIds = parseCompareIds(compareMatch.search.ids);
     return (
       <BacktestCompareView
-        reportIds={compareIds}
+        key={compareIds.join(",")}
+        comparisonIds={compareIds}
         initialBenchmark={compareMatch.search.benchmark}
         activeTab={compareMatch.search.tab ?? "performance"}
-        onBack={() =>
+        onBack={() => {
+          setSelectedIds(compareIds);
           void navigate({
             to: "/backtests",
             state: ((prev: Record<string, unknown>) => ({ ...prev, compareIds })) as never,
-          })
-        }
+          });
+        }}
       />
     );
   }
@@ -63,27 +65,13 @@ export function BacktestsPage() {
   }
 
   const canCompare = selectedIds.length >= MIN_COMPARE && selectedIds.length <= MAX_COMPARE;
-  const compareLabel =
-    selectedIds.length === 0
-      ? "多报告对比（选 2–5 份）"
-      : selectedIds.length < MIN_COMPARE
-        ? `多报告对比（已选 ${selectedIds.length}/2–5）`
-        : `多报告对比（${selectedIds.length}）`;
-
-  const toggleReportSelection = (id: string, checked: boolean) => {
-    setSelectedIds((prev) => {
-      if (checked) {
-        if (prev.includes(id) || prev.length >= MAX_COMPARE) return prev;
-        return [...prev, id];
-      }
-      return prev.filter((item) => item !== id);
-    });
-  };
+  const compareLabel = selectedIds.length ? `并排对比（${selectedIds.length}）` : "并排对比（选 2–5 项）";
 
   return (
     <BacktestReportListView
+      initialExpanded={selectedIds.filter((id) => id.includes(":")).map((id) => comparisonTarget(id).report_id)}
       onReportDeleted={(deletedId) =>
-        setSelectedIds((prev) => prev.filter((item) => item !== deletedId))
+        setSelectedIds((prev) => prev.filter((id) => comparisonTarget(id).report_id !== deletedId))
       }
       headerActionsExtra={
         <>
@@ -102,8 +90,8 @@ export function BacktestsPage() {
           <Tip
             content={
               canCompare
-                ? "并排比对所选报告的配置差异、叠加净值基准曲线与核心绩效指标"
-                : "请勾选 2 至 5 份已完成的回测报告进入并排对比"
+                ? "对比收益、回撤、配置和成交差异"
+                : "勾选 2 至 5 个组合或单元，展开已完成报告可选单元"
             }
           >
             <span>
@@ -128,18 +116,19 @@ export function BacktestsPage() {
         </>
       }
       renderSelectionHead={() => <span className="text-2xs text-faint">对比</span>}
-      renderSelectionCell={(report) => {
-        const isChecked = selectedIds.includes(report.report_id);
+      renderSelectionCell={(report, unit) => {
+        const id = comparisonId(report.report_id, unit?.unit_id);
+        const isChecked = selectedIds.includes(id);
         const notCompleted = report.status !== "completed";
         const atLimit = !isChecked && selectedIds.length >= MAX_COMPARE;
         const disabled = notCompleted || atLimit;
 
         const checkbox = (
           <Checkbox
-            aria-label={`勾选对比报告 ${report.name}`}
+            aria-label={unit ? `勾选对比单元 ${report.name} · ${unit.name}` : `勾选对比报告 ${report.name}`}
             checked={isChecked}
             disabled={disabled}
-            onCheckedChange={(checked) => toggleReportSelection(report.report_id, checked)}
+            onCheckedChange={(checked) => setSelectedIds((prev) => toggleComparison(prev, id, checked))}
           />
         );
 
@@ -152,7 +141,7 @@ export function BacktestsPage() {
         }
         if (atLimit) {
           return (
-            <Tip content="最多同时勾选 5 份回测报告进行并排对比">
+            <Tip content="最多同时勾选 5 个组合或单元">
               <span className="inline-flex">{checkbox}</span>
             </Tip>
           );

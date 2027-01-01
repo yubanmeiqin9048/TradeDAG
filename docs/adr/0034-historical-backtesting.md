@@ -4,7 +4,7 @@ status: accepted
 
 # 隔离历史回测环境并提供标准与精细双模回测撮合
 
-> **v3 演进说明**：本文的回测语义、双模撮合与防穿越边界在 v3 保持不变；在实现架构上，历史回测与正式运行、试运行已统一收敛到增量步进器 `WorkflowEngine`（`BacktestRoundEnv`），并由 `StorageCluster` 统一管理独立 `backtest-v5.sqlite3` 与 `market_history_cache.sqlite3`，详见 [ADR-0036](0036-v3-modular-architecture.md)。
+> **v3 演进说明**：本文的回测语义、双模撮合与防穿越边界在 v3 保持不变；在实现架构上，历史回测与正式运行、试运行已统一收敛到增量步进器 `WorkflowEngine`（`BacktestRoundEnv`），并由 `StorageCluster` 统一管理独立 `backtest.sqlite3` 与 `market_history_cache.sqlite3`，详见 [ADR-0036](0036-v3-modular-architecture.md)。
 
 [ADR-0019](0019-isolate-live-and-simulated-trading.md) 与 [ADR-0021](0021-real-time-simulated-matching.md) 将**模拟交易**限定在实时五档盘口与持续跨日运行，不承担历史区间回放。**历史回测**作为与**实盘交易**、**模拟交易**并列且完全隔离的第三执行域，支持单张或多张协同**交易工作流**在同一虚拟时间轴上运行，共享沙箱内的**股票池**、**来源快照**与**条件历史**，复用工作流计算、交易规划与费用核算内核，不调用**交易终端**，也不读写实盘或模拟账本。
 

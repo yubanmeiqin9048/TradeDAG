@@ -1785,6 +1785,9 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
         benchmark_available: true,
         reports: [
           {
+            comparison_id: r1.report_id,
+            scope_id: "portfolio",
+            scope_name: "组合汇总",
             summary: r1,
             locked_config: {
               workflows: r1.workflows,
@@ -1800,6 +1803,9 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
             metrics: m1,
           },
           {
+            comparison_id: r2.report_id,
+            scope_id: "portfolio",
+            scope_name: "组合汇总",
             summary: r2,
             locked_config: {
               workflows: r2.workflows,
@@ -1815,6 +1821,9 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
             metrics: m2,
           },
           {
+            comparison_id: r3.report_id,
+            scope_id: "portfolio",
+            scope_name: "组合汇总",
             summary: r3,
             locked_config: {
               workflows: r3.workflows,
@@ -2022,10 +2031,10 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     const runningCheckbox = screen.getByRole("checkbox", { name: "勾选对比报告 运行中早盘回测" });
     expect(runningCheckbox).toHaveAttribute("aria-disabled", "true");
 
-    expect(screen.getByRole("button", { name: /多报告对比/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /并排对比/ })).toBeDisabled();
 
     await user.click(screen.getByRole("checkbox", { name: "勾选对比报告 标准撮合基线报告" }));
-    expect(screen.getByRole("button", { name: /多报告对比/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /并排对比/ })).toBeDisabled();
 
     await user.click(screen.getByRole("checkbox", { name: "勾选对比报告 精细分笔严苛费率报告" }));
     await user.click(screen.getByRole("checkbox", { name: "勾选对比报告 画布转存草稿扩区报告" }));
@@ -2040,7 +2049,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     await user.click(screen.getByRole("checkbox", { name: "勾选对比报告 第四份候选报告" }));
     await user.click(screen.getByRole("checkbox", { name: "勾选对比报告 第五份候选报告" }));
 
-    const compareBtn = screen.getByRole("button", { name: /多报告对比（3）/ });
+    const compareBtn = screen.getByRole("button", { name: /并排对比（3）/ });
     expect(compareBtn).toBeEnabled();
     await user.click(compareBtn);
 
@@ -2055,7 +2064,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
 
     const compareNav = screen.getByRole("navigation", { name: "对比视图导航" });
 
-    const chartSvg = screen.getByRole("img", { name: "多报告净值与基准叠加对比曲线" });
+    const chartSvg = screen.getByRole("img", { name: "净值与基准叠加对比曲线" });
     expect(chartSvg).toBeInTheDocument();
     const hitOct15 = chartSvg.querySelector("[data-hit-date='2026-10-15']") as SVGRectElement | null;
     expect(hitOct15).toBeTruthy();
@@ -2110,16 +2119,16 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(within(diffSection).getByText("历史近似开关")).toBeInTheDocument();
 
     await user.click(within(compareNav).getByRole("button", { name: /成交差异/ }));
-    const fillSection = await screen.findByRole("region", { name: "跨报告成交差异" });
+    const fillSection = await screen.findByRole("region", { name: "成交差异对比" });
     expect(within(fillSection).getByText("仅拆分不同（成交笔数）")).toBeInTheDocument();
-    expect(within(fillSection).getByText("部分报告无成交")).toBeInTheDocument();
+    expect(within(fillSection).getByText("部分对象无成交")).toBeInTheDocument();
     expect(within(fillSection).getByText("无成交")).toBeInTheDocument();
     const splitOrder = within(fillSection).getAllByRole("row")[2]!;
     for (const value of ["精细分笔严苛费率报告", "300", "3,125.00", "10.416667", "5.03", "2"]) {
       expect(within(splitOrder).getByText(value)).toBeInTheDocument();
     }
 
-    const refresh = screen.getByRole("button", { name: "刷新多报告对比数据" });
+    const refresh = screen.getByRole("button", { name: "刷新回测对比数据" });
     const unavailable = buildComparisonFixture("SZ399006");
     compareSpy.mockResolvedValueOnce({
       ...unavailable,
@@ -2132,12 +2141,12 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     await waitFor(() => expect(refresh).toBeEnabled());
     await user.click(refresh);
     expect(await screen.findByText(/没有共同完整交易区间/)).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "跨报告成交差异" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "成交差异对比" })).not.toBeInTheDocument();
     const kpiSectionAfter = await screen.findByRole("region", { name: "核心绩效指标并排对比" });
     expect(within(kpiSectionAfter).getByText("+7.45%")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /返回报告列表/ }));
-    expect(await screen.findByRole("button", { name: /多报告对比（3）/ })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: /并排对比（3）/ })).toBeEnabled();
   }, 15_000);
 
   it("运行轮次追溯左栏轮次列表与右栏节点成员明细支持独立紧凑分页、每页条数切换与页码直跳", async () => {

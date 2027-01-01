@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, BarChart3, GitCompareArrows } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 
 import { BACKTEST_TOPICS, queryKeys } from "@/shared/api/queries";
 import {
@@ -11,7 +11,7 @@ import {
   type BacktestMetricComparisonRow,
   type ComparedBacktestReport,
 } from "@/shared/api/resources";
-import { useChartWidth } from "@/shared/components/chart-date-axis";
+import { useChartDateAxis, useChartWidth, type ChartHoverSync } from "@/shared/components/chart-date-axis";
 import { SecurityLabel } from "@/shared/components/security-label";
 import { Badge } from "@/shared/ui/badge";
 import { Banner, ErrorBanner } from "@/shared/ui/banner";
@@ -41,17 +41,19 @@ import { SidePill } from "@/features/trading-desk/plans/helpers";
 
 import {
   CUSTOM_ETF_OPTION,
+  MAX_COMPARE,
+  comparisonTarget,
   formatBenchmarkSecurity,
   getBenchmarkIndexOptions,
   maxDrawdownPercent,
   pnlToneClass,
   resolveCustomEtfBenchmark,
   securityBenchmarkToken,
-  shortMonthDay,
   signedRatioPercent,
   unsignedRatioPercent,
 } from "./helpers";
 import { niceTicks } from "./charts";
+import { ComparisonPicker } from "./comparison-picker";
 
 interface SeriesStyle {
   readonly stroke: string;
@@ -74,8 +76,15 @@ const PAD_R = 18;
 const PAD_T = 18;
 const PAD_B = 28;
 
-/** 表头和图例位置窄，优先用回测区间区分报告；区间重复时退回报告名，仍重复再加序号。完整名称放在悬停提示。 */
+/** 图例优先显示单元名，纯组合对比优先显示区间。重名时用报告名或序号区分。 */
 function reportLabels(reports: readonly ComparedBacktestReport[]): string[] {
+  if (reports.some((report) => report.scope_id !== "portfolio")) {
+    const scopes = reports.map((report) => report.scope_name);
+    if (new Set(scopes).size === scopes.length) return scopes;
+    const names = reports.map(comparisonName);
+    if (new Set(names).size === names.length) return names;
+    return names.map((name, i) => `#${i + 1} ${name}`);
+  }
   const ranges = reports.map((r) => `${r.summary.start_date} ~ ${r.summary.end_date}`);
   if (new Set(ranges).size === ranges.length) return ranges;
   const names = reports.map((r) => r.summary.name);
@@ -102,41 +111,73 @@ function buildSegmentedSvgPath(
   return cmds.join(" ");
 }
 
-export function BacktestComparisonNavChart({
+function comparisonName(report: ComparedBacktestReport) {
+  return report.scope_id === "portfolio"
+    ? report.summary.name
+    : `${report.scope_name} · ${report.summary.name}`;
+}
+
+interface ComparisonChartProps {
+  labels: readonly string[];
+  reports: readonly ComparedBacktestReport[];
+  series: readonly BacktestAlignedComparisonPoint[];
+  benchmarkLabel: string;
+  benchmarkAvailable: boolean;
+}
+
+function ComparisonCharts(props: ComparisonChartProps) {
+  const [hoverDate, setHoverDate] = useState<string | null>(null);
+  const sync = { hoverDate, onHoverDate: setHoverDate };
+  return (
+    <div className="grid min-w-0 xl:grid-cols-2 xl:grid-rows-[auto_auto] xl:divide-x xl:divide-border-soft">
+      <ComparisonChart {...props} {...sync} mode="nav" />
+      <ComparisonChart {...props} {...sync} mode="drawdown" />
+    </div>
+  );
+}
+
+function ComparisonChart({
   reports,
   labels,
   series,
   benchmarkLabel,
   benchmarkAvailable,
-}: {
-  reports: readonly ComparedBacktestReport[];
-  labels?: readonly string[];
-  series: readonly BacktestAlignedComparisonPoint[];
-  benchmarkLabel: string;
-  benchmarkAvailable: boolean;
-}) {
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  mode,
+  hoverDate,
+  onHoverDate,
+}: ComparisonChartProps & ChartHoverSync & { mode: "nav" | "drawdown" }) {
   const [chartRef, chartW] = useChartWidth(FALLBACK_CHART_W);
-
+  const { xOf, activeIdx, axis, onMouseLeave } = useChartDateAxis({
+    data: series,
+    left: PAD_L,
+    width: chartW - PAD_L - PAD_R,
+    height: CHART_H,
+    hoverDate,
+    onHoverDate,
+  });
+  const drawdown = mode === "drawdown";
+  const field = drawdown ? "drawdown_by_report" : "nav_by_report";
+  const baseline = drawdown ? 0 : 1;
   const parsed = useMemo(() => {
     const benchVals = series.map((pt) =>
-      benchmarkAvailable && pt.benchmark_nav != null ? Number(pt.benchmark_nav) : null,
+      !drawdown && benchmarkAvailable && pt.benchmark_nav != null ? Number(pt.benchmark_nav) : null,
     );
     const reportVals = new Map<string, (number | null)[]>();
     for (const rep of reports) {
-      const rid = rep.summary.report_id;
+      const rid = rep.comparison_id;
       reportVals.set(
         rid,
         series.map((pt) => {
-          const raw = pt.nav_by_report[rid];
+          const raw = pt[field][rid];
           return raw != null ? Number(raw) : null;
         }),
       );
     }
     return { benchVals, reportVals };
-  }, [benchmarkAvailable, reports, series]);
+  }, [benchmarkAvailable, drawdown, field, reports, series]);
 
   if (series.length === 0) {
+    if (drawdown) return null;
     return (
       <EmptyState
         compact
@@ -148,10 +189,9 @@ export function BacktestComparisonNavChart({
     );
   }
 
-  const plotW = chartW - PAD_L - PAD_R;
   const plotH = CHART_H - PAD_T - PAD_B;
 
-  const allVals: number[] = [1];
+  const allVals: number[] = [baseline];
   for (const v of parsed.benchVals) {
     if (v != null && Number.isFinite(v)) allVals.push(v);
   }
@@ -165,80 +205,61 @@ export function BacktestComparisonNavChart({
   const rawMax = Math.max(...allVals);
   const span = rawMax - rawMin || 0.04;
   const pad = span * 0.06;
-  const yMin = Math.max(0, rawMin - pad);
-  const yMax = rawMax + pad;
+  const yMin = drawdown ? Math.max(-1, rawMin - pad) : Math.max(0, rawMin - pad);
+  const yMax = drawdown ? 0 : rawMax + pad;
   const ySpan = yMax - yMin || 0.04;
 
   const yOf = (val: number) => PAD_T + ((yMax - val) / ySpan) * plotH;
-  const xOf = (idx: number) =>
-    series.length === 1 ? PAD_L + plotW / 2 : PAD_L + (idx / (series.length - 1)) * plotW;
-
   const benchPath = buildSegmentedSvgPath(parsed.benchVals, xOf, yOf);
 
-  const yTicks = [...new Set([...niceTicks(yMin, yMax, 5), 1])].sort((a, b) => a - b);
+  const yTicks = [...niceTicks(yMin, yMax, 5).filter((val) => Math.abs(val - baseline) > ySpan * 0.06), baseline];
   const tickDigits = ySpan < 0.2 ? 3 : 2;
-  const xSlots = Math.max(3, Math.min(8, Math.round(plotW / 160) + 1));
-  const xLabelIndices =
-    series.length <= 6
-      ? series.map((_, i) => i)
-      : [...new Set(Array.from({ length: xSlots }, (_, i) => Math.round(((series.length - 1) * i) / (xSlots - 1))))];
-
-  const activeIdx =
-    hoveredIdx !== null && hoveredIdx < series.length ? hoveredIdx : series.length - 1;
   const activePoint = series[activeIdx]!;
 
-  const hitBounds = (idx: number) => {
-    if (series.length === 1) return { x: PAD_L, width: plotW };
-    const left = idx === 0 ? PAD_L : (xOf(idx - 1) + xOf(idx)) / 2;
-    const right = idx === series.length - 1 ? PAD_L + plotW : (xOf(idx) + xOf(idx + 1)) / 2;
-    return { x: left, width: Math.max(1, right - left) };
-  };
-
   return (
-    <div className="flex flex-col">
+    <div className="flex min-w-0 flex-col xl:row-span-2 xl:grid xl:grid-rows-subgrid">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-border-soft bg-inset/45 px-4 py-2 font-mono text-2xs tabular-nums">
+        <span className="font-sans font-semibold text-foreground">{drawdown ? "回撤" : "净值"}</span>
         <span className="font-semibold text-foreground">{activePoint.trading_date}</span>
         {reports.map((rep, idx) => {
-          const rid = rep.summary.report_id;
+          const rid = rep.comparison_id;
           const style = REPORT_SERIES_PALETTE[idx % REPORT_SERIES_PALETTE.length]!;
-          const rawNav = activePoint.nav_by_report[rid];
+          const value = activePoint[field][rid];
           return (
             <span key={rid} className="inline-flex items-center gap-1.5 text-muted-foreground">
               <i aria-hidden className={cn("size-2 flex-none rounded-full", style.dotClass)} />
-              <span className="max-w-[220px] truncate font-sans" title={rep.summary.name}>
-                {labels?.[idx] ?? rep.summary.name}
-              </span>
+              <span title={comparisonName(rep)} className="max-w-[160px] truncate font-sans">{labels[idx]}</span>
               <b className="font-semibold text-foreground">
-                {rawNav != null ? roundDecimal(rawNav, 4) : "—"}
+                {value == null ? "—" : drawdown ? maxDrawdownPercent(value) : roundDecimal(value, 4)}
               </b>
             </span>
           );
         })}
-        <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-          <i aria-hidden className="h-0.5 w-2.5 flex-none bg-info" />
-          <span className="font-sans">基准（{benchmarkLabel}）</span>
-          <b className="font-semibold text-foreground">
-            {benchmarkAvailable && activePoint.benchmark_nav != null
-              ? roundDecimal(activePoint.benchmark_nav, 4)
-              : "未知"}
-          </b>
-        </span>
+        {!drawdown && (
+          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+            <i aria-hidden className="h-0.5 w-2.5 flex-none bg-info" />
+            <span className="font-sans">基准 {benchmarkLabel}</span>
+            <b className="font-semibold text-foreground">
+              {benchmarkAvailable && activePoint.benchmark_nav != null
+                ? roundDecimal(activePoint.benchmark_nav, 4)
+                : "未知"}
+            </b>
+          </span>
+        )}
       </div>
 
       <div ref={chartRef} className="px-1 pt-1">
         <svg
           role="img"
-          aria-label="多报告净值与基准叠加对比曲线"
+          aria-label={drawdown ? "回撤叠加对比曲线" : "净值与基准叠加对比曲线"}
           viewBox={`0 0 ${chartW} ${CHART_H}`}
-          width="100%"
-          height={CHART_H}
-          className="block select-none"
-          onMouseLeave={() => setHoveredIdx(null)}
+          className="w-full select-none overflow-visible"
+          onMouseLeave={onMouseLeave}
         >
           <g className="pointer-events-none">
             {yTicks.map((tick, idx) => {
               const y = yOf(tick);
-              const isOne = Math.abs(tick - 1) < 0.0005;
+              const isBaseline = tick === baseline;
               return (
                 <g key={idx}>
                   <line
@@ -246,9 +267,9 @@ export function BacktestComparisonNavChart({
                     y1={y}
                     x2={chartW - PAD_R}
                     y2={y}
-                    stroke={isOne ? "var(--border)" : "var(--border-soft)"}
-                    strokeWidth={isOne ? 1 : 0.75}
-                    strokeDasharray={isOne ? undefined : "3 3"}
+                    stroke={isBaseline ? "var(--border)" : "var(--border-soft)"}
+                    strokeWidth={isBaseline ? 1 : 0.75}
+                    strokeDasharray={isBaseline ? undefined : "3 3"}
                   />
                   <text
                     x={PAD_L - 8}
@@ -258,7 +279,7 @@ export function BacktestComparisonNavChart({
                     fontSize="10"
                     fontFamily="var(--font-mono)"
                   >
-                    {tick.toFixed(tickDigits)}
+                    {drawdown ? `${(tick * 100).toFixed(2)}%` : tick.toFixed(tickDigits)}
                   </text>
                 </g>
               );
@@ -277,7 +298,7 @@ export function BacktestComparisonNavChart({
             )}
 
             {reports.map((rep, idx) => {
-              const rid = rep.summary.report_id;
+              const rid = rep.comparison_id;
               const style = REPORT_SERIES_PALETTE[idx % REPORT_SERIES_PALETTE.length]!;
               const vals = parsed.reportVals.get(rid) ?? [];
               const pathD = buildSegmentedSvgPath(vals, xOf, yOf);
@@ -334,7 +355,7 @@ export function BacktestComparisonNavChart({
             )}
 
             {reports.map((rep, idx) => {
-              const rid = rep.summary.report_id;
+              const rid = rep.comparison_id;
               const style = REPORT_SERIES_PALETTE[idx % REPORT_SERIES_PALETTE.length]!;
               const val = parsed.reportVals.get(rid)?.[activeIdx];
               if (val == null || !Number.isFinite(val)) return null;
@@ -350,48 +371,8 @@ export function BacktestComparisonNavChart({
                 />
               );
             })}
-
-            {xLabelIndices.map((idx) => {
-              const pt = series[idx]!;
-              return (
-                <text
-                  key={`x-${pt.trading_date}`}
-                  x={xOf(idx)}
-                  y={CHART_H - 6}
-                  textAnchor={
-                    idx === 0 && series.length > 1
-                      ? "start"
-                      : idx === series.length - 1 && series.length > 1
-                        ? "end"
-                        : "middle"
-                  }
-                  fill="var(--faint)"
-                  fontSize="10"
-                  fontFamily="var(--font-mono)"
-                >
-                  {shortMonthDay(pt.trading_date)}
-                </text>
-              );
-            })}
           </g>
-
-          {series.map((pt, idx) => {
-            const { x, width } = hitBounds(idx);
-            return (
-              <rect
-                key={`hit-cmp-${pt.trading_date}`}
-                data-hit-date={pt.trading_date}
-                x={x}
-                y={0}
-                width={width}
-                height={CHART_H}
-                fill="transparent"
-                className="cursor-pointer"
-                onMouseEnter={() => setHoveredIdx(idx)}
-                onClick={() => setHoveredIdx(idx)}
-              />
-            );
-          })}
+          {axis}
         </svg>
       </div>
     </div>
@@ -458,7 +439,7 @@ type CommonPeriod = NonNullable<BacktestComparisonResponse["common_period"]>;
 type FillDiff = CommonPeriod["fill_diffs"][number];
 
 const FILL_DIFFERENCE_LABELS = {
-  presence: "部分报告无成交",
+  presence: "部分对象无成交",
   shares: "成交量",
   amount: "成交额",
   weighted_price: "加权均价",
@@ -485,16 +466,17 @@ function FillDifferences({
   const pagination = usePagination({ initialPageSize: 20, resetDeps: [reports] });
   const rows = paginateItems(period.fill_diffs, pagination.page, pagination.pageSize);
   const unitNames = new Map(reports[0]?.locked_config.units.map((u) => [u.unit_id, u.name]));
-  const excluded = reports.flatMap((report) =>
+  const byScope = reports.some((report) => report.scope_id !== "portfolio");
+  const excluded = byScope ? [] : reports.flatMap((report) =>
     report.locked_config.units
       .filter((unit) => !period.comparable_unit_ids.includes(unit.unit_id))
       .map((unit) => report.summary.name + " · " + unit.name),
   );
   return (
-    <section aria-label="跨报告成交差异">
+    <section aria-label="成交差异对比">
       <Card className="overflow-hidden">
         <CardHeader
-          title="跨报告成交差异"
+          title="成交差异对比"
           aside={<span className="tabular-nums">共同完整区间 {range}</span>}
         />
         {excluded.length > 0 && (
@@ -504,19 +486,19 @@ function FillDifferences({
         )}
         {rows.length === 0 ? (
           <p className="px-4 py-5 text-center text-xs text-muted-foreground">
-            {period.comparable_unit_ids.length === 0
+            {!byScope && period.comparable_unit_ids.length === 0
               ? "所选报告没有标识相同的回测单元，无法比较成交。"
-              : "共同完整区间内，可比单元的逐日成交汇总无差异。"}
+              : "共同完整区间内，逐日成交汇总无差异。"}
           </p>
         ) : (
           <>
             <DataTable>
               <DataTableHeader>
                 <tr>
-                  <DataTableHead>交易日 / 单元</DataTableHead>
+                  <DataTableHead>{byScope ? "交易日" : "交易日 / 单元"}</DataTableHead>
                   <DataTableHead>证券 / 方向</DataTableHead>
                   <DataTableHead>差异项</DataTableHead>
-                  <DataTableHead>报告</DataTableHead>
+                  <DataTableHead>对比对象</DataTableHead>
                   <DataTableHead numeric>成交量</DataTableHead>
                   <DataTableHead numeric>成交额（元）</DataTableHead>
                   <DataTableHead numeric>加权均价（元）</DataTableHead>
@@ -530,17 +512,19 @@ function FillDifferences({
                   key={[row.trading_date, row.unit_id, row.security.market, row.security.code, row.side].join(":")}
                   className="border-b border-border"
                 >
-                  {reports.map(({ summary }, index) => {
-                    const value = row.values[summary.report_id];
+                  {reports.map((report, index) => {
+                    const value = row.values[report.comparison_id];
                     return (
-                      <DataTableRow key={summary.report_id}>
+                      <DataTableRow key={report.comparison_id}>
                         {index === 0 && (
                           <>
                             <DataTableCell rowSpan={reports.length}>
                               <div className="font-mono tabular-nums">{row.trading_date}</div>
-                              <span className="text-muted-foreground" title={row.unit_id}>
-                                {unitNames.get(row.unit_id) ?? row.unit_id}
-                              </span>
+                              {row.unit_id && (
+                                <span className="text-muted-foreground" title={row.unit_id}>
+                                  {unitNames.get(row.unit_id) ?? row.unit_id}
+                                </span>
+                              )}
                             </DataTableCell>
                             <DataTableCell rowSpan={reports.length}>
                               <div className="mb-1"><SecurityLabel security={row.security} /></div>
@@ -557,7 +541,7 @@ function FillDifferences({
                             </DataTableCell>
                           </>
                         )}
-                        <DataTableCell className="max-w-64" title={summary.name}>
+                        <DataTableCell className="max-w-64" title={comparisonName(report)}>
                           <span className="inline-flex max-w-full items-center gap-1.5">
                             <i
                               aria-hidden
@@ -605,14 +589,14 @@ function FillDifferences({
 }
 
 export interface BacktestCompareViewProps {
-  reportIds: readonly string[];
+  comparisonIds: readonly string[];
   initialBenchmark?: string;
   activeTab?: BacktestCompareTab;
   onBack: () => void;
 }
 
 export function BacktestCompareView({
-  reportIds,
+  comparisonIds,
   initialBenchmark,
   activeTab = "performance",
   onBack,
@@ -626,16 +610,12 @@ export function BacktestCompareView({
   const [useCommonPeriod, setUseCommonPeriod] = useState(false);
 
   const benchmarkParam = initialBenchmark ?? null;
-  const reportIdsKey = reportIds.join(",");
-  useEffect(() => {
-    setUseCommonPeriod(false);
-    setBenchmarkChoice("");
-    setCustomEtfInput("");
-    setCustomEtfError(null);
-  }, [reportIdsKey]);
+  const comparisonIdsKey = comparisonIds.join(",");
+  const targets = comparisonIds.map(comparisonTarget);
+  const hasUnits = targets.some((target) => target.scope_id !== "portfolio");
 
   const setCompareSearch = (
-    patch: { benchmark?: string; tab?: BacktestCompareTab },
+    patch: { ids?: string; benchmark?: string; tab?: BacktestCompareTab },
     replace = true,
   ) => {
     void navigate({
@@ -643,7 +623,7 @@ export function BacktestCompareView({
       replace,
       search: (prev) => ({
         ...prev,
-        ids: reportIdsKey,
+        ids: comparisonIdsKey,
         ...patch,
       }),
     });
@@ -651,17 +631,17 @@ export function BacktestCompareView({
 
   const compareQuery = useQuery({
     ...workbenchQueryOptions<BacktestComparisonResponse>({
-      queryKey: queryKeys.backtests.compare(reportIds, benchmarkParam),
+      queryKey: queryKeys.backtests.compare(comparisonIds, benchmarkParam),
       queryFn: (signal) =>
         api.compareBacktests(
           {
-            report_ids: [...reportIds],
+            ...(hasUnits ? { targets } : { report_ids: [...comparisonIds] }),
             ...(benchmarkParam ? { benchmark: benchmarkParam } : {}),
           },
           signal,
         ),
       topics: BACKTEST_TOPICS,
-      enabled: reportIds.length >= 2 && reportIds.length <= 5,
+      enabled: comparisonIds.length >= 2 && comparisonIds.length <= MAX_COMPARE,
     }),
     placeholderData: keepPreviousData,
   });
@@ -712,7 +692,7 @@ export function BacktestCompareView({
     setCompareSearch({ benchmark: parsed.benchmark }, true);
   };
 
-  if (reportIds.length < 2) {
+  if (comparisonIds.length < 2) {
     return (
       <div className="flex h-full min-h-0 flex-col bg-background">
         <header className="flex h-11 flex-none items-center gap-2 border-b border-border-soft px-4">
@@ -731,8 +711,8 @@ export function BacktestCompareView({
           <Card>
             <EmptyState
               icon={GitCompareArrows}
-              title="请选择 2 至 5 份已完成报告进行对比"
-              description="返回历史回测列表勾选需要对比的报告。"
+              title="请选择 2 至 5 个组合或单元"
+              description="在历史回测列表勾选已完成的报告，或展开报告勾选单元。"
               action={
                 <Button type="button" size="sm" variant="secondary" onClick={onBack}>
                   返回回测列表
@@ -821,7 +801,7 @@ export function BacktestCompareView({
     const rep = data.reports[idx]!;
     const style = REPORT_SERIES_PALETTE[idx % REPORT_SERIES_PALETTE.length]!;
     return (
-      <span className={cn("inline-flex min-w-0 items-center gap-1.5", className)} title={rep.summary.name}>
+      <span className={cn("inline-flex min-w-0 items-center gap-1.5", className)} title={comparisonName(rep)}>
         <i aria-hidden className={cn("size-2 flex-none rounded-full", style.dotClass)} />
         <span className="truncate font-sans text-foreground">{labels[idx]}</span>
       </span>
@@ -845,8 +825,14 @@ export function BacktestCompareView({
             </Button>
             <span aria-hidden className="h-4 w-px flex-none bg-border-soft" />
             <h1 className="truncate text-[14px] font-semibold tracking-[-0.015em] text-foreground">
-              {data.reports.length} 份回测报告对比
+              {hasUnits ? "回测对比" : `${data.reports.length} 份回测报告对比`}
             </h1>
+            <ComparisonPicker
+              label={`调整对比（${data.reports.length}）`}
+              reports={[...new Map(data.reports.map(({ summary }) => [summary.report_id, summary])).values()]}
+              initialIds={comparisonIds}
+              onCompare={(ids) => setCompareSearch({ ids: ids.join(",") }, false)}
+            />
             {data.aligned_dates.length > 0 && (
               <span className="hidden font-mono text-2xs text-muted-foreground tabular-nums xl:inline">
                 覆盖 {data.aligned_dates[0]} ~ {data.aligned_dates.at(-1)} · {data.aligned_dates.length} 个交易日
@@ -854,8 +840,8 @@ export function BacktestCompareView({
             )}
           </div>
           <RefreshButton
-            tip="刷新多报告对比数据"
-            aria-label="刷新多报告对比数据"
+            tip="刷新回测对比数据"
+            aria-label="刷新回测对比数据"
             refreshing={compareQuery.isRefetching}
             onRefresh={() => refetchAll(compareQuery)}
           />
@@ -951,21 +937,25 @@ export function BacktestCompareView({
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex flex-col gap-3 p-3.5 sm:p-4">
           <Card className="overflow-hidden">
-            <ul aria-label="参与对比的报告" className="flex flex-wrap gap-x-6 gap-y-2 px-4 py-2.5 text-xs">
+            <ul aria-label="参与对比的组合与单元" className="flex flex-wrap gap-x-6 gap-y-2 px-4 py-2.5 text-xs">
               {data.reports.map((rep, idx) => {
                 const style = REPORT_SERIES_PALETTE[idx % REPORT_SERIES_PALETTE.length]!;
                 return (
-                  <li key={rep.summary.report_id} className="flex min-w-0 items-start gap-2">
+                  <li key={rep.comparison_id} className="flex min-w-0 items-start gap-2">
                     <i aria-hidden className={cn("mt-1.5 size-2 flex-none rounded-full", style.dotClass)} />
                     <div className="min-w-0">
                       <Link
                         to="/backtests/$reportId"
                         params={{ reportId: rep.summary.report_id }}
-                        search={{ from: origin }}
+                        search={{
+                          from: origin,
+                          unit: rep.scope_id === "portfolio" ? undefined : rep.scope_id,
+                          benchmark: initialBenchmark,
+                        }}
                         className="block max-w-[360px] truncate font-medium text-foreground hover:text-primary hover:underline"
-                        title={rep.summary.name}
+                        title={comparisonName(rep)}
                       >
-                        {rep.summary.name}
+                        {comparisonName(rep)}
                       </Link>
                       {!rep.summary.name.includes(rep.summary.start_date) && (
                         <div className="font-mono text-2xs text-faint tabular-nums">
@@ -983,12 +973,12 @@ export function BacktestCompareView({
             <>
               <Card className="overflow-hidden">
                 <CardHeader
-                  title="净值对比"
+                  title="净值与回撤"
                   hint={
                     !common
                       ? "所选报告没有共同完整交易区间，无法比较区间绩效和成交。下方展示各报告原区间。"
                       : useCommonPeriod
-                        ? "仅比较各报告均已收盘的交易日。组合按前次收盘总资产归一，承接原持仓。报告首日按初始本金归一。"
+                        ? "仅比较各报告均已收盘的交易日。各组合或单元按前次收盘权益归一，承接原持仓。报告首日按初始本金归一。"
                         : "各报告按原区间计算净值和绩效，曲线空缺处为报告未覆盖的交易日。"
                   }
                   aside={
@@ -997,7 +987,7 @@ export function BacktestCompareView({
                     </span>
                   }
                 />
-                <BacktestComparisonNavChart
+                <ComparisonCharts
                   reports={data.reports}
                   labels={labels}
                   series={active.aligned_series}
@@ -1013,9 +1003,9 @@ export function BacktestCompareView({
                     <DataTable>
                       <DataTableHeader>
                         <tr>
-                          <DataTableHead className="w-44">指标</DataTableHead>
+                          <DataTableHead className="sticky left-0 z-10 w-44 bg-card">指标</DataTableHead>
                           {data.reports.map((rep, idx) => (
-                            <DataTableHead key={rep.summary.report_id} numeric>
+                            <DataTableHead key={rep.comparison_id} numeric>
                               {reportHead(idx, "max-w-[240px] justify-end")}
                             </DataTableHead>
                           ))}
@@ -1024,16 +1014,16 @@ export function BacktestCompareView({
                       <DataTableBody>
                         {active.metric_rows.map((row: BacktestMetricComparisonRow) => (
                           <DataTableRow key={row.key}>
-                            <DataTableCell className="font-medium text-foreground">{row.label}</DataTableCell>
+                            <DataTableCell className="sticky left-0 bg-card font-medium text-foreground">{row.label}</DataTableCell>
                             {data.reports.map((rep) => {
                               const cell = formatMetricCell(
                                 row.key,
-                                row.values[rep.summary.report_id],
+                                row.values[rep.comparison_id],
                                 active.benchmark_available,
                               );
                               return (
                                 <DataTableCell
-                                  key={rep.summary.report_id}
+                                  key={rep.comparison_id}
                                   numeric
                                   className={cn("tabular-nums", row.key === "total_return" && "font-semibold", cell.toneClass)}
                                 >
@@ -1071,7 +1061,7 @@ export function BacktestCompareView({
                 <div className="overflow-x-auto">
                   {visibleConfigRows.length === 0 ? (
                     <div className="px-4 py-5 text-center text-xs text-muted-foreground">
-                      所选报告在全部回测配置维度上完全一致。
+                      所选组合和单元的配置一致。
                     </div>
                   ) : (
                     <DataTable>
@@ -1080,7 +1070,7 @@ export function BacktestCompareView({
                           <DataTableHead className="w-40">配置项</DataTableHead>
                           <DataTableHead className="w-20">结论</DataTableHead>
                           {data.reports.map((rep, idx) => (
-                            <DataTableHead key={rep.summary.report_id}>{reportHead(idx, "max-w-[280px]")}</DataTableHead>
+                            <DataTableHead key={rep.comparison_id}>{reportHead(idx, "max-w-[280px]")}</DataTableHead>
                           ))}
                         </tr>
                       </DataTableHeader>
@@ -1093,13 +1083,13 @@ export function BacktestCompareView({
                             </DataTableCell>
                             {data.reports.map((rep) => (
                               <DataTableCell
-                                key={rep.summary.report_id}
+                                key={rep.comparison_id}
                                 className={cn(
                                   "max-w-xs align-top font-mono text-2xs leading-relaxed break-words whitespace-normal tabular-nums",
                                   row.has_diff ? "font-medium text-foreground" : "text-muted-foreground",
                                 )}
                               >
-                                {row.values[rep.summary.report_id] ?? "—"}
+                                {row.values[rep.comparison_id] ?? "—"}
                               </DataTableCell>
                             ))}
                           </DataTableRow>

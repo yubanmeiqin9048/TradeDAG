@@ -93,10 +93,11 @@ def compare_backtest_reports(
     body: CompareBacktestsRequest,
 ) -> BacktestComparisonResponse:
     """
-    并排对比 2 至 5 份已完成回测报告的配置差异、净值曲线与核心绩效指标。
+    并排对比 2 至 5 个已完成回测组合或单元的配置、净值、回撤、绩效与成交。
     """
     return service.compare_reports(
         report_ids=body.report_ids,
+        targets=body.targets,
         benchmark=body.benchmark,
     )
 

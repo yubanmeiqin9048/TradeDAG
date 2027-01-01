@@ -1254,15 +1254,38 @@ class BacktestDeleteResult:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
-class ComparedBacktestReport:
+class BacktestComparisonTarget:
     """
-    多回测报告并排对比中的单份报告摘要、锁定配置、假设披露与组合绩效指标。
+    一个参与并排对比的已完成报告视角。同一份报告可同时选择组合和多个单元。
     """
 
-    summary: Annotated[BacktestReportSummary, Field(description="报告基础摘要")]
+    report_id: Annotated[str, Field(min_length=1, description="回测报告标识")]
+    scope_id: Annotated[str, Field(min_length=1, description="组合汇总用 portfolio，单元用报告内的 unit_id")] = (
+        "portfolio"
+    )
+
+    @property
+    def comparison_id(self) -> str:
+        """
+        返回对比列标识，组合沿用报告标识，单元追加冒号和单元标识。
+        """
+        return self.report_id if self.scope_id == "portfolio" else f"{self.report_id}:{self.scope_id}"
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class ComparedBacktestReport:
+    """
+    单个对比视角的来源报告、完整锁定配置、假设披露与所选视角绩效。
+    """
+
+    comparison_id: Annotated[str, Field(description="对比列标识，供曲线、绩效、配置与成交差异取值")]
+    scope_id: Annotated[str, Field(description="组合汇总为 portfolio，其余为对应回测单元标识")]
+    scope_name: Annotated[str, Field(description="组合汇总或回测单元展示名称")]
+    summary: Annotated[BacktestReportSummary, Field(description="来源报告基础摘要")]
     locked_config: Annotated[LockedBacktestConfig, Field(description="锁定的回测配置快照")]
     assumptions: Annotated[BacktestAssumptionsSummary | None, Field(description="假设与降级披露摘要")]
-    metrics: Annotated[BacktestMetrics, Field(description="统一对比基准下核算的组合绩效指标")]
+    metrics: Annotated[BacktestMetrics, Field(description="统一对比基准下核算的所选视角绩效指标")]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -1275,25 +1298,25 @@ class BacktestConfigDiffRow:
     key: Annotated[str, Field(description="配置对比维度稳定键名")]
     label: Annotated[str, Field(description="配置对比维度中文名称")]
     has_diff: Annotated[bool, Field(description="参与对比的各报告在该配置维度上是否存在差异")]
-    values: Annotated[dict[str, str], Field(description="按 report_id 映射的格式化配置展示文本")]
+    values: Annotated[dict[str, str], Field(description="按 comparison_id 映射的格式化配置展示文本")]
 
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class BacktestAlignedComparisonPoint:
     """
-    多回测报告在同一对齐交易日坐标轴上的各报告组合净值、水下回撤与对比基准净值点。
+    各对比视角在同一交易日坐标轴上的净值、水下回撤与对比基准净值点。
     """
 
     trading_date: Annotated[date, Field(description="对齐后的历史交易日")]
     benchmark_nav: Annotated[Decimal | None, Field(description="以对齐区间首日归一为 1.0 的对比基准净值")]
     nav_by_report: Annotated[
         dict[str, Decimal | None],
-        Field(description="按 report_id 映射的当日组合单位净值；不在该报告回测区间内时为空"),
+        Field(description="按 comparison_id 映射的当日单位净值；不在该报告回测区间内时为空"),
     ]
     drawdown_by_report: Annotated[
         dict[str, Decimal | None],
-        Field(description="按 report_id 映射的当日组合水下回撤比例；不在该报告回测区间内时为空"),
+        Field(description="按 comparison_id 映射的当日水下回撤比例；不在该报告回测区间内时为空"),
     ]
 
 
@@ -1306,7 +1329,7 @@ class BacktestMetricComparisonRow:
 
     key: Annotated[str, Field(description="绩效指标字段键名")]
     label: Annotated[str, Field(description="绩效指标中文名称")]
-    values: Annotated[dict[str, Decimal | None], Field(description="按 report_id 映射的指标数值")]
+    values: Annotated[dict[str, Decimal | None], Field(description="按 comparison_id 映射的指标数值")]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -1331,20 +1354,22 @@ type FillDifference = Literal["presence", "shares", "amount", "weighted_price", 
 @dataclass(frozen=True)
 class BacktestFillDiff:
     """
-    共同完整交易日内各报告均有的回测单元的成交差异。证券按市场与代码识别。
+    共同完整交易日内所选视角的成交差异。证券按市场与代码识别。
     """
 
     trading_date: Annotated[date, Field(description="成交交易日")]
-    unit_id: Annotated[str, Field(description="对应的原交易单元标识")]
+    unit_id: Annotated[
+        str | None, Field(description="纯组合对比时为共同单元标识，含单元对比时按所选视角汇总，此项为空")
+    ]
     security: Annotated[Security, Field(description="成交证券")]
     side: Annotated[Side, Field(description="买卖方向")]
     values: Annotated[
         dict[str, BacktestFillAggregate | None],
-        Field(description="按 report_id 映射的实际成交汇总，空值表示该报告在此分组中无成交"),
+        Field(description="按 comparison_id 映射的实际成交汇总，空值表示该报告在此分组中无成交"),
     ]
     differences: Annotated[
         tuple[FillDifference, ...],
-        Field(description="各报告间的差异项，presence 表示仅部分报告有成交"),
+        Field(description="各视角间的差异项，presence 表示仅部分视角有成交"),
     ]
     split_only: Annotated[bool, Field(description="是否仅原单数或成交笔数不同，量、额、加权均价与费用均相同")]
 
@@ -1353,29 +1378,31 @@ class BacktestFillDiff:
 @dataclass(frozen=True)
 class BacktestCommonPeriod:
     """
-    按各报告都已收盘的共同交易日重算组合绩效。期初承接前次收盘权益与持仓，报告首日采用初始本金。
+    按各报告都已收盘的共同交易日重算各视角绩效。期初承接前次收盘权益与持仓，报告首日采用初始本金。
     """
 
     benchmark_available: Annotated[bool, Field(description="共同区间基准净值是否可用")]
     aligned_series: Annotated[
         tuple[BacktestAlignedComparisonPoint, ...],
-        Field(description="共同完整交易日升序序列，组合与基准均以区间期初为 1，回撤从期初重算"),
+        Field(description="共同完整交易日升序序列，各视角与基准均以区间期初为 1，回撤从期初重算"),
     ]
-    metric_rows: Annotated[tuple[BacktestMetricComparisonRow, ...], Field(description="共同区间组合绩效对比行")]
-    comparable_unit_ids: Annotated[tuple[str, ...], Field(description="所有报告均有的交易单元标识")]
-    fill_diffs: Annotated[tuple[BacktestFillDiff, ...], Field(description="共同区间内可比单元的成交差异，含纯拆分")]
+    metric_rows: Annotated[tuple[BacktestMetricComparisonRow, ...], Field(description="共同区间各视角绩效对比行")]
+    comparable_unit_ids: Annotated[
+        tuple[str, ...], Field(description="纯组合对比时所有报告均有的单元标识，含单元对比时为空")
+    ]
+    fill_diffs: Annotated[tuple[BacktestFillDiff, ...], Field(description="共同区间内各视角的成交差异，含纯拆分")]
 
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class BacktestComparisonResponse:
     """
-    2 至 5 份已完成回测报告的配置、原区间绩效、共同完整区间绩效与成交差异对比结果。
+    2 至 5 个已完成回测视角的配置、原区间绩效、共同完整区间绩效与成交差异对比结果。
     """
 
     benchmark_security: Annotated[Security, Field(description="统一对比采用的基准指数或场内 ETF")]
     benchmark_available: Annotated[bool, Field(description="对齐日期区间内对比基准行情是否可用")]
-    reports: Annotated[tuple[ComparedBacktestReport, ...], Field(description="按请求顺序排列的参与对比报告列表")]
+    reports: Annotated[tuple[ComparedBacktestReport, ...], Field(description="按请求顺序排列的参与对比视角列表")]
     config_diffs: Annotated[
         tuple[BacktestConfigDiffRow, ...],
         Field(description="工作流修订、区间、单元资金费率、撮合模式、滑点量比与近似开关差异列表"),
@@ -1391,7 +1418,7 @@ class BacktestComparisonResponse:
     ]
     common_period: Annotated[
         BacktestCommonPeriod | None,
-        Field(description="共同完整区间的组合绩效与成交差异，缺少共同完整交易日时为空"),
+        Field(description="共同完整区间的各视角绩效与成交差异，缺少共同完整交易日时为空"),
     ]
 
 
@@ -1404,6 +1431,7 @@ __all__ = [
     "BacktestCashFlow",
     "BacktestCommonPeriod",
     "BacktestComparisonResponse",
+    "BacktestComparisonTarget",
     "BacktestConfigDiffRow",
     "BacktestConfigPreview",
     "BacktestContribution",

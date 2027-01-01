@@ -14,6 +14,7 @@ from tradedag_sdk.types import PositionKey, Problem, Security, Subject
 
 from tradedag.advice.models import AdviceCapabilityStatus
 from tradedag.backtest.models import (
+    BacktestComparisonTarget,
     BacktestMatchingConfig,
     BacktestUnitOverride,
     BacktestWorkflowSelection,
@@ -261,13 +262,20 @@ class SaveCanvasReplayReportRequest(Form):
 
 class CompareBacktestsRequest(Form):
     """
-    并排对比 2 至 5 份已完成回测报告的查询请求。
+    并排对比 2 至 5 个已完成报告的组合或单元视角。targets 与 report_ids 二选一。
     """
 
-    report_ids: tuple[str, ...] = Field(
+    targets: tuple[BacktestComparisonTarget, ...] | None = Field(
+        default=None,
         min_length=2,
         max_length=5,
-        description="待对比的 2 至 5 份已完成回测报告标识列表",
+        description="按展示顺序选择同一份或不同报告的组合与单元，每个视角只能选择一次",
+    )
+    report_ids: tuple[str, ...] | None = Field(
+        default=None,
+        min_length=2,
+        max_length=5,
+        description="仅比较组合时可直接传入 2 至 5 份已完成报告的标识",
     )
     benchmark: str | None = Field(
         default=None,

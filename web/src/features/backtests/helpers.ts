@@ -37,6 +37,23 @@ export {
 };
 export const metricToneClass = pnlToneClass;
 
+export const MAX_COMPARE = 5;
+
+export function comparisonId(reportId: string, scopeId = "portfolio") {
+  return scopeId === "portfolio" ? reportId : `${reportId}:${scopeId}`;
+}
+
+export function comparisonTarget(id: string) {
+  const [report_id, scope_id = "portfolio"] = id.split(":");
+  return { report_id: report_id!, scope_id };
+}
+
+export function toggleComparison(ids: string[], id: string, checked: boolean) {
+  if (!checked) return ids.filter((item) => item !== id);
+  if (ids.includes(id) || ids.length >= MAX_COMPARE) return ids;
+  return [...ids, id];
+}
+
 export const DATE_PRESETS: readonly { key: DatePresetKey; label: string }[] = [
   { key: "5d", label: "近 5 交易日" },
   { key: "10d", label: "近 10 交易日" },
