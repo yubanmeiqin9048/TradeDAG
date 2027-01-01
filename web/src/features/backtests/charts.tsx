@@ -17,15 +17,15 @@ import {
 import { cn } from "@/shared/lib/utils";
 
 const NAV_W = 680;
-const NAV_H = 232;
-const DD_W = 540;
-const DD_H = 232;
-const ROLL_W = 860;
-const ROLL_H = 196;
+const NAV_H = 196;
+const DD_W = 680;
+const DD_H = 180;
+const ROLL_W = 540;
+const ROLL_H = 220;
 const PAD_L = 56;
 const PAD_R = 16;
-const PAD_T = 18;
-const PAD_B = 28;
+const PAD_T = 16;
+const PAD_B = 26;
 
 export function BacktestNavChart({
   data,
@@ -150,12 +150,12 @@ export function BacktestNavChart({
         </div>
       </div>
 
-      <div className="px-2 py-2.5 sm:px-3">
+      <div className="min-h-0 flex-1 px-2 py-2 sm:px-3">
         <svg
           role="img"
           aria-label="策略净值与对比基准曲线"
           viewBox={`0 0 ${NAV_W} ${NAV_H}`}
-          className="h-[232px] w-full select-none overflow-visible"
+          className="h-[196px] w-full select-none overflow-visible"
           onMouseLeave={onMouseLeave}
         >
           <defs>
@@ -337,12 +337,12 @@ export function BacktestDrawdownChart({
         </div>
       </div>
 
-      <div className="px-2 py-2.5 sm:px-3">
+      <div className="min-h-0 flex-1 px-2 py-2 sm:px-3">
         <svg
           role="img"
           aria-label="水下回撤曲线"
           viewBox={`0 0 ${DD_W} ${DD_H}`}
-          className="h-[232px] w-full select-none overflow-visible"
+          className="h-[180px] w-full select-none overflow-visible"
           onMouseLeave={onMouseLeave}
         >
           <defs>
@@ -532,12 +532,12 @@ export function BacktestPositionChart({
         </div>
       </div>
 
-      <div className="px-2 py-2.5 sm:px-3">
+      <div className="min-h-0 flex-1 px-2 py-2 sm:px-3">
         <svg
           role="img"
           aria-label="每日仓位与集中度曲线"
           viewBox={`0 0 ${width} ${height}`}
-          className={cn("w-full select-none overflow-visible", wide ? "h-[196px]" : "h-[232px]")}
+          className={cn("w-full select-none overflow-visible", wide ? "h-[220px]" : "h-[180px]")}
           onMouseLeave={onMouseLeave}
         >
           <defs>
@@ -701,12 +701,12 @@ export function BacktestDailyPnlChart({
         </div>
       </div>
 
-      <div className="px-2 py-2.5 sm:px-3">
+      <div className="min-h-0 flex-1 px-2 py-2 sm:px-3">
         <svg
           role="img"
           aria-label="每日盈亏柱状图"
           viewBox={`0 0 ${DD_W} ${DD_H}`}
-          className="h-[232px] w-full select-none overflow-visible"
+          className="h-[180px] w-full select-none overflow-visible"
           onMouseLeave={onMouseLeave}
         >
           <g className="pointer-events-none">
@@ -823,7 +823,7 @@ export function BacktestRollingChart({
       : [yMax, (yMax + yMin) / 2, yMin];
 
   return (
-    <div className="border-t border-border-soft">
+    <div className="flex flex-col">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/40 px-4 py-2 text-2xs">
         <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
           <span className="inline-flex items-center gap-1.5 font-sans font-semibold text-foreground">
@@ -867,7 +867,7 @@ export function BacktestRollingChart({
           role="img"
           aria-label={mode === "return" ? "滚动 60 日累计收益率曲线" : "滚动 60 日年化波动率曲线"}
           viewBox={`0 0 ${ROLL_W} ${ROLL_H}`}
-          className="h-[196px] w-full select-none overflow-visible"
+          className="h-[220px] w-full select-none overflow-visible"
           onMouseLeave={onMouseLeave}
         >
           <g className="pointer-events-none">

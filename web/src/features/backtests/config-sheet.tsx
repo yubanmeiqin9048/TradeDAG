@@ -51,7 +51,7 @@ export function BacktestConfigSnapshotSheet({
         <SheetHeader>
           <SheetTitle className="flex items-center gap-2">
             <Lock className="size-4 text-muted-foreground" />
-            <span>锁定回测配置快照</span>
+            <span>回测配置</span>
           </SheetTitle>
           <SheetDescription>
             报告创建于 {beijingDateTime(summary.created_at)}，所用工作流修订、回测单元参数与公式快照均已固定，不受后续编辑影响。

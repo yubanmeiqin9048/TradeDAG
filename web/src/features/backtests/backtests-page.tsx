@@ -47,6 +47,7 @@ export function BacktestsPage() {
       <BacktestCompareView
         reportIds={compareIds}
         initialBenchmark={compareMatch.search.benchmark}
+        activeTab={compareMatch.search.tab ?? "performance"}
         onBack={() =>
           void navigate({
             to: "/backtests",

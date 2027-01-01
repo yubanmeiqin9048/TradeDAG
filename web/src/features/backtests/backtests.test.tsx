@@ -931,28 +931,28 @@ it("报告详情页醒目展示锁定修订、假设与降级/停牌警示横幅
 
   expect(await screen.findByText("双图精调正式报告")).toBeInTheDocument();
 
-  // 打开配置快照抽屉核对锁定修订与撮合参数
-  await user.click(screen.getByRole("button", { name: /配置快照/ }));
-  const configDialog = await screen.findByRole("dialog", { name: /锁定回测配置快照/ });
+  // 打开回测配置抽屉核对锁定修订与撮合参数
+  await user.click(screen.getByRole("button", { name: /回测配置/ }));
+  const configDialog = await screen.findByRole("dialog", { name: /回测配置/ });
   expect(within(configDialog).getByText("早盘竞价主图")).toBeInTheDocument();
   expect(within(configDialog).getByText("午盘止损副图")).toBeInTheDocument();
   expect(within(configDialog).getByText(/r-A1B2/)).toBeInTheDocument();
   expect(within(configDialog).getByText(/精细模式（缺分笔自动降级）/)).toBeInTheDocument();
   fireEvent.keyDown(configDialog, { key: "Escape" });
 
-  // 总览展示紧凑健康度摘要条、8 项 KPI 与联动主副图（回撤/仓位/日盈亏）
+  // 总览展示紧凑摘要条、8 项 KPI 与联动主副图（水下回撤/每日仓位/每日盈亏）
   const healthStrip = screen.getByRole("region", { name: "数据质量与回测假设摘要" });
   expect(within(healthStrip).getByText(/盘口定价近似/)).toBeInTheDocument();
   expect(within(healthStrip).getByText(/分笔降级 3 笔/)).toBeInTheDocument();
   expect(screen.getByRole("img", { name: "策略净值与对比基准曲线" })).toBeInTheDocument();
   expect(screen.getByRole("img", { name: "水下回撤曲线" })).toBeInTheDocument();
 
-  const auxSwitcher = screen.getByRole("group", { name: "辅助图表视图切换" });
-  await user.click(within(auxSwitcher).getByRole("button", { name: "仓位" }));
+  const auxSwitcher = screen.getByRole("group", { name: "图表切换" });
+  await user.click(within(auxSwitcher).getByRole("button", { name: "每日仓位" }));
   expect(await screen.findByRole("img", { name: "每日仓位与集中度曲线" })).toBeInTheDocument();
-  await user.click(within(auxSwitcher).getByRole("button", { name: "日盈亏" }));
+  await user.click(within(auxSwitcher).getByRole("button", { name: "每日盈亏" }));
   expect(await screen.findByRole("img", { name: "每日盈亏柱状图" })).toBeInTheDocument();
-  await user.click(within(auxSwitcher).getByRole("button", { name: "回撤" }));
+  await user.click(within(auxSwitcher).getByRole("button", { name: "水下回撤" }));
 
   const kpiSection = screen.getByRole("region", { name: "核心回测绩效指标" });
   expect(within(kpiSection).getByText("+18.45%")).toBeInTheDocument();
@@ -973,26 +973,25 @@ it("报告详情页醒目展示锁定修订、假设与降级/停牌警示横幅
   expect(within(kpiSection).getByText(/520\.00/)).toBeInTheDocument();
   expect(within(kpiSection).getByText(/45\.40/)).toBeInTheDocument();
 
-  const scopeNav = screen.getByRole("group", { name: "回测核算视角" });
-  await user.click(within(scopeNav).getByRole("button", { name: /主攻实盘单元/ }));
+  await selectOption(screen.getByRole("combobox", { name: "统计范围" }), /主攻实盘单元/);
   expect(await within(kpiSection).findByText("+24.10%")).toBeInTheDocument();
   expect(within(kpiSection).getByText("+35.12%")).toBeInTheDocument();
   expect(within(kpiSection).getByText("-4.15%")).toBeInTheDocument();
   expect(within(kpiSection).getByText(/尚未修复/)).toBeInTheDocument();
   expect(within(kpiSection).getByText("410.50")).toBeInTheDocument();
 
-  await user.click(within(scopeNav).getByRole("button", { name: /组合汇总/ }));
+  await selectOption(screen.getByRole("combobox", { name: "统计范围" }), /组合汇总/);
   expect(await within(kpiSection).findByText("+18.45%")).toBeInTheDocument();
 
-  await selectOption(screen.getByRole("combobox", { name: "报告内切换对比基准" }), /创业板指/);
+  await selectOption(screen.getByRole("combobox", { name: "对比基准" }), /创业板指/);
   await waitFor(() => {
     expect(reportSpy).toHaveBeenCalledWith("bt-detail-1", "SZ399006", expect.anything());
   });
   expect(await within(kpiSection).findByText("+6.45%")).toBeInTheDocument();
   expect(within(kpiSection).getByText(/\+12\.00%/)).toBeInTheDocument();
 
-  // 切换到「诊断与执行」查看完整假设、分笔降级、分时包络与未了结停牌警示
-  await user.click(within(healthStrip).getByRole("button", { name: /查看诊断与执行/ }));
+  // 切换到「异常与近似」查看完整近似口径、分笔降级、分时包络与未了结停牌警示
+  await user.click(within(healthStrip).getByRole("button", { name: /查看异常与近似/ }));
   const warnBanner = await screen.findByRole("region", { name: "假设与数据质量警示" });
   expect(within(warnBanner).getByText(/盘口档位定价近似/)).toBeInTheDocument();
   expect(within(warnBanner).getByText(/静态板块\/行业、ST 与 ETF 属性近似/)).toBeInTheDocument();
@@ -1054,7 +1053,7 @@ it("从月度收益下钻至证券账本，并能切换到仓位、平仓和执�
       },
     ],
   });
-  window.history.replaceState(null, "", "#/backtests/bt-detail-1?tab=analytics&sub=risk");
+  window.history.replaceState(null, "", "#/backtests/bt-detail-1?tab=periods");
   renderApp();
   await waitFor(() => expect(api.getBacktestReport).toHaveBeenCalled(), { timeout: 3000 });
   const monthly = await screen.findByRole("table", { name: "月度收益" });
@@ -1072,15 +1071,13 @@ it("从月度收益下钻至证券账本，并能切换到仓位、平仓和执�
     ),
   );
   fireEvent.click(screen.getByRole("button", { name: "清除区间和证券筛选" }));
-  const workspaceTabs = screen.getByRole("tablist", { name: "回测报告主视图" });
-  fireEvent.click(within(workspaceTabs).getByRole("tab", { name: "归因与绩效" }));
-  const tabs = await screen.findByRole("tablist", { name: "回测分析维度" });
-  fireEvent.click(within(tabs).getByRole("tab", { name: "仓位与现金" }));
+  const reportNav = screen.getByRole("navigation", { name: "回测报告导航" });
+  fireEvent.click(within(reportNav).getByRole("button", { name: "仓位与现金" }));
   fireEvent.click(await screen.findByRole("button", { name: "每日现金核对" }));
   expect(await screen.findByText("实际减复算")).toBeInTheDocument();
-  fireEvent.click(within(tabs).getByRole("tab", { name: "平仓与费用" }));
+  fireEvent.click(within(reportNav).getByRole("button", { name: "平仓与费用" }));
   expect(await screen.findByText(/FIFO 匹配批次 ·/)).toBeInTheDocument();
-  fireEvent.click(within(workspaceTabs).getByRole("tab", { name: /诊断与执行/ }));
+  fireEvent.click(within(reportNav).getByRole("button", { name: "执行统计" }));
   expect(await screen.findByText("降级原单 / 委托")).toBeInTheDocument();
 });
 
@@ -1285,9 +1282,10 @@ it("报告分栏账本支持委托、成交、除权派息与每日持仓切换�
     return { items, total: items.length, refreshed_at: NOW };
   });
 
-  window.history.replaceState(null, "", "#/backtests/bt-detail-1?tab=ledgers");
+  window.history.replaceState(null, "", "#/backtests/bt-detail-1?tab=orders");
   renderApp();
 
+  const reportNav = await screen.findByRole("navigation", { name: "回测报告导航" });
   const ledgersRegion = await screen.findByRole("region", { name: "回测交易账本明细" });
 
   expect(await within(ledgersRegion).findByText("3.850")).toBeInTheDocument();
@@ -1319,27 +1317,26 @@ it("报告分栏账本支持委托、成交、除权派息与每日持仓切换�
   });
   await user.click(within(ledgersRegion).getByRole("button", { name: "清空证券筛选" }));
 
-  await user.click(within(ledgersRegion).getByRole("tab", { name: /成交明细/ }));
+  await user.click(within(reportNav).getByRole("button", { name: /成交明细/ }));
   expect(await within(ledgersRegion).findByText("3.845")).toBeInTheDocument();
   expect(within(ledgersRegion).getByText("12.38")).toBeInTheDocument();
   expect(within(ledgersRegion).queryByText("12.380")).not.toBeInTheDocument();
   expect(within(ledgersRegion).getByText("12,380.00")).toBeInTheDocument();
 
-  await user.click(within(ledgersRegion).getByRole("tab", { name: /除权派息流水/ }));
+  await user.click(within(reportNav).getByRole("button", { name: /除权派息/ }));
   expect(await within(ledgersRegion).findByText("2026-09-21")).toBeInTheDocument();
   expect(within(ledgersRegion).getByText("3.50")).toBeInTheDocument();
   expect(within(ledgersRegion).getByText("350.00")).toBeInTheDocument();
   expect(within(ledgersRegion).getByText("+200")).toBeInTheDocument();
 
-  await user.click(within(ledgersRegion).getByRole("tab", { name: /每日持仓快照/ }));
+  await user.click(within(reportNav).getByRole("button", { name: /每日持仓/ }));
   expect(await within(ledgersRegion).findByText("3.800")).toBeInTheDocument();
   expect(within(ledgersRegion).getByText("3.920")).toBeInTheDocument();
   expect(within(ledgersRegion).getByText("10.32")).toBeInTheDocument();
   expect(within(ledgersRegion).getByText("11.50")).toBeInTheDocument();
   expect(within(ledgersRegion).getByText("39,200.00")).toBeInTheDocument();
 
-  const scopeNav = screen.getByRole("group", { name: "回测核算视角" });
-  await user.click(within(scopeNav).getByRole("button", { name: /主攻实盘单元/ }));
+  await selectOption(screen.getByRole("combobox", { name: "统计范围" }), /主攻实盘单元/);
   await waitFor(() => {
     expect(positionsSpy).toHaveBeenCalledWith(
       "bt-detail-1",
@@ -1352,7 +1349,7 @@ it("报告分栏账本支持委托、成交、除权派息与每日持仓切换�
   });
   expect(within(ledgersRegion).getByText("11.50")).toBeInTheDocument();
 
-  await user.click(within(ledgersRegion).getByRole("tab", { name: /委托明细/ }));
+  await user.click(within(reportNav).getByRole("button", { name: /委托明细/ }));
   await waitFor(() => {
     expect(ordersSpy).toHaveBeenCalledWith(
       "bt-detail-1",
@@ -1721,9 +1718,10 @@ it("报告分栏账本四标签页支持统一分页、每页条数切换、页�
     return { items: positions.slice(offset, offset + limit), total: positions.length, refreshed_at: NOW };
   });
 
-  window.history.replaceState(null, "", "#/backtests/bt-detail-1?tab=ledgers");
+  window.history.replaceState(null, "", "#/backtests/bt-detail-1?tab=orders");
   renderApp();
 
+  const reportNav = await screen.findByRole("navigation", { name: "回测报告导航" });
   const ledgersRegion = await screen.findByRole("region", { name: "回测交易账本明细" });
   expect(await within(ledgersRegion).findByText("工作流委托-01")).toBeInTheDocument();
   expect(ordersSpy).toHaveBeenCalledWith(
@@ -1770,7 +1768,7 @@ it("报告分栏账本四标签页支持统一分页、每页条数切换、页�
     "descending",
   );
 
-  await user.click(within(ledgersRegion).getByRole("tab", { name: /成交明细/ }));
+  await user.click(within(reportNav).getByRole("button", { name: /成交明细/ }));
   await waitFor(() => {
     expect(fillsSpy).toHaveBeenCalledWith(
       "bt-detail-1",
@@ -1799,7 +1797,7 @@ it("报告分栏账本四标签页支持统一分页、每页条数切换、页�
     );
   });
 
-  await user.click(within(ledgersRegion).getByRole("tab", { name: /除权派息流水/ }));
+  await user.click(within(reportNav).getByRole("button", { name: /除权派息/ }));
   await waitFor(() => {
     expect(dividendsSpy).toHaveBeenCalledWith(
       "bt-detail-1",
@@ -1830,7 +1828,7 @@ it("报告分栏账本四标签页支持统一分页、每页条数切换、页�
     );
   });
 
-  await user.click(within(ledgersRegion).getByRole("tab", { name: /每日持仓快照/ }));
+  await user.click(within(reportNav).getByRole("button", { name: /每日持仓/ }));
   await waitFor(() => {
     expect(positionsSpy).toHaveBeenCalledWith(
       "bt-detail-1",

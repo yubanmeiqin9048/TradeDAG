@@ -1,50 +1,60 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useMatch, useNavigate } from "@tanstack/react-router";
 import {
-  AlertTriangle,
+  Activity,
   ArrowLeft,
+  BarChart3,
+  CalendarDays,
+  FileSpreadsheet,
+  GitBranch,
+  Layers,
+  LayoutDashboard,
   Pencil,
+  PieChart,
+  Receipt,
+  Repeat2,
+  ShieldAlert,
   SlidersHorizontal,
   Square,
   Trash2,
+  TrendingDown,
+  Wallet,
+  type LucideIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { backtestReportQueryOptions } from "@/shared/api/queries";
-import {
-  api,
-  type BacktestScopePerformance,
-} from "@/shared/api/resources";
-import { EnvironmentDot } from "@/shared/components/environment-pill";
+import { api, type BacktestScopePerformance } from "@/shared/api/resources";
 import { ConfirmDialog } from "@/shared/ui/alert-dialog";
 import { Badge } from "@/shared/ui/badge";
 import { Banner, ErrorBanner } from "@/shared/ui/banner";
 import { Button } from "@/shared/ui/button";
+import { CountBadge } from "@/shared/ui/count-badge";
 import { Input } from "@/shared/ui/input";
 import { Progress } from "@/shared/ui/progress";
 import { RefreshButton } from "@/shared/ui/refresh-button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Skeleton } from "@/shared/ui/skeleton";
-import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { toast } from "@/shared/ui/toast";
-import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 import { Tip } from "@/shared/ui/tooltip";
 import { useAction } from "@/shared/hooks/use-command";
 import { refetchAll } from "@/shared/lib/query";
-import type {
-  BacktestAnalyticsSubTab,
-  BacktestLedgerSubTab,
-  BacktestReportSearch,
-  BacktestReportTab,
-} from "@/shared/lib/search";
+import type { BacktestReportSearch, BacktestReportTab } from "@/shared/lib/search";
 import { cn } from "@/shared/lib/utils";
 
-import { BacktestAnalysis } from "./analysis";
+import {
+  BacktestAttributionView,
+  BacktestCalendarView,
+  BacktestCapitalView,
+  BacktestDrawdownView,
+  BacktestPeriodsView,
+  BacktestTradesView,
+} from "./analysis";
 import { BacktestConfigSnapshotSheet } from "./config-sheet";
 import { type IssueTarget } from "./diagnostics";
 import {
   BacktestAssumptionsBanner,
-  BacktestDiagnosticsView,
+  BacktestExecutionView,
   summarizeDiagnostics,
 } from "./diagnostics-view";
 import { EditBacktestDialog } from "./edit-dialog";
@@ -57,25 +67,25 @@ import {
   securityBenchmarkToken,
   unsignedRatioPercent,
 } from "./helpers";
-import { BacktestLedgersCard, type LedgerFilter } from "./ledgers";
+import { BacktestLedgersCard, type CoreBacktestLedgerTab, type LedgerFilter } from "./ledgers";
 import { BacktestKpiGrid, BacktestOverviewView } from "./overview-view";
 import { BacktestRoundTracePanel } from "./round-trace";
 
 export { BacktestAssumptionsBanner, BacktestKpiGrid };
 
-const ANALYTICS_SUBS = new Set<BacktestAnalyticsSubTab>([
-  "risk",
-  "attribution",
-  "trades",
-  "capital",
-  "calendar",
-]);
-const LEDGER_SUBS = new Set<BacktestLedgerSubTab>([
-  "orders",
-  "fills",
-  "dividends",
-  "positions",
-]);
+interface RailItem {
+  id: BacktestReportTab;
+  label: string;
+  icon: LucideIcon;
+  count?: number;
+  attention?: { count: number; critical: boolean };
+}
+
+interface RailGroup {
+  id: string;
+  label?: string;
+  items: RailItem[];
+}
 
 export interface BacktestReportDetailViewProps {
   reportId: string;
@@ -87,15 +97,6 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
   const search: BacktestReportSearch = match?.search ?? {};
 
   const activeTab: BacktestReportTab = search.tab ?? "overview";
-  const activeAnalyticsSub: BacktestAnalyticsSubTab =
-    search.sub && ANALYTICS_SUBS.has(search.sub as BacktestAnalyticsSubTab)
-      ? (search.sub as BacktestAnalyticsSubTab)
-      : "risk";
-  const activeLedgerSub: BacktestLedgerSubTab =
-    search.sub && LEDGER_SUBS.has(search.sub as BacktestLedgerSubTab)
-      ? (search.sub as BacktestLedgerSubTab)
-      : "orders";
-
   const scopeId = search.unit ?? "portfolio";
   const benchmarkParam = search.benchmark ?? null;
   const selectedDate = search.date ?? null;
@@ -158,6 +159,16 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
     return map;
   }, [benchmarkIndexOptions, detail, knownIndexValues]);
 
+  const scopeSelectItems = useMemo(() => {
+    const map: Record<string, string> = {};
+    if (!detail) return map;
+    map.portfolio = `组合汇总（${detail.units.length} 单元）`;
+    for (const u of detail.units) {
+      map[u.scope_id] = u.name;
+    }
+    return map;
+  }, [detail]);
+
   const cancelAction = useAction(async () => api.cancelBacktest(reportId));
   const deleteAction = useAction(async () => api.deleteBacktestReport(reportId));
 
@@ -190,13 +201,18 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
   if (detailQuery.isPending && !detail) {
     return (
       <div className="flex h-full min-h-0 flex-col bg-background">
-        <div className="flex h-12 flex-none items-center gap-3 border-b border-border-soft px-4">
-          <Skeleton className="h-6 w-20" />
-          <Skeleton className="h-6 w-56" />
+        <div className="flex h-11 flex-none items-center gap-3 border-b border-border-soft px-4">
+          <Skeleton className="h-5 w-16" />
+          <Skeleton className="h-5 w-52" />
         </div>
-        <div className="mx-auto flex w-full max-w-[1560px] flex-col gap-4 p-5">
-          <Skeleton className="h-28 w-full rounded-xl" />
-          <Skeleton className="h-64 w-full rounded-xl" />
+        <div className="flex min-h-0 flex-1">
+          <div className="hidden w-[188px] flex-none border-r border-border-soft bg-inset/50 p-3 lg:block">
+            <Skeleton className="h-7 w-full" />
+          </div>
+          <div className="flex flex-1 flex-col gap-3 p-4">
+            <Skeleton className="h-24 w-full rounded-xl" />
+            <Skeleton className="flex-1 rounded-xl" />
+          </div>
         </div>
       </div>
     );
@@ -205,16 +221,16 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
   if (detailQuery.error && !detail) {
     return (
       <div className="flex h-full min-h-0 flex-col bg-background">
-        <header className="flex h-12 flex-none items-center gap-2 border-b border-border-soft px-4">
+        <header className="flex h-11 flex-none items-center gap-2 border-b border-border-soft px-4">
           <Link
             to="/backtests"
-            className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <ArrowLeft className="size-3.5" />
-            返回回测列表
+            返回列表
           </Link>
         </header>
-        <div className="mx-auto w-full max-w-[1560px] p-5">
+        <div className="p-4">
           <ErrorBanner error={detailQuery.error} />
         </div>
       </div>
@@ -223,13 +239,66 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
 
   if (!detail) return null;
 
-  const { summary } = detail;
+  const { summary, ledger_totals: totals } = detail;
   const statusMeta = TASK_STATUS_META[summary.status];
   const isRunning = summary.status === "running" || summary.status === "queued";
   const benchmarkLabel = formatBenchmarkSecurity(detail.benchmark_security);
   const activeUnitId =
     activeScope && activeScope.scope_id !== "portfolio" ? activeScope.scope_id : undefined;
   const diagSummary = summarizeDiagnostics(detail.assumptions);
+
+  const railGroups: RailGroup[] = [
+    {
+      id: "summary",
+      items: [{ id: "overview", label: "总览", icon: LayoutDashboard }],
+    },
+    {
+      id: "analytics",
+      label: "收益与风险",
+      items: [
+        { id: "periods", label: "月度与年度", icon: BarChart3 },
+        { id: "drawdown", label: "回撤与波动", icon: TrendingDown },
+        { id: "attribution", label: "收益归因", icon: PieChart },
+        { id: "trades", label: "平仓与费用", icon: Repeat2 },
+        { id: "capital", label: "仓位与现金", icon: Wallet },
+        { id: "calendar", label: "盈亏日历", icon: CalendarDays },
+      ],
+    },
+    {
+      id: "ledgers",
+      label: "交易账本",
+      items: [
+        { id: "orders", label: "委托明细", icon: Receipt, count: totals.orders },
+        { id: "fills", label: "成交明细", icon: FileSpreadsheet, count: totals.fills },
+        { id: "dividends", label: "除权派息", icon: Layers, count: totals.dividends },
+        { id: "positions", label: "每日持仓", icon: Wallet, count: totals.daily_positions },
+      ],
+    },
+    {
+      id: "audit",
+      label: "运行与排查",
+      items: [
+        { id: "trace", label: "轮次追溯", icon: GitBranch, count: totals.runs },
+        {
+          id: "diagnostics",
+          label: "异常与近似",
+          icon: ShieldAlert,
+          attention:
+            diagSummary.totalAttention > 0
+              ? { count: diagSummary.totalAttention, critical: diagSummary.hasCritical }
+              : undefined,
+        },
+        { id: "execution", label: "执行统计", icon: Activity },
+      ],
+    },
+  ];
+
+  const mobileTabItems: Record<string, string> = {};
+  for (const g of railGroups) {
+    for (const item of g.items) {
+      mobileTabItems[item.id] = g.label ? `${g.label} · ${item.label}` : item.label;
+    }
+  }
 
   const handleBenchmarkSelect = (next: string | null) => {
     if (!next) return;
@@ -255,9 +324,10 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
     setTraceTarget(null);
     updateSearch({
       tab: next === "overview" ? undefined : next,
-      sub: undefined,
       run: next === "trace" ? search.run : undefined,
       node: next === "trace" ? search.node : undefined,
+      status: next === "orders" ? search.status : undefined,
+      side: next === "orders" || next === "fills" ? search.side : undefined,
     });
   };
 
@@ -266,7 +336,6 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
     const sec = target.sample.security;
     updateSearch({
       tab: "trace",
-      sub: undefined,
       date: undefined,
       start: undefined,
       end: undefined,
@@ -280,7 +349,6 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
     setTraceTarget(null);
     updateSearch({
       tab: "trace",
-      sub: undefined,
       date: undefined,
       start: undefined,
       end: undefined,
@@ -290,75 +358,127 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
     });
   };
 
+  const isLedgerTab =
+    activeTab === "orders" ||
+    activeTab === "fills" ||
+    activeTab === "dividends" ||
+    activeTab === "positions";
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
-      <header className="flex min-h-12 flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-background px-3 py-1.5 sm:px-4">
+      <header className="flex min-h-11 flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-background px-3 py-1 sm:px-4">
         <div className="flex min-w-0 items-center gap-2">
           <Tip content="返回历史回测列表">
             <Link
               to="/backtests"
-              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
               <ArrowLeft className="size-3.5" />
               <span className="hidden sm:inline">列表</span>
             </Link>
           </Tip>
           <span aria-hidden className="h-4 w-px flex-none bg-border-soft" />
-          <div className="flex min-w-0 items-center gap-2">
-            <h1 className="truncate text-[14px] font-semibold tracking-[-0.015em] text-foreground">
-              {summary.name}
-            </h1>
-            <Badge tone={statusMeta.tone} className="shrink-0">
-              {statusMeta.label}
+          <h1 className="truncate text-[14px] font-semibold tracking-[-0.015em] text-foreground">
+            {summary.name}
+          </h1>
+          <Badge tone={statusMeta.tone} className="shrink-0">
+            {statusMeta.label}
+          </Badge>
+          {summary.origin === "canvas_replay" && (
+            <Badge tone="mute" className="hidden shrink-0 xl:inline-flex">
+              画布回放转存
             </Badge>
-            {summary.origin === "canvas_replay" && (
-              <Badge tone="mute" className="hidden shrink-0 md:inline-flex">
-                画布回放转存
-              </Badge>
-            )}
-            <span className="hidden shrink-0 rounded border border-border-soft bg-inset/65 px-1.5 py-0.5 font-mono text-2xs text-muted-foreground tabular-nums 2xl:inline-flex">
-              {summary.start_date} ~ {summary.end_date} · {summary.trading_days_count} 日
-            </span>
-          </div>
+          )}
+          <span className="hidden shrink-0 font-mono text-2xs text-muted-foreground tabular-nums 2xl:inline">
+            {summary.start_date} ~ {summary.end_date}（{summary.trading_days_count} 日）
+          </span>
         </div>
 
-        <Tabs
-          value={activeTab}
-          onValueChange={(next) => handleTabChange(next as BacktestReportTab)}
-        >
-          <TabsList aria-label="回测报告主视图">
-            <TabsTrigger value="overview">总览</TabsTrigger>
-            <TabsTrigger value="analytics">归因与绩效</TabsTrigger>
-            <TabsTrigger value="ledgers">交易账本</TabsTrigger>
-            <TabsTrigger value="trace">轮次画布</TabsTrigger>
-            <TabsTrigger value="diagnostics" className="gap-1.5">
-              <span>诊断与执行</span>
-              {diagSummary.totalAttention > 0 && (
-                <span
-                  className={cn(
-                    "inline-grid h-4 min-w-4 place-items-center rounded-full px-1 font-mono text-[10px] leading-none font-semibold tabular-nums",
-                    diagSummary.hasCritical
-                      ? "bg-fail-surface text-fail-fg ring-1 ring-fail-border"
-                      : "bg-warn-surface text-warn-fg ring-1 ring-warn-border",
-                  )}
-                >
-                  {diagSummary.totalAttention > 99 ? "99+" : diagSummary.totalAttention}
-                </span>
-              )}
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {activeScope && (
+            <div className="w-44">
+              <Select
+                items={scopeSelectItems}
+                value={activeScope.scope_id}
+                onValueChange={(next) => {
+                  if (!next) return;
+                  updateSearch(
+                    { unit: next === "portfolio" ? undefined : next },
+                    { replace: true },
+                  );
+                }}
+              >
+                <SelectTrigger size="sm" aria-label="统计范围" className="h-7 text-2xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent align="end">
+                  <SelectItem value="portfolio">
+                    组合汇总（{detail.units.length} 单元）
+                  </SelectItem>
+                  {detail.units.map((u) => (
+                    <SelectItem key={u.scope_id} value={u.scope_id}>
+                      {u.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
 
-        <div className="flex shrink-0 items-center gap-1.5">
+          {activeScope && (
+            <div className="w-48">
+              <Select
+                items={benchmarkSelectItems}
+                value={effectiveSelectValue}
+                onValueChange={handleBenchmarkSelect}
+              >
+                <SelectTrigger size="sm" aria-label="对比基准" className="h-7 text-2xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent align="end">
+                  {benchmarkIndexOptions.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                  <SelectItem value={CUSTOM_ETF_OPTION}>自定义场内 ETF…</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
+          {activeScope && effectiveSelectValue === CUSTOM_ETF_OPTION && (
+            <form
+              className="flex items-center gap-1"
+              onSubmit={(e) => {
+                e.preventDefault();
+                applyCustomEtfBenchmark();
+              }}
+            >
+              <Input
+                aria-label="报告内自定义基准 ETF 代码"
+                value={customEtfInput}
+                onChange={(e) => setCustomEtfInput(e.target.value)}
+                placeholder="如 510300"
+                className="h-7 w-24 font-mono text-xs tabular-nums"
+              />
+              <Button type="submit" size="sm" variant="secondary" className="h-7 px-2">
+                切换
+              </Button>
+            </form>
+          )}
+
+          <span aria-hidden className="hidden h-4 w-px bg-border-soft sm:inline-block" />
+
           <Button
             type="button"
             size="sm"
             variant="secondary"
-            className="gap-1.5"
+            className="h-7 gap-1 px-2 text-2xs"
             onClick={() => setConfigOpen(true)}
           >
             <SlidersHorizontal className="size-3.5" />
-            <span className="hidden md:inline">配置快照</span>
+            <span>回测配置</span>
           </Button>
           <RefreshButton
             tip="刷新报告详情"
@@ -368,12 +488,12 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
           />
           <Button
             type="button"
-            size="sm"
-            variant="secondary"
+            size="icon"
+            variant="ghost"
+            aria-label="编辑报告信息"
             onClick={() => setEditingOpen(true)}
           >
             <Pencil className="size-3.5" />
-            <span className="hidden xl:inline">编辑信息</span>
           </Button>
           {isRunning ? (
             <Button
@@ -389,7 +509,7 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
                   await refetchAll(detailQuery);
                 }
               }}
-              className="text-fail-fg hover:border-fail-border hover:bg-fail-surface"
+              className="h-7 px-2 text-2xs text-fail-fg hover:border-fail-border hover:bg-fail-surface"
             >
               {!cancelAction.pending && <Square className="size-3 fill-current" />}
               取消回测
@@ -409,114 +529,12 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
         </div>
       </header>
 
-      {activeScope && (
-        <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/75 px-3 py-1.5 sm:px-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-2xs font-medium text-muted-foreground">核算视角</span>
-            <ToggleGroup
-              aria-label="回测核算视角"
-              value={[activeScope.scope_id]}
-              onValueChange={(vals) => {
-                const next = vals[0];
-                if (!next) return;
-                updateSearch(
-                  { unit: next === "portfolio" ? undefined : next },
-                  { replace: true },
-                );
-              }}
-            >
-              <ToggleGroupItem value="portfolio" className="h-7 px-2.5 text-2xs">
-                组合汇总（{detail.units.length} 单元）
-              </ToggleGroupItem>
-              {detail.units.map((u) => (
-                <ToggleGroupItem
-                  key={u.scope_id}
-                  value={u.scope_id}
-                  className="h-7 gap-1.5 px-2.5 text-2xs"
-                >
-                  {u.unit_config && (
-                    <EnvironmentDot
-                      environment={u.unit_config.source_environment}
-                      authorized
-                    />
-                  )}
-                  <span>{u.name}</span>
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {(diagSummary.hasCritical || diagSummary.hasWarning) && activeTab !== "diagnostics" && (
-              <button
-                type="button"
-                onClick={() => handleTabChange("diagnostics")}
-                className={cn(
-                  "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-2xs font-medium transition-colors",
-                  diagSummary.hasCritical
-                    ? "border-fail-border bg-fail-surface/70 text-fail-fg hover:bg-fail-surface"
-                    : "border-warn-border bg-warn-surface/70 text-warn-fg hover:bg-warn-surface",
-                )}
-              >
-                <AlertTriangle className="size-3 flex-none" />
-                <span>
-                  {diagSummary.dataIssueRoots > 0
-                    ? `异常根因 ${diagSummary.dataIssueRoots}`
-                    : diagSummary.incomputableNodes > 0
-                      ? `异常节点 ${diagSummary.incomputableNodes}`
-                      : diagSummary.planningSkips > 0
-                        ? `规划跳过 ${diagSummary.planningSkips}`
-                        : "假设与质量提示"}
-                </span>
-              </button>
-            )}
-
-            <span className="text-2xs font-medium text-muted-foreground">对比基准</span>
-            <div className="w-52">
-              <Select
-                items={benchmarkSelectItems}
-                value={effectiveSelectValue}
-                onValueChange={handleBenchmarkSelect}
-              >
-                <SelectTrigger size="sm" aria-label="报告内切换对比基准" className="h-7 text-2xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent align="end">
-                  {benchmarkIndexOptions.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                  <SelectItem value={CUSTOM_ETF_OPTION}>自定义场内 ETF…</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {effectiveSelectValue === CUSTOM_ETF_OPTION && (
-              <form
-                className="flex items-center gap-1.5"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  applyCustomEtfBenchmark();
-                }}
-              >
-                <Input
-                  aria-label="报告内自定义基准 ETF 代码"
-                  value={customEtfInput}
-                  onChange={(e) => setCustomEtfInput(e.target.value)}
-                  placeholder="如 510300"
-                  className="h-7 w-28 font-mono text-xs tabular-nums"
-                />
-                <Button type="submit" size="sm" variant="secondary" className="h-7 px-2.5">
-                  切换
-                </Button>
-              </form>
-            )}
-          </div>
-        </div>
-      )}
-
-      {(summary.error || summary.status_reason || customEtfError || detailQuery.error || cancelAction.error || deleteAction.error) && (
+      {(summary.error ||
+        summary.status_reason ||
+        customEtfError ||
+        detailQuery.error ||
+        cancelAction.error ||
+        deleteAction.error) && (
         <div className="flex-none space-y-1.5 border-b border-border-soft bg-background px-4 py-2">
           {(summary.error || summary.status_reason) && (
             <Banner tone={summary.status === "failed" ? "fail" : "warn"} variant="inline">
@@ -535,12 +553,12 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
       )}
 
       {isRunning && (
-        <div className="flex-none space-y-1.5 border-b border-border-soft bg-inset/45 px-4 py-2.5">
+        <div className="flex-none space-y-1.5 border-b border-border-soft bg-inset/45 px-4 py-2">
           <Progress
             value={Math.min(100, Math.max(0, (Number(summary.progress.progress) || 0) * 100))}
             max={100}
             aria-label="当前报告回测推进进度"
-            className="h-2"
+            className="h-1.5"
           />
           <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-2xs text-muted-foreground tabular-nums">
             <span>
@@ -559,191 +577,290 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
         </div>
       )}
 
-      {activeTab === "trace" ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <BacktestRoundTracePanel
-            key={`${reportId}:${search.run ?? traceTarget?.request ?? 0}`}
-            fullHeight
-            detail={detail}
-            sourceRun={search.run}
-            initialNodeId={search.node}
-            initialSymbol={search.symbol}
-            target={traceTarget}
-            selectedDate={selectedDate}
-            onSelectDate={(next) =>
-              updateSearch({ date: next ?? undefined, run: undefined }, { replace: true })
-            }
-          />
+      <div className="flex flex-none items-center gap-2 border-b border-border-soft bg-inset/60 px-3 py-1.5 lg:hidden">
+        <span className="text-2xs font-medium text-muted-foreground">视图</span>
+        <div className="flex-1">
+          <Select
+            items={mobileTabItems}
+            value={activeTab}
+            onValueChange={(next) => {
+              if (next) handleTabChange(next as BacktestReportTab);
+            }}
+          >
+            <SelectTrigger size="sm" aria-label="切换回测报告视图" className="h-7 text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {Object.entries(mobileTabItems).map(([val, label]) => (
+                <SelectItem key={val} value={val}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
-      ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex w-full max-w-[1560px] flex-col gap-4 p-4 sm:p-5">
-            {summary.notes && activeTab === "overview" && (
-              <p className="text-xs text-muted-foreground">{summary.notes}</p>
-            )}
+      </div>
 
-            {activeTab === "overview" && activeScope && (
-              <BacktestOverviewView
-                detail={detail}
-                scope={activeScope}
-                benchmarkLabel={benchmarkLabel}
-                selectedDate={selectedDate}
-                onToggleDate={(day) =>
-                  updateSearch(
-                    { date: day === selectedDate ? undefined : day },
-                    { replace: true },
-                  )
-                }
-                onOpenDiagnostics={() => handleTabChange("diagnostics")}
-                onOpenAttribution={(range) =>
-                  updateSearch({
-                    tab: "analytics",
-                    sub: "attribution",
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <nav
+          aria-label="回测报告导航"
+          className="hidden w-[188px] flex-none flex-col gap-3 overflow-y-auto border-r border-border-soft bg-inset/50 px-2.5 py-3 lg:flex"
+        >
+          {railGroups.map((group) => (
+            <div key={group.id} className="space-y-0.5">
+              {group.label && (
+                <div className="px-2 pb-1 text-[11px] font-medium text-faint">{group.label}</div>
+              )}
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = item.id === activeTab;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => handleTabChange(item.id)}
+                    className={cn(
+                      "flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2 text-xs transition-colors",
+                      active
+                        ? "bg-accent font-medium text-foreground"
+                        : "text-sidebar-foreground hover:bg-overlay/[.045] hover:text-foreground",
+                    )}
+                  >
+                    <Icon
+                      className={cn(
+                        "size-3.5 flex-none",
+                        active ? "text-foreground" : "text-muted-foreground",
+                      )}
+                      strokeWidth={active ? 2 : 1.75}
+                    />
+                    <span className="truncate">{item.label}</span>
+                    {item.attention ? (
+                      <span
+                        className={cn(
+                          "ml-auto inline-grid h-[18px] min-w-[20px] place-items-center rounded-full border px-1 font-mono text-[10px] leading-none font-semibold tabular-nums",
+                          item.attention.critical
+                            ? "border-fail-border bg-fail-surface text-fail-fg"
+                            : "border-warn-border bg-warn-surface text-warn-fg",
+                        )}
+                      >
+                        {item.attention.count > 99 ? "99+" : item.attention.count}
+                      </span>
+                    ) : item.count !== undefined ? (
+                      <CountBadge value={item.count} className="ml-auto" />
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+          {activeTab === "overview" && activeScope && (
+            <BacktestOverviewView
+              detail={detail}
+              scope={activeScope}
+              benchmarkLabel={benchmarkLabel}
+              selectedDate={selectedDate}
+              onToggleDate={(day) =>
+                updateSearch({ date: day === selectedDate ? undefined : day }, { replace: true })
+              }
+              onOpenDiagnostics={() => handleTabChange("diagnostics")}
+              onOpenAttribution={(range) =>
+                updateSearch({
+                  tab: "attribution",
+                  date: undefined,
+                  start: range.start_date,
+                  end: range.end_date,
+                })
+              }
+              onOpenPeriods={() => handleTabChange("periods")}
+              onOpenDrawdown={() => handleTabChange("drawdown")}
+              onOpenDayLedger={(date, tab) =>
+                updateSearch({
+                  tab,
+                  date,
+                  start: undefined,
+                  end: undefined,
+                })
+              }
+              onOpenDayTrace={(date) =>
+                updateSearch({
+                  tab: "trace",
+                  date,
+                  run: undefined,
+                  node: undefined,
+                })
+              }
+              onSelectUnit={(unitId) => updateSearch({ unit: unitId }, { replace: true })}
+            />
+          )}
+
+          {activeTab === "periods" && activeScope && (
+            <BacktestPeriodsView
+              detail={detail}
+              scope={activeScope}
+              onPeriod={(range) =>
+                updateSearch({
+                  tab: "attribution",
+                  start: range.start_date,
+                  end: range.end_date,
+                })
+              }
+            />
+          )}
+
+          {activeTab === "drawdown" && activeScope && (
+            <BacktestDrawdownView
+              detail={detail}
+              scope={activeScope}
+              onPeriod={(range) =>
+                updateSearch({
+                  tab: "attribution",
+                  start: range.start_date,
+                  end: range.end_date,
+                })
+              }
+            />
+          )}
+
+          {activeTab === "attribution" && activeScope && (
+            <BacktestAttributionView
+              detail={detail}
+              scope={activeScope}
+              period={attributionPeriod}
+              onPeriodChange={(next) =>
+                updateSearch(
+                  {
+                    tab: "attribution",
+                    start: next?.start_date,
+                    end: next?.end_date,
+                  },
+                  { replace: true },
+                )
+              }
+              onLedger={(filter, unit) =>
+                updateSearch({
+                  tab: "orders",
+                  date: undefined,
+                  unit: unit ?? search.unit,
+                  start: filter.start_date,
+                  end: filter.end_date,
+                  symbol: filter.symbol,
+                })
+              }
+            />
+          )}
+
+          {activeTab === "trades" && activeScope && <BacktestTradesView scope={activeScope} />}
+
+          {activeTab === "capital" && activeScope && (
+            <BacktestCapitalView
+              scope={activeScope}
+              selectedDate={selectedDate}
+              onSelectDay={(date, tab) =>
+                updateSearch({
+                  tab,
+                  date,
+                  start: undefined,
+                  end: undefined,
+                })
+              }
+            />
+          )}
+
+          {activeTab === "calendar" && activeScope && (
+            <BacktestCalendarView
+              scope={activeScope}
+              selectedDate={selectedDate}
+              onSelectDate={(day) =>
+                updateSearch({ date: day === selectedDate ? undefined : day }, { replace: true })
+              }
+              onOpenDayLedger={(date, tab) =>
+                updateSearch({
+                  tab,
+                  date,
+                  start: undefined,
+                  end: undefined,
+                })
+              }
+              onOpenDayTrace={(date) =>
+                updateSearch({
+                  tab: "trace",
+                  date,
+                  run: undefined,
+                  node: undefined,
+                })
+              }
+            />
+          )}
+
+          {isLedgerTab && (
+            <BacktestLedgersCard
+              detail={detail}
+              activeTab={activeTab as CoreBacktestLedgerTab}
+              activeUnitId={activeUnitId}
+              selectedDate={selectedDate}
+              filter={ledgerFilter}
+              onFilterChange={(next) =>
+                updateSearch(
+                  {
+                    tab: activeTab,
+                    start: next?.start_date,
+                    end: next?.end_date,
+                    symbol: next?.symbol,
+                    side: next?.side,
+                    status: next?.status,
+                  },
+                  { replace: true },
+                )
+              }
+              onOpenRun={handleOpenRunTrace}
+              onClearDateFilter={() =>
+                updateSearch(
+                  {
                     date: undefined,
-                    start: range.start_date,
-                    end: range.end_date,
-                  })
-                }
-                onOpenAnalytics={(sub) =>
-                  updateSearch({ tab: "analytics", sub })
-                }
-                onOpenDayLedger={(date, sub) =>
-                  updateSearch({
-                    tab: "ledgers",
-                    sub,
-                    date,
                     start: undefined,
                     end: undefined,
-                  })
-                }
-                onOpenDayTrace={(date) =>
-                  updateSearch({
-                    tab: "trace",
-                    sub: undefined,
-                    date,
-                    run: undefined,
-                    node: undefined,
-                  })
-                }
-                onSelectUnit={(unitId) =>
-                  updateSearch({ unit: unitId }, { replace: true })
-                }
-              />
-            )}
+                    symbol: undefined,
+                    side: undefined,
+                    status: undefined,
+                  },
+                  { replace: true },
+                )
+              }
+            />
+          )}
 
-            {activeTab === "analytics" && activeScope && (
-              <BacktestAnalysis
-                key={reportId}
-                scope={activeScope}
-                detail={detail}
-                activeSub={activeAnalyticsSub}
-                onSubChange={(sub) =>
-                  updateSearch({ tab: "analytics", sub }, { replace: false })
-                }
-                period={attributionPeriod}
-                onPeriodChange={(next) =>
-                  updateSearch(
-                    {
-                      tab: "analytics",
-                      sub: "attribution",
-                      start: next?.start_date,
-                      end: next?.end_date,
-                    },
-                    { replace: true },
-                  )
-                }
-                selectedDate={selectedDate}
-                onSelectDay={(date, tab) =>
-                  updateSearch({
-                    tab: "ledgers",
-                    sub: tab ?? "fills",
-                    date,
-                    start: undefined,
-                    end: undefined,
-                  })
-                }
-                onOpenDayTrace={(date) =>
-                  updateSearch({
-                    tab: "trace",
-                    sub: undefined,
-                    date,
-                    run: undefined,
-                    node: undefined,
-                  })
-                }
-                onLedger={(filter, unit) =>
-                  updateSearch({
-                    tab: "ledgers",
-                    sub: "orders",
-                    date: undefined,
-                    unit: unit ?? search.unit,
-                    start: filter.start_date,
-                    end: filter.end_date,
-                    symbol: filter.symbol,
-                  })
-                }
-              />
-            )}
+          {activeTab === "trace" && (
+            <BacktestRoundTracePanel
+              key={`${reportId}:${search.run ?? traceTarget?.request ?? 0}`}
+              fullHeight
+              detail={detail}
+              sourceRun={search.run}
+              initialNodeId={search.node}
+              initialSymbol={search.symbol}
+              target={traceTarget}
+              selectedDate={selectedDate}
+              onSelectDate={(next) =>
+                updateSearch({ date: next ?? undefined, run: undefined }, { replace: true })
+              }
+            />
+          )}
 
-            {activeTab === "ledgers" && (
-              <BacktestLedgersCard
-                detail={detail}
-                activeTab={activeLedgerSub}
-                onTabChange={(next) =>
-                  updateSearch(
-                    {
-                      tab: "ledgers",
-                      sub: next as BacktestLedgerSubTab,
-                      status: next === "orders" ? search.status : undefined,
-                      side: next === "orders" || next === "fills" ? search.side : undefined,
-                    },
-                    { replace: false },
-                  )
-                }
-                activeUnitId={activeUnitId}
-                selectedDate={selectedDate}
-                filter={ledgerFilter}
-                onFilterChange={(next) =>
-                  updateSearch(
-                    {
-                      tab: "ledgers",
-                      sub: activeLedgerSub,
-                      start: next?.start_date,
-                      end: next?.end_date,
-                      symbol: next?.symbol,
-                      side: next?.side,
-                      status: next?.status,
-                    },
-                    { replace: true },
-                  )
-                }
-                onOpenRun={handleOpenRunTrace}
-                onClearDateFilter={() =>
-                  updateSearch(
-                    {
-                      date: undefined,
-                      start: undefined,
-                      end: undefined,
-                      symbol: undefined,
-                      side: undefined,
-                      status: undefined,
-                    },
-                    { replace: true },
-                  )
-                }
-              />
-            )}
+          {activeTab === "diagnostics" && detail.assumptions && (
+            <BacktestAssumptionsBanner
+              assumptions={detail.assumptions}
+              onTrace={handleOpenIssueTrace}
+            />
+          )}
 
-            {activeTab === "diagnostics" && (
-              <BacktestDiagnosticsView
-                detail={detail}
-                scope={activeScope}
-                onTrace={handleOpenIssueTrace}
-              />
-            )}
-          </div>
+          {activeTab === "execution" && (
+            <BacktestExecutionView detail={detail} scope={activeScope} />
+          )}
         </div>
-      )}
+      </div>
 
       <BacktestConfigSnapshotSheet
         open={configOpen}

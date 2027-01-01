@@ -1230,8 +1230,8 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     window.history.replaceState(null, "", "#/backtests/bt-trace-1");
     const { container } = renderApp();
 
-    const workspaceTabs = await screen.findByRole("tablist", { name: "回测报告主视图" });
-    await user.click(within(workspaceTabs).getByRole("tab", { name: "轮次画布" }));
+    const reportNav = await screen.findByRole("navigation", { name: "回测报告导航" });
+    await user.click(within(reportNav).getByRole("button", { name: /轮次追溯/ }));
 
     const traceRegion = await screen.findByRole("region", { name: "运行轮次追溯视图" });
     const roundListRegion = within(traceRegion).getByRole("region", { name: "运行轮次列表" });
@@ -1599,8 +1599,8 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(stockSpy).not.toHaveBeenCalled();
     await user.click(within(traceRegion).getByRole("button", { name: /历史锁定候选池.*入 0 · 出 2 · 跳 0/ }));
     expect(await within(traceRegion).findByText("历史锁定候选池 · 出口计数摘要")).toBeInTheDocument();
-    const workspaceTabs = screen.getByRole("tablist", { name: "回测报告主视图" });
-    await user.click(within(workspaceTabs).getByRole("tab", { name: /诊断与执行/ }));
+    const reportNav = screen.getByRole("navigation", { name: "回测报告导航" });
+    await user.click(within(reportNav).getByRole("button", { name: /异常与近似/ }));
     const diagnosticsAgain = await screen.findByRole("region", { name: "假设与数据质量警示" });
     await user.click(within(diagnosticsAgain).getByRole("button", { name: "查看第 52 轮" }));
     expect(await screen.findByText("涨幅分流 · 出口计数摘要")).toBeInTheDocument();
@@ -2053,19 +2053,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
 
     expect(await screen.findByRole("heading", { name: "多回测报告并排对比" })).toBeInTheDocument();
 
-    const diffSection = screen.getByRole("region", { name: "配置差异对比" });
-    expect(within(diffSection).getByText("早盘竞价主图@rev-v100(revision)")).toBeInTheDocument();
-    expect(within(diffSection).getByText("早盘竞价主图@rev-v200(draft)")).toBeInTheDocument();
-    expect(within(diffSection).getByText("精细模式(downgrade)")).toBeInTheDocument();
-    expect(within(diffSection).getByText("2 bps")).toBeInTheDocument();
-    expect(within(diffSection).getByText("15%")).toBeInTheDocument();
-    expect(within(diffSection).getAllByText("存在差异").length).toBe(7);
-    expect(within(diffSection).getByText("一致")).toBeInTheDocument();
-
-    await user.click(within(diffSection).getByRole("switch", { name: "仅看配置差异项" }));
-    expect(within(diffSection).queryByText("历史近似开关")).not.toBeInTheDocument();
-    await user.click(within(diffSection).getByRole("switch", { name: "仅看配置差异项" }));
-    expect(within(diffSection).getByText("历史近似开关")).toBeInTheDocument();
+    const compareNav = screen.getByRole("complementary", { name: "对比视图导航" });
 
     const chartSvg = screen.getByRole("img", { name: "多报告净值与基准叠加对比曲线" });
     expect(chartSvg).toBeInTheDocument();
@@ -2087,15 +2075,6 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(within(kpiSection).getByText("3.40 倍")).toBeInTheDocument();
     expect(within(kpiSection).getByText("1,245.60 元")).toBeInTheDocument();
 
-    const fillSection = screen.getByRole("region", { name: "跨报告成交差异" });
-    expect(within(fillSection).getByText("仅拆分不同（成交笔数）")).toBeInTheDocument();
-    expect(within(fillSection).getByText("部分报告无成交")).toBeInTheDocument();
-    expect(within(fillSection).getByText("无成交")).toBeInTheDocument();
-    const splitOrder = within(fillSection).getAllByRole("row")[2]!;
-    for (const value of ["精细分笔严苛费率报告", "300", "3,125.00", "10.416667", "5.03", "2"]) {
-      expect(within(splitOrder).getByText(value)).toBeInTheDocument();
-    }
-
     const commonSwitch = screen.getByRole("switch", { name: "按共同完整区间比较净值和绩效" });
     await user.click(commonSwitch);
     expect(chartSvg.querySelector("[data-hit-date='2026-09-01']")).toBeNull();
@@ -2114,6 +2093,32 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(await within(kpiSection).findByText("+3.60%")).toBeInTheDocument();
     await user.click(commonSwitch);
     expect(within(kpiSection).getByText("+7.45%")).toBeInTheDocument();
+
+    await user.click(within(compareNav).getByRole("button", { name: /配置差异/ }));
+    const diffSection = await screen.findByRole("region", { name: "配置差异对比" });
+    expect(within(diffSection).getByText("早盘竞价主图@rev-v100(revision)")).toBeInTheDocument();
+    expect(within(diffSection).getByText("早盘竞价主图@rev-v200(draft)")).toBeInTheDocument();
+    expect(within(diffSection).getByText("精细模式(downgrade)")).toBeInTheDocument();
+    expect(within(diffSection).getByText("2 bps")).toBeInTheDocument();
+    expect(within(diffSection).getByText("15%")).toBeInTheDocument();
+    expect(within(diffSection).getAllByText("存在差异").length).toBe(7);
+    expect(within(diffSection).getByText("一致")).toBeInTheDocument();
+
+    await user.click(within(diffSection).getByRole("switch", { name: "仅看配置差异项" }));
+    expect(within(diffSection).queryByText("历史近似开关")).not.toBeInTheDocument();
+    await user.click(within(diffSection).getByRole("switch", { name: "仅看配置差异项" }));
+    expect(within(diffSection).getByText("历史近似开关")).toBeInTheDocument();
+
+    await user.click(within(compareNav).getByRole("button", { name: /成交差异/ }));
+    const fillSection = await screen.findByRole("region", { name: "跨报告成交差异" });
+    expect(within(fillSection).getByText("仅拆分不同（成交笔数）")).toBeInTheDocument();
+    expect(within(fillSection).getByText("部分报告无成交")).toBeInTheDocument();
+    expect(within(fillSection).getByText("无成交")).toBeInTheDocument();
+    const splitOrder = within(fillSection).getAllByRole("row")[2]!;
+    for (const value of ["精细分笔严苛费率报告", "300", "3,125.00", "10.416667", "5.03", "2"]) {
+      expect(within(splitOrder).getByText(value)).toBeInTheDocument();
+    }
+
     const refresh = screen.getByRole("button", { name: "刷新多报告对比数据" });
     const unavailable = buildComparisonFixture("SZ399006");
     compareSpy.mockResolvedValueOnce({
@@ -2128,7 +2133,8 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     await user.click(refresh);
     expect(await screen.findByText(/没有共同完整交易区间/)).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "跨报告成交差异" })).not.toBeInTheDocument();
-    expect(within(kpiSection).getByText("+7.45%")).toBeInTheDocument();
+    const kpiSectionAfter = await screen.findByRole("region", { name: "核心绩效指标并排对比" });
+    expect(within(kpiSectionAfter).getByText("+7.45%")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /返回报告列表/ }));
     expect(await screen.findByRole("button", { name: /多报告对比（3）/ })).toBeEnabled();
@@ -2290,8 +2296,8 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     window.history.replaceState(null, "", "#/backtests/bt-trace-page-1");
     renderApp();
 
-    const workspaceTabs = await screen.findByRole("tablist", { name: "回测报告主视图" });
-    await user.click(within(workspaceTabs).getByRole("tab", { name: "轮次画布" }));
+    const reportNav = await screen.findByRole("navigation", { name: "回测报告导航" });
+    await user.click(within(reportNav).getByRole("button", { name: /轮次追溯/ }));
 
     const traceRegion = await screen.findByRole("region", { name: "运行轮次追溯视图" });
     const roundListRegion = within(traceRegion).getByRole("region", { name: "运行轮次列表" });

@@ -55,7 +55,7 @@ function KpiCell({
   rows: { label: string; value: ReactNode }[];
 }) {
   return (
-    <div className="flex min-w-0 flex-col px-4 py-3.5 2xl:px-5">
+    <div className="flex min-w-0 flex-col px-3.5 py-2.5">
       <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
         <span className="inline-flex min-w-0 items-center gap-1">
           <span className="truncate">{title}</span>
@@ -63,10 +63,10 @@ function KpiCell({
         </span>
         {aside}
       </div>
-      <div className="mt-1.5 flex items-baseline gap-1.5">
+      <div className="mt-1 flex items-baseline gap-1.5">
         <span
           className={cn(
-            "font-mono text-xl leading-none font-semibold tracking-tight tabular-nums",
+            "font-mono text-[18px] leading-none font-semibold tracking-tight tabular-nums",
             primary === UNKNOWN || primary === "—" ? "text-faint" : toneClass,
           )}
         >
@@ -77,7 +77,7 @@ function KpiCell({
         )}
       </div>
       {bar}
-      <dl className="mt-2.5 space-y-1 text-2xs">
+      <dl className="mt-1.5 space-y-0.5 text-[11px] leading-snug">
         {rows.map((r) => (
           <div key={r.label} className="flex items-center justify-between gap-2">
             <dt className="truncate text-faint">{r.label}</dt>
@@ -112,7 +112,7 @@ export function BacktestKpiGrid({
   const ddRecoveryText = !hasDrawdown ? "—" : m.max_drawdown_recovery_date ?? "尚未修复";
 
   return (
-    <section aria-label="核心回测绩效指标">
+    <section aria-label="核心回测绩效指标" className="flex-none">
       <Card className="overflow-hidden">
         <div className="grid grid-cols-2 sm:grid-cols-4 [&>*]:border-border-soft [&>*:nth-child(n+3)]:border-t sm:[&>*:nth-child(3)]:border-t-0 sm:[&>*:nth-child(4)]:border-t-0 sm:[&>*:nth-child(n+5)]:border-t [&>*:nth-child(even)]:border-l sm:[&>*:nth-child(even)]:border-l-0 sm:[&>*:nth-child(4n+2)]:border-l sm:[&>*:nth-child(4n+3)]:border-l sm:[&>*:nth-child(4n+4)]:border-l">
           <KpiCell
@@ -224,7 +224,7 @@ export function BacktestKpiGrid({
             }
             primary={m.trade_win_rate != null ? unsignedRatioPercent(m.trade_win_rate) : "—"}
             bar={
-              <div className="mt-2 flex h-1 w-full overflow-hidden rounded-full bg-muted">
+              <div className="mt-1.5 flex h-1 w-full overflow-hidden rounded-full bg-muted">
                 {winBarPct > 0 && <span className="bg-gain" style={{ width: `${winBarPct}%` }} />}
                 {lossBarPct > 0 && <span className="bg-loss" style={{ width: `${lossBarPct}%` }} />}
               </div>
@@ -267,6 +267,7 @@ export function BacktestKpiGrid({
 }
 
 type AuxChartMode = "drawdown" | "position" | "daily_pnl";
+type SidePanelMode = "monthly" | "drawdowns" | "units";
 
 export function BacktestOverviewView({
   detail,
@@ -276,7 +277,8 @@ export function BacktestOverviewView({
   onToggleDate,
   onOpenDiagnostics,
   onOpenAttribution,
-  onOpenAnalytics,
+  onOpenPeriods,
+  onOpenDrawdown,
   onOpenDayLedger,
   onOpenDayTrace,
   onSelectUnit,
@@ -288,27 +290,36 @@ export function BacktestOverviewView({
   onToggleDate: (date: string) => void;
   onOpenDiagnostics: () => void;
   onOpenAttribution: (range: { start_date: string; end_date: string }) => void;
-  onOpenAnalytics: (sub: "risk" | "attribution" | "trades" | "capital" | "calendar") => void;
-  onOpenDayLedger: (date: string, sub: "orders" | "fills" | "positions") => void;
+  onOpenPeriods: () => void;
+  onOpenDrawdown: () => void;
+  onOpenDayLedger: (date: string, tab: "orders" | "fills" | "positions") => void;
   onOpenDayTrace: (date: string) => void;
   onSelectUnit: (unitId: string) => void;
 }) {
   const [auxMode, setAuxMode] = useState<AuxChartMode>("drawdown");
+  const [sideMode, setSideMode] = useState<SidePanelMode>("monthly");
+
+  const showUnitsTab = scope.scope_id === "portfolio" && detail.units.length > 1;
+  const resolvedSideMode: SidePanelMode =
+    sideMode === "units" && !showUnitsTab ? "monthly" : sideMode;
 
   const selectedPoint = selectedDate
     ? scope.equity_curve.find((pt) => pt.trading_date === selectedDate)
     : undefined;
-  const recentMonths = [...scope.risk.monthly_returns].reverse().slice(0, 8);
-  const topDrawdowns = scope.risk.drawdowns.slice(0, 5);
-  const showUnitSummary = scope.scope_id === "portfolio" && detail.units.length > 1;
+  const monthlyRows = [...scope.risk.monthly_returns].reverse();
+  const drawdowns = scope.risk.drawdowns;
 
   return (
-    <div className="space-y-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3.5 sm:p-4 xl:overflow-hidden">
       {detail.assumptions && (
         <BacktestHealthStrip
           assumptions={detail.assumptions}
           onOpenDiagnostics={onOpenDiagnostics}
         />
+      )}
+
+      {detail.summary.notes && (
+        <p className="flex-none text-xs text-muted-foreground">{detail.summary.notes}</p>
       )}
 
       <BacktestKpiGrid
@@ -317,276 +328,297 @@ export function BacktestOverviewView({
         benchmarkAvailable={detail.benchmark_available}
       />
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        <Card className="overflow-hidden xl:col-span-7">
-          <CardHeader
-            title={`净值曲线（${scope.name}）`}
-            aside={<span className="font-mono tabular-nums">起始净值 1.0000</span>}
-          />
-          <BacktestNavChart
-            data={scope.equity_curve}
-            benchmarkLabel={benchmarkLabel}
-            selectedDate={selectedDate}
-            onSelectDate={onToggleDate}
-          />
-        </Card>
-
-        <Card className="overflow-hidden xl:col-span-5">
-          <CardHeader
-            title={
-              auxMode === "drawdown"
-                ? `水下回撤（${scope.name}）`
-                : auxMode === "position"
-                  ? `每日仓位（${scope.name}）`
-                  : `每日盈亏（${scope.name}）`
-            }
-            aside={
-              <ToggleGroup
-                value={[auxMode]}
-                onValueChange={(vals) => {
-                  const next = vals[0] as AuxChartMode | undefined;
-                  if (next) setAuxMode(next);
-                }}
-                aria-label="辅助图表视图切换"
-              >
-                <ToggleGroupItem value="drawdown" className="h-6 px-2 text-2xs">
-                  回撤
-                </ToggleGroupItem>
-                <ToggleGroupItem value="position" className="h-6 px-2 text-2xs">
-                  仓位
-                </ToggleGroupItem>
-                <ToggleGroupItem value="daily_pnl" className="h-6 px-2 text-2xs">
-                  日盈亏
-                </ToggleGroupItem>
-              </ToggleGroup>
-            }
-          />
-          {auxMode === "drawdown" ? (
-            <BacktestDrawdownChart
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 xl:grid-cols-12">
+        <div className="flex min-h-0 flex-col gap-3 xl:col-span-8">
+          <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <CardHeader
+              title={`净值曲线（${scope.name}）`}
+              aside={<span className="font-mono tabular-nums">起始净值 1.0000</span>}
+            />
+            <BacktestNavChart
               data={scope.equity_curve}
+              benchmarkLabel={benchmarkLabel}
               selectedDate={selectedDate}
               onSelectDate={onToggleDate}
             />
-          ) : auxMode === "position" ? (
-            <BacktestPositionChart
-              data={scope.equity_curve}
-              selectedDate={selectedDate}
-              onSelectDate={onToggleDate}
-            />
-          ) : (
-            <BacktestDailyPnlChart
-              data={scope.equity_curve}
-              selectedDate={selectedDate}
-              onSelectDate={onToggleDate}
-            />
-          )}
-        </Card>
-      </div>
+          </Card>
 
-      {selectedPoint && (
-        <div
-          role="region"
-          aria-label="已选交易日速览与跳转"
-          className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-card px-4 py-2.5 text-xs shadow-surface"
-        >
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums">
-            <span className="font-semibold text-foreground">{selectedPoint.trading_date}</span>
-            <span className="text-muted-foreground">
-              净值 <b className="font-semibold text-foreground">{roundDecimal(selectedPoint.nav, 4)}</b>
-            </span>
-            <span className="text-muted-foreground">
-              日盈亏{" "}
-              <b className={cn("font-semibold", pnlToneClass(selectedPoint.daily_pnl))}>
-                {signedYuan(selectedPoint.daily_pnl)} 元
-              </b>
-            </span>
-            <span className="text-muted-foreground">
-              仓位{" "}
-              <b className="font-semibold text-foreground">
-                {unsignedRatioPercent(selectedPoint.exposure.position_ratio)}
-              </b>
-            </span>
-            <span className="text-muted-foreground">
-              持仓 <b className="font-semibold text-foreground">{selectedPoint.holding_count}</b> 只 · 成交{" "}
-              <b className="font-semibold text-foreground">{selectedPoint.fill_count}</b> 笔
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              className="h-7 px-2.5 text-2xs"
-              onClick={() => onOpenDayLedger(selectedPoint.trading_date, "fills")}
-            >
-              当日成交
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              className="h-7 px-2.5 text-2xs"
-              onClick={() => onOpenDayLedger(selectedPoint.trading_date, "positions")}
-            >
-              当日持仓
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              className="h-7 px-2.5 text-2xs"
-              onClick={() => onOpenDayTrace(selectedPoint.trading_date)}
-            >
-              追溯轮次
-            </Button>
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              aria-label="取消选中交易日"
-              onClick={() => onToggleDate(selectedPoint.trading_date)}
-            >
-              <X className="size-3.5" />
-            </Button>
-          </div>
+          <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <CardHeader
+              title={
+                auxMode === "drawdown"
+                  ? `水下回撤（${scope.name}）`
+                  : auxMode === "position"
+                    ? `每日仓位（${scope.name}）`
+                    : `每日盈亏（${scope.name}）`
+              }
+              aside={
+                <ToggleGroup
+                  value={[auxMode]}
+                  onValueChange={(vals) => {
+                    const next = vals[0] as AuxChartMode | undefined;
+                    if (next) setAuxMode(next);
+                  }}
+                  aria-label="图表切换"
+                >
+                  <ToggleGroupItem value="drawdown" className="h-6 px-2 text-2xs">
+                    水下回撤
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="position" className="h-6 px-2 text-2xs">
+                    每日仓位
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="daily_pnl" className="h-6 px-2 text-2xs">
+                    每日盈亏
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              }
+            />
+            {auxMode === "drawdown" ? (
+              <BacktestDrawdownChart
+                data={scope.equity_curve}
+                selectedDate={selectedDate}
+                onSelectDate={onToggleDate}
+              />
+            ) : auxMode === "position" ? (
+              <BacktestPositionChart
+                data={scope.equity_curve}
+                selectedDate={selectedDate}
+                onSelectDate={onToggleDate}
+              />
+            ) : (
+              <BacktestDailyPnlChart
+                data={scope.equity_curve}
+                selectedDate={selectedDate}
+                onSelectDate={onToggleDate}
+              />
+            )}
+          </Card>
         </div>
-      )}
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        <Card className="overflow-hidden xl:col-span-7">
-          <CardHeader
-            title="月度收益速览"
-            aside={
+        <Card className="flex min-h-[320px] flex-col overflow-hidden xl:col-span-4 xl:min-h-0">
+          {selectedPoint && (
+            <div
+              role="region"
+              aria-label="当日概览"
+              className="flex-none space-y-2 border-b border-border-soft bg-inset/55 px-3.5 py-2.5 text-2xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-xs font-semibold text-foreground tabular-nums">
+                  {selectedPoint.trading_date}
+                </span>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="size-6"
+                  aria-label="取消选中交易日"
+                  onClick={() => onToggleDate(selectedPoint.trading_date)}
+                >
+                  <X className="size-3" />
+                </Button>
+              </div>
+              <dl className="grid grid-cols-2 gap-x-3 gap-y-1 font-mono tabular-nums">
+                <div className="flex justify-between gap-1">
+                  <dt className="text-faint">净值</dt>
+                  <dd className="font-semibold text-foreground">{roundDecimal(selectedPoint.nav, 4)}</dd>
+                </div>
+                <div className="flex justify-between gap-1">
+                  <dt className="text-faint">日盈亏</dt>
+                  <dd className={cn("font-semibold", pnlToneClass(selectedPoint.daily_pnl))}>
+                    {signedYuan(selectedPoint.daily_pnl)}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-1">
+                  <dt className="text-faint">总仓位</dt>
+                  <dd className="text-foreground">
+                    {unsignedRatioPercent(selectedPoint.exposure.position_ratio)}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-1">
+                  <dt className="text-faint">持仓/成交</dt>
+                  <dd className="text-foreground">
+                    {selectedPoint.holding_count} 只 / {selectedPoint.fill_count} 笔
+                  </dd>
+                </div>
+              </dl>
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="h-6 px-2 text-2xs"
+                  onClick={() => onOpenDayLedger(selectedPoint.trading_date, "fills")}
+                >
+                  当日成交
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="h-6 px-2 text-2xs"
+                  onClick={() => onOpenDayLedger(selectedPoint.trading_date, "positions")}
+                >
+                  当日持仓
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="h-6 px-2 text-2xs"
+                  onClick={() => onOpenDayTrace(selectedPoint.trading_date)}
+                >
+                  追溯轮次
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-none items-center justify-between gap-2 border-b border-border-soft px-3.5 py-2">
+            <ToggleGroup
+              value={[resolvedSideMode]}
+              onValueChange={(vals) => {
+                const next = vals[0] as SidePanelMode | undefined;
+                if (next) setSideMode(next);
+              }}
+              aria-label="侧栏切换"
+            >
+              <ToggleGroupItem value="monthly" className="h-6 px-2 text-2xs">
+                月度收益
+              </ToggleGroupItem>
+              <ToggleGroupItem value="drawdowns" className="h-6 px-2 text-2xs">
+                回撤区间
+              </ToggleGroupItem>
+              {showUnitsTab && (
+                <ToggleGroupItem value="units" className="h-6 px-2 text-2xs">
+                  单元对比
+                </ToggleGroupItem>
+              )}
+            </ToggleGroup>
+
+            {resolvedSideMode === "monthly" && (
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
-                className="h-6 gap-1 px-2 text-2xs"
-                onClick={() => onOpenAnalytics("risk")}
+                className="h-6 gap-0.5 px-1.5 text-2xs"
+                onClick={onOpenPeriods}
               >
-                全部分期与回撤
+                全部
                 <ArrowRight className="size-3" />
               </Button>
-            }
-          />
-          {recentMonths.length === 0 ? (
-            <p className="px-4 py-5 text-xs text-muted-foreground">暂无月度收益统计。</p>
-          ) : (
-            <DataTable aria-label="月度收益速览">
-              <DataTableHeader>
-                <tr>
-                  <DataTableHead>月份 · 查归因</DataTableHead>
-                  <DataTableHead numeric>交易日</DataTableHead>
-                  <DataTableHead numeric>盈亏（元）</DataTableHead>
-                  <DataTableHead numeric>收益率</DataTableHead>
-                  <DataTableHead numeric>超额</DataTableHead>
-                  <DataTableHead numeric>费用（元）</DataTableHead>
-                </tr>
-              </DataTableHeader>
-              <DataTableBody>
-                {recentMonths.map((m) => (
-                  <DataTableRow key={`${m.start_date}:${m.end_date}`}>
-                    <DataTableCell>
-                      <button
-                        type="button"
-                        className="cursor-pointer font-mono font-medium text-primary hover:underline"
-                        onClick={() =>
-                          onOpenAttribution({ start_date: m.start_date, end_date: m.end_date })
-                        }
-                      >
-                        {m.start_date.slice(0, 7)}
-                        {m.partial ? " · 部分" : ""} ↗
-                      </button>
-                    </DataTableCell>
-                    <DataTableCell numeric>{m.trading_days}</DataTableCell>
-                    <DataTableCell numeric className={pnlToneClass(m.pnl)}>
-                      {signedYuan(m.pnl)}
-                    </DataTableCell>
-                    <DataTableCell numeric className={cn("font-semibold", pnlToneClass(m.return_rate))}>
-                      {signedRatioPercent(m.return_rate)}
-                    </DataTableCell>
-                    <DataTableCell numeric className={pnlToneClass(m.excess_return)}>
-                      {signedRatioPercent(m.excess_return)}
-                    </DataTableCell>
-                    <DataTableCell numeric className="text-muted-foreground">
-                      {yuan(m.fees)}
-                    </DataTableCell>
-                  </DataTableRow>
-                ))}
-              </DataTableBody>
-            </DataTable>
-          )}
-        </Card>
-
-        <div className="flex flex-col gap-4 xl:col-span-5">
-          <Card className="overflow-hidden">
-            <CardHeader
-              title="主要回撤区间"
-              aside={
-                <span className="font-mono text-2xs text-muted-foreground tabular-nums">
-                  年化波动 {unsignedRatioPercent(scope.risk.annualized_volatility)}
-                </span>
-              }
-            />
-            {topDrawdowns.length === 0 ? (
-              <p className="px-4 py-5 text-xs text-muted-foreground">
-                区间内没有低于前期峰值的交易日。
-              </p>
-            ) : (
-              <DataTable aria-label="主要回撤区间">
-                <DataTableHeader>
-                  <tr>
-                    <DataTableHead>峰值 → 谷底</DataTableHead>
-                    <DataTableHead numeric>深度</DataTableHead>
-                    <DataTableHead numeric>水下日</DataTableHead>
-                    <DataTableHead numeric>归因</DataTableHead>
-                  </tr>
-                </DataTableHeader>
-                <DataTableBody>
-                  {topDrawdowns.map((d, idx) => (
-                    <DataTableRow key={`${d.start_date}:${d.trough_date}:${idx}`}>
-                      <DataTableCell className="font-mono text-2xs tabular-nums">
-                        {d.initial_peak ? "初始本金" : d.peak_date} → {d.trough_date}
-                      </DataTableCell>
-                      <DataTableCell numeric className="font-semibold text-loss-fg">
-                        {maxDrawdownPercent(d.depth)}
-                      </DataTableCell>
-                      <DataTableCell numeric className="text-muted-foreground">
-                        {d.underwater_days}
-                        {d.is_longest ? " · 最长" : ""}
-                      </DataTableCell>
-                      <DataTableCell numeric>
-                        <button
-                          type="button"
-                          className="cursor-pointer text-2xs font-medium text-primary hover:underline"
-                          onClick={() =>
-                            onOpenAttribution({ start_date: d.start_date, end_date: d.trough_date })
-                          }
-                        >
-                          查归因 ↗
-                        </button>
-                      </DataTableCell>
-                    </DataTableRow>
-                  ))}
-                </DataTableBody>
-              </DataTable>
             )}
-          </Card>
+            {resolvedSideMode === "drawdowns" && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-6 gap-0.5 px-1.5 text-2xs"
+                onClick={onOpenDrawdown}
+              >
+                详情
+                <ArrowRight className="size-3" />
+              </Button>
+            )}
+          </div>
 
-          {showUnitSummary && (
-            <Card className="overflow-hidden">
-              <CardHeader
-                title={`回测单元速览（${detail.units.length}）`}
-                aside={<span className="text-2xs text-faint">点击切换核算视角</span>}
-              />
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {resolvedSideMode === "monthly" &&
+              (monthlyRows.length === 0 ? (
+                <p className="px-4 py-5 text-xs text-muted-foreground">暂无月度收益统计。</p>
+              ) : (
+                <DataTable aria-label="月度收益速览">
+                  <DataTableHeader>
+                    <tr>
+                      <DataTableHead>月份</DataTableHead>
+                      <DataTableHead numeric>收益率</DataTableHead>
+                      <DataTableHead numeric>超额</DataTableHead>
+                      <DataTableHead numeric>盈亏（元）</DataTableHead>
+                    </tr>
+                  </DataTableHeader>
+                  <DataTableBody>
+                    {monthlyRows.map((m) => (
+                      <DataTableRow key={`${m.start_date}:${m.end_date}`}>
+                        <DataTableCell>
+                          <button
+                            type="button"
+                            className="cursor-pointer font-mono text-2xs font-medium text-primary hover:underline"
+                            onClick={() =>
+                              onOpenAttribution({ start_date: m.start_date, end_date: m.end_date })
+                            }
+                          >
+                            {m.start_date.slice(0, 7)}
+                            {m.partial ? "（部分）" : ""} ↗
+                          </button>
+                        </DataTableCell>
+                        <DataTableCell
+                          numeric
+                          className={cn("font-semibold", pnlToneClass(m.return_rate))}
+                        >
+                          {signedRatioPercent(m.return_rate)}
+                        </DataTableCell>
+                        <DataTableCell numeric className={pnlToneClass(m.excess_return)}>
+                          {signedRatioPercent(m.excess_return)}
+                        </DataTableCell>
+                        <DataTableCell numeric className={pnlToneClass(m.pnl)}>
+                          {signedYuan(m.pnl)}
+                        </DataTableCell>
+                      </DataTableRow>
+                    ))}
+                  </DataTableBody>
+                </DataTable>
+              ))}
+
+            {resolvedSideMode === "drawdowns" &&
+              (drawdowns.length === 0 ? (
+                <p className="px-4 py-5 text-xs text-muted-foreground">
+                  区间内没有低于前期峰值的交易日。
+                </p>
+              ) : (
+                <DataTable aria-label="主要回撤区间">
+                  <DataTableHeader>
+                    <tr>
+                      <DataTableHead>峰值 → 谷底</DataTableHead>
+                      <DataTableHead numeric>深度</DataTableHead>
+                      <DataTableHead numeric>水下</DataTableHead>
+                      <DataTableHead numeric>归因</DataTableHead>
+                    </tr>
+                  </DataTableHeader>
+                  <DataTableBody>
+                    {drawdowns.map((d, idx) => (
+                      <DataTableRow key={`${d.start_date}:${d.trough_date}:${idx}`}>
+                        <DataTableCell className="font-mono text-2xs tabular-nums">
+                          {d.initial_peak ? "初始" : d.peak_date.slice(5)} → {d.trough_date.slice(5)}
+                        </DataTableCell>
+                        <DataTableCell numeric className="font-semibold text-loss-fg">
+                          {maxDrawdownPercent(d.depth)}
+                        </DataTableCell>
+                        <DataTableCell numeric className="text-muted-foreground">
+                          {d.underwater_days} 天
+                        </DataTableCell>
+                        <DataTableCell numeric>
+                          <button
+                            type="button"
+                            className="cursor-pointer text-2xs font-medium text-primary hover:underline"
+                            onClick={() =>
+                              onOpenAttribution({ start_date: d.start_date, end_date: d.trough_date })
+                            }
+                          >
+                            归因 ↗
+                          </button>
+                        </DataTableCell>
+                      </DataTableRow>
+                    ))}
+                  </DataTableBody>
+                </DataTable>
+              ))}
+
+            {resolvedSideMode === "units" && showUnitsTab && (
               <DataTable aria-label="回测单元速览">
                 <DataTableHeader>
                   <tr>
                     <DataTableHead>回测单元</DataTableHead>
                     <DataTableHead numeric>累计收益</DataTableHead>
                     <DataTableHead numeric>最大回撤</DataTableHead>
-                    <DataTableHead numeric>期末总资产</DataTableHead>
                   </tr>
                 </DataTableHeader>
                 <DataTableBody>
@@ -607,23 +639,27 @@ export function BacktestOverviewView({
                           <span>{u.name}</span>
                         </button>
                       </DataTableCell>
-                      <DataTableCell numeric className={cn("font-semibold", pnlToneClass(u.metrics.total_return))}>
+                      <DataTableCell
+                        numeric
+                        className={cn("font-semibold", pnlToneClass(u.metrics.total_return))}
+                      >
                         {signedRatioPercent(u.metrics.total_return)}
                       </DataTableCell>
                       <DataTableCell
                         numeric
-                        className={Number(u.metrics.max_drawdown) > 0 ? "text-loss-fg" : "text-foreground"}
+                        className={
+                          Number(u.metrics.max_drawdown) > 0 ? "text-loss-fg" : "text-foreground"
+                        }
                       >
                         {maxDrawdownPercent(u.metrics.max_drawdown)}
                       </DataTableCell>
-                      <DataTableCell numeric>{yuan(u.ending_equity)}</DataTableCell>
                     </DataTableRow>
                   ))}
                 </DataTableBody>
               </DataTable>
-            </Card>
-          )}
-        </div>
+            )}
+          </div>
+        </Card>
       </div>
     </div>
   );

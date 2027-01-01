@@ -34,14 +34,26 @@ export function fillsSearch(query: Query): Scope & { order_id?: string } {
   return { ...scope(query), order_id: text(query.order_id) };
 }
 
-export type BacktestReportTab = "overview" | "analytics" | "ledgers" | "trace" | "diagnostics";
-export type BacktestAnalyticsSubTab = "risk" | "attribution" | "trades" | "capital" | "calendar";
-export type BacktestLedgerSubTab = "orders" | "fills" | "dividends" | "positions";
+export type BacktestReportTab =
+  | "overview"
+  | "periods"
+  | "drawdown"
+  | "attribution"
+  | "trades"
+  | "capital"
+  | "calendar"
+  | "orders"
+  | "fills"
+  | "dividends"
+  | "positions"
+  | "trace"
+  | "diagnostics"
+  | "execution";
+export type BacktestCompareTab = "performance" | "config" | "fills";
 export type BacktestOrderStatusFilter = "filled" | "remainder_cancelled" | "rejected" | "open" | "not_sent" | "unknown";
 
 export interface BacktestReportSearch {
   tab?: BacktestReportTab;
-  sub?: BacktestAnalyticsSubTab | BacktestLedgerSubTab;
   unit?: string;
   benchmark?: string;
   date?: string;
@@ -57,6 +69,7 @@ export interface BacktestReportSearch {
 export interface BacktestCompareSearch {
   ids?: string;
   benchmark?: string;
+  tab?: BacktestCompareTab;
 }
 
 export function workflowSearch(query: Query): { status?: "running"; node?: string } {
@@ -65,8 +78,22 @@ export function workflowSearch(query: Query): { status?: "running"; node?: strin
 
 export function backtestReportSearch(query: Query): BacktestReportSearch {
   return {
-    tab: choice(query.tab, ["overview", "analytics", "ledgers", "trace", "diagnostics"]),
-    sub: choice(query.sub, ["risk", "attribution", "trades", "capital", "calendar", "orders", "fills", "dividends", "positions"]),
+    tab: choice(query.tab, [
+      "overview",
+      "periods",
+      "drawdown",
+      "attribution",
+      "trades",
+      "capital",
+      "calendar",
+      "orders",
+      "fills",
+      "dividends",
+      "positions",
+      "trace",
+      "diagnostics",
+      "execution",
+    ]),
     unit: text(query.unit),
     benchmark: text(query.benchmark),
     date: text(query.date),
@@ -84,6 +111,7 @@ export function backtestCompareSearch(query: Query): BacktestCompareSearch {
   return {
     ids: text(query.ids),
     benchmark: text(query.benchmark),
+    tab: choice(query.tab, ["performance", "config", "fills"]),
   };
 }
 

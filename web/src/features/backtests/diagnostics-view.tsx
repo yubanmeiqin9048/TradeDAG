@@ -1,4 +1,5 @@
 import { AlertTriangle, ArrowRight, CheckCircle2, ShieldAlert } from "lucide-react";
+import { useState } from "react";
 
 import type {
   BacktestAssumptionsSummary,
@@ -19,6 +20,7 @@ import {
   DataTableHeader,
   DataTableRow,
 } from "@/shared/ui/table";
+import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 import { STATIC_FACTS_LABEL } from "@/shared/lib/backtest-trace";
 import { formatPrice, shares, unsignedRatioPercent, yuan } from "@/shared/lib/format";
 import { cn } from "@/shared/lib/utils";
@@ -65,7 +67,8 @@ export function summarizeDiagnostics(
     (approx.static_facts ? 1 : 0) +
     (approx.non_pit_sources ? 1 : 0);
 
-  const hasCritical = dataIssueRoots > 0 || incomputableNodes > 0 || assumptions.data_issue_reasons.length > 0;
+  const hasCritical =
+    dataIssueRoots > 0 || incomputableNodes > 0 || assumptions.data_issue_reasons.length > 0;
   const hasWarning =
     planningSkips > 0 ||
     assumptions.planning_skip_reasons.length > 0 ||
@@ -116,7 +119,7 @@ export function BacktestHealthStrip({
     <section
       aria-label="数据质量与回测假设摘要"
       className={cn(
-        "flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs",
+        "flex flex-none flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs",
         counts.hasCritical
           ? "border-fail-border bg-fail-surface/45"
           : "border-warn-border bg-warn-surface/55",
@@ -128,7 +131,7 @@ export function BacktestHealthStrip({
           className={cn("size-3.5 flex-none", counts.hasCritical ? "text-fail-fg" : "text-warn-fg")}
         />
         <span className="font-semibold text-foreground">
-          {counts.hasCritical ? "检测到数据异常，建议核查后再评估收益" : "存在回测假设或执行提示"}
+          {counts.hasCritical ? "本次回测存在数据异常" : "本次回测启用了近似口径或存在降级"}
         </span>
         {counts.dataIssueRoots > 0 && (
           <Badge tone="fail" className="font-mono tabular-nums">
@@ -164,10 +167,10 @@ export function BacktestHealthStrip({
         type="button"
         size="sm"
         variant="secondary"
-        className="h-7 shrink-0 gap-1 px-2.5 text-2xs"
+        className="h-6 shrink-0 gap-1 px-2 text-2xs"
         onClick={onOpenDiagnostics}
       >
-        查看诊断与执行
+        查看异常与近似
         <ArrowRight className="size-3" />
       </Button>
     </section>
@@ -194,11 +197,14 @@ export function BacktestAssumptionsBanner({
   const hasDiagnostics = hasPlanningSkips || hasDataIssues;
 
   return (
-    <section aria-label="假设与数据质量警示" className="space-y-4">
-      <Card className="overflow-hidden">
+    <section
+      aria-label="假设与数据质量警示"
+      className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto p-3.5 sm:p-4 xl:grid-cols-12 xl:overflow-hidden"
+    >
+      <Card className="flex min-h-[260px] flex-col overflow-hidden xl:col-span-5 xl:min-h-0">
         <div
           className={cn(
-            "flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 text-xs",
+            "flex flex-none flex-wrap items-center gap-2 border-b px-4 py-2.5 text-xs",
             hasDataIssues
               ? "border-fail-border bg-fail-surface/40"
               : hasPlanningSkips
@@ -206,16 +212,19 @@ export function BacktestAssumptionsBanner({
                 : "border-border-soft bg-inset/45",
           )}
         >
-          <div className="flex flex-wrap items-center gap-2">
-            {hasDataIssues || hasPlanningSkips ? (
-              <ShieldAlert
-                aria-hidden
-                className={cn("size-4 flex-none", hasDataIssues ? "text-fail-fg" : "text-warn-fg")}
-              />
-            ) : (
-              <CheckCircle2 aria-hidden className="size-4 flex-none text-muted-foreground" />
-            )}
-            <span className="text-[13px] font-semibold text-foreground">回测假设与数据质量诊断</span>
+          {hasDataIssues || hasPlanningSkips ? (
+            <ShieldAlert
+              aria-hidden
+              className={cn("size-4 flex-none", hasDataIssues ? "text-fail-fg" : "text-warn-fg")}
+            />
+          ) : (
+            <CheckCircle2 aria-hidden className="size-4 flex-none text-muted-foreground" />
+          )}
+          <span className="text-[13px] font-semibold text-foreground">近似口径与降级记录</span>
+        </div>
+
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
             {planningSkipCount > 0 && (
               <Badge tone="warn" className="font-mono tabular-nums">
                 规划跳过 {planningSkipCount} 次
@@ -241,95 +250,20 @@ export function BacktestAssumptionsBanner({
             {approx.non_pit_sources && (
               <Badge tone="warn" className="font-mono tabular-nums">
                 非时点选股目录近似
-                {assumptions.non_pit_sources_count > 0 ? ` ×${assumptions.non_pit_sources_count}` : ""}
+                {assumptions.non_pit_sources_count > 0
+                  ? ` ×${assumptions.non_pit_sources_count}`
+                  : ""}
               </Badge>
             )}
             {!approx.book_pricing && !approx.static_facts && !approx.non_pit_sources && (
               <Badge tone="mute">未开启任何历史近似开关</Badge>
             )}
           </div>
+
           {(assumptions.unknown_listing_count ?? 0) > 0 && (
-            <span className="text-2xs text-warn-fg">
+            <p className="text-2xs text-warn-fg">
               近似目录保留了 {assumptions.unknown_listing_count} 只上市日期未知的证券
-            </span>
-          )}
-        </div>
-
-        <div className="space-y-4 p-4 text-xs">
-          {hasDiagnostics && (
-            <Banner
-              tone={hasDataIssues ? "fail" : "warn"}
-              variant="inline"
-              role="alert"
-              className={cn(
-                "items-start",
-                hasDataIssues
-                  ? "border-fail-border bg-fail-surface/65"
-                  : "border-warn-border bg-warn-surface/65",
-              )}
-            >
-              <div className="w-full space-y-3">
-                <p className="font-medium text-foreground">
-                  检测到执行跳过或节点数据异常，请核查以下原因后再评估回测结果。
-                </p>
-
-                {hasPlanningSkips && (
-                  <div className="space-y-1.5">
-                    <div className="font-medium text-warn-fg">
-                      规划跳过原因（共 {planningSkipCount} 次）
-                    </div>
-                    {planningSkipReasons.length > 0 && (
-                      <ul
-                        aria-label="规划跳过原因列表"
-                        className="divide-y divide-border-soft/75 rounded-lg border border-warn-border/60 bg-card/80 px-3 text-2xs text-body"
-                      >
-                        {planningSkipReasons.map((item) => (
-                          <li
-                            key={item.reason}
-                            className="flex items-baseline justify-between gap-3 py-1.5"
-                          >
-                            <span className="min-w-0 break-words">{item.reason}</span>
-                            <span className="shrink-0 font-mono text-warn-fg tabular-nums">
-                              ×{item.count}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                )}
-
-                {issues && issues.root_count > 0 && (
-                  <DataIssueList issues={issues} onTrace={onTrace} expanded />
-                )}
-
-                {!issues && hasDataIssues && (
-                  <div className="space-y-1.5">
-                    <div className="font-medium text-fail-fg">
-                      不可计算/异常节点原因（共 {incomputableNodeCount} 次）
-                    </div>
-                    {dataIssueReasons.length > 0 && (
-                      <ul
-                        aria-label="数据异常原因列表"
-                        className="divide-y divide-border-soft/75 rounded-lg border border-fail-border/60 bg-card/80 px-3 text-2xs text-body"
-                      >
-                        {dataIssueReasons.map((item) => (
-                          <li
-                            key={item.reason}
-                            className="flex items-baseline justify-between gap-3 py-1.5"
-                          >
-                            <span className="min-w-0 break-words">{item.reason}</span>
-                            <span className="shrink-0 font-mono text-fail-fg tabular-nums">
-                              ×{item.count}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                )}
-              </div>
-            </Banner>
+            </p>
           )}
 
           <ul className="divide-y divide-border-soft rounded-lg border border-border-soft bg-inset/35 text-2xs text-body">
@@ -416,8 +350,7 @@ export function BacktestAssumptionsBanner({
               </li>
             )}
 
-            {!hasDiagnostics &&
-              assumptions.coalesced_triggers.length === 0 &&
+            {assumptions.coalesced_triggers.length === 0 &&
               assumptions.fine_degraded_order_count === 0 &&
               assumptions.fine_degradations.length === 0 &&
               assumptions.tick_series_days.length === 0 &&
@@ -425,10 +358,108 @@ export function BacktestAssumptionsBanner({
               assumptions.unsettled_holdings.length === 0 &&
               !assumptions.dividend_tax_note && (
                 <li className="px-3.5 py-3 text-muted-foreground">
-                  本次回测未检测到规划跳过、节点数据异常、分笔降级或停牌未了结持仓。
+                  无降级、分时包络、亚分钟合并或尾部未了结停牌持仓。
                 </li>
               )}
           </ul>
+        </div>
+      </Card>
+
+      <Card className="flex min-h-[260px] flex-col overflow-hidden xl:col-span-7 xl:min-h-0">
+        <CardHeader
+          title="异常记录"
+          aside={
+            hasDiagnostics ? (
+              <span className="text-2xs text-muted-foreground">点击样本定位对应轮次与源节点</span>
+            ) : (
+              <Badge tone="ok">无异常</Badge>
+            )
+          }
+        />
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 text-xs">
+          {!hasDiagnostics ? (
+            <div className="flex h-full flex-col items-center justify-center gap-2 py-10 text-center">
+              <CheckCircle2 className="size-8 text-muted-foreground/60" />
+              <p className="text-xs font-medium text-foreground">本次回测无执行异常</p>
+              <p className="text-2xs text-muted-foreground">
+                全部触发轮次均正常完成，未出现跳过、公式缺失或覆盖失败。
+              </p>
+            </div>
+          ) : (
+            <Banner
+              tone={hasDataIssues ? "fail" : "warn"}
+              variant="inline"
+              role="alert"
+              className={cn(
+                "items-start",
+                hasDataIssues
+                  ? "border-fail-border bg-fail-surface/65"
+                  : "border-warn-border bg-warn-surface/65",
+              )}
+            >
+              <div className="w-full space-y-3">
+                <p className="font-medium text-foreground">
+                  检测到执行跳过或节点数据异常，请核查以下原因后再评估回测结果。
+                </p>
+
+                {hasPlanningSkips && (
+                  <div className="space-y-1.5">
+                    <div className="font-medium text-warn-fg">
+                      规划跳过原因（共 {planningSkipCount} 次）
+                    </div>
+                    {planningSkipReasons.length > 0 && (
+                      <ul
+                        aria-label="规划跳过原因列表"
+                        className="divide-y divide-border-soft/75 rounded-lg border border-warn-border/60 bg-card/85 px-3 text-2xs text-body"
+                      >
+                        {planningSkipReasons.map((item) => (
+                          <li
+                            key={item.reason}
+                            className="flex items-baseline justify-between gap-3 py-1.5"
+                          >
+                            <span className="min-w-0 break-words">{item.reason}</span>
+                            <span className="shrink-0 font-mono text-warn-fg tabular-nums">
+                              ×{item.count}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+
+                {issues && issues.root_count > 0 && (
+                  <DataIssueList issues={issues} onTrace={onTrace} expanded />
+                )}
+
+                {!issues && hasDataIssues && (
+                  <div className="space-y-1.5">
+                    <div className="font-medium text-fail-fg">
+                      不可计算/异常节点原因（共 {incomputableNodeCount} 次）
+                    </div>
+                    {dataIssueReasons.length > 0 && (
+                      <ul
+                        aria-label="数据异常原因列表"
+                        className="divide-y divide-border-soft/75 rounded-lg border border-fail-border/60 bg-card/85 px-3 text-2xs text-body"
+                      >
+                        {dataIssueReasons.map((item) => (
+                          <li
+                            key={item.reason}
+                            className="flex items-baseline justify-between gap-3 py-1.5"
+                          >
+                            <span className="min-w-0 break-words">{item.reason}</span>
+                            <span className="shrink-0 font-mono text-fail-fg tabular-nums">
+                              ×{item.count}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+            </Banner>
+          )}
         </div>
       </Card>
     </section>
@@ -439,85 +470,37 @@ function coverage(value: number, total: number) {
   return total ? `${value} / ${total}（${unsignedRatioPercent(String(value / total))}）` : "—";
 }
 
-function AuditTable<T>({
-  title,
-  columns,
-  data,
-  cells,
-  empty = "暂无记录",
-}: {
-  title: string;
-  columns: string[];
-  data: readonly T[];
-  cells: (row: T) => React.ReactNode[];
-  empty?: string;
-}) {
-  const page = usePagination({ initialPageSize: 10, scopeKey: title, resetDeps: [data.length] });
-  return (
-    <Card className="overflow-hidden">
-      <CardHeader title={title} />
-      {data.length === 0 ? (
-        <p className="px-4 py-4 text-xs text-muted-foreground">{empty}</p>
-      ) : (
-        <DataTable aria-label={title}>
-          <DataTableHeader>
-            <tr>
-              {columns.map((column, i) => (
-                <DataTableHead key={column} numeric={i > 0}>
-                  {column}
-                </DataTableHead>
-              ))}
-            </tr>
-          </DataTableHeader>
-          <DataTableBody>
-            {paginateItems(data, page.page, page.pageSize).map((row, index) => (
-              <DataTableRow key={index}>
-                {cells(row).map((value, i) => (
-                  <DataTableCell key={columns[i]} numeric={i > 0}>
-                    {value}
-                  </DataTableCell>
-                ))}
-              </DataTableRow>
-            ))}
-          </DataTableBody>
-        </DataTable>
-      )}
-      {data.length > page.pageSize && (
-        <PaginationBar
-          page={page.page}
-          pageSize={page.pageSize}
-          total={data.length}
-          onPageChange={page.setPage}
-          density="compact"
-        />
-      )}
-    </Card>
-  );
-}
-
-export function BacktestDiagnosticsView({
+export function BacktestExecutionView({
   detail,
   scope,
-  onTrace,
 }: {
   detail: BacktestReportDetail;
   scope: BacktestScopePerformance | null;
-  onTrace?: (target: IssueTarget) => void;
 }) {
   const assumptions = detail.assumptions;
   const fine = detail.locked_config.matching.matching_mode === "fine";
   const days = detail.summary.trading_days_count;
   const entries = assumptions?.entry_activity ?? [];
   const orders = detail.ledger_totals.orders;
+  const [rightTab, setRightTab] = useState<"nodes" | "entries">("nodes");
+
+  const nodesData = scope?.analysis.nodes ?? [];
+  const nodePage = usePagination({
+    initialPageSize: 15,
+    scopeKey: "exec-nodes",
+    resetDeps: [nodesData.length],
+  });
+  const entryPage = usePagination({
+    initialPageSize: 15,
+    scopeKey: "exec-entries",
+    resetDeps: [entries.length],
+  });
 
   return (
-    <div className="space-y-4">
-      {assumptions && <BacktestAssumptionsBanner assumptions={assumptions} onTrace={onTrace} />}
-
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3.5 sm:p-4 xl:overflow-hidden">
       {assumptions && (
-        <Card className="overflow-hidden">
-          <CardHeader title="全报告 · 撮合与估值精度" />
-          <dl className="grid grid-cols-2 divide-border-soft border-b border-border-soft sm:grid-cols-3 lg:grid-cols-6 [&>*]:border-border-soft [&>*:nth-child(n+3)]:border-t sm:[&>*:nth-child(3)]:border-t-0 sm:[&>*:nth-child(n+4)]:border-t lg:[&>*:nth-child(n+4)]:border-t-0 [&>*:not(:first-child)]:border-l">
+        <Card className="flex-none overflow-hidden">
+          <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 [&>*]:border-border-soft [&>*:nth-child(n+3)]:border-t sm:[&>*:nth-child(3)]:border-t-0 sm:[&>*:nth-child(n+4)]:border-t lg:[&>*:nth-child(n+4)]:border-t-0 [&>*:not(:first-child)]:border-l">
             {[
               [
                 "保留逐股明细 / 总轮次",
@@ -538,15 +521,15 @@ export function BacktestDiagnosticsView({
                 unsignedRatioPercent(detail.portfolio?.analysis.unsettled_ratio),
               ],
             ].map(([label, value]) => (
-              <div key={label} className="px-4 py-3">
+              <div key={label} className="px-3.5 py-2.5">
                 <dt className="text-2xs text-muted-foreground">{label}</dt>
-                <dd className="mt-1 font-mono text-xs font-semibold text-foreground tabular-nums">
+                <dd className="mt-0.5 font-mono text-xs font-semibold text-foreground tabular-nums">
                   {value}
                 </dd>
               </div>
             ))}
           </dl>
-          <p className="px-4 py-2.5 text-2xs text-muted-foreground">
+          <p className="border-t border-border-soft bg-inset/35 px-3.5 py-1.5 text-2xs text-muted-foreground">
             盘口定价近似 {assumptions.book_pricing_count} 次 · 静态属性近似{" "}
             {assumptions.static_facts_count} 次 · 非时点选股目录 {assumptions.non_pit_sources_count}{" "}
             次。各项可重叠。
@@ -554,73 +537,166 @@ export function BacktestDiagnosticsView({
         </Card>
       )}
 
-      {scope && (
-        <Card className="overflow-hidden">
-          <CardHeader title={`执行漏斗 · ${scope.name}`} />
-          <ExecutionFunnelPanel execution={scope.analysis.execution} />
-        </Card>
-      )}
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 xl:grid-cols-12">
+        <div className="flex min-h-0 flex-col gap-3 xl:col-span-5">
+          {scope && (
+            <Card className="flex-none overflow-hidden">
+              <CardHeader title={`执行漏斗 · ${scope.name}`} />
+              <ExecutionFunnelPanel execution={scope.analysis.execution} />
+            </Card>
+          )}
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        {scope && (
-          <AuditTable
-            title="按原单提交时段统计 · 北京时间"
-            columns={["时段", "委托", "成交原单", "数量成交率", "最终成交额（元）"]}
-            data={scope.analysis.sessions}
-            cells={(s) => [
-              s.label,
-              s.execution.submitted_order_count,
-              s.execution.any_filled_order_count,
-              unsignedRatioPercent(s.execution.fill_rate),
-              yuan(s.turnover),
-            ]}
+          {scope && (
+            <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              <CardHeader title="按原单提交时段统计 · 北京时间" />
+              <div className="min-h-0 flex-1 overflow-auto">
+                {scope.analysis.sessions.length === 0 ? (
+                  <p className="px-4 py-4 text-xs text-muted-foreground">暂无记录</p>
+                ) : (
+                  <DataTable aria-label="按原单提交时段统计 · 北京时间">
+                    <DataTableHeader>
+                      <tr>
+                        <DataTableHead>时段</DataTableHead>
+                        <DataTableHead numeric>委托</DataTableHead>
+                        <DataTableHead numeric>成交原单</DataTableHead>
+                        <DataTableHead numeric>数量成交率</DataTableHead>
+                        <DataTableHead numeric>成交额（元）</DataTableHead>
+                      </tr>
+                    </DataTableHeader>
+                    <DataTableBody>
+                      {scope.analysis.sessions.map((s) => (
+                        <DataTableRow key={s.label}>
+                          <DataTableCell>{s.label}</DataTableCell>
+                          <DataTableCell numeric>{s.execution.submitted_order_count}</DataTableCell>
+                          <DataTableCell numeric>{s.execution.any_filled_order_count}</DataTableCell>
+                          <DataTableCell numeric>
+                            {unsignedRatioPercent(s.execution.fill_rate)}
+                          </DataTableCell>
+                          <DataTableCell numeric>{yuan(s.turnover)}</DataTableCell>
+                        </DataTableRow>
+                      ))}
+                    </DataTableBody>
+                  </DataTable>
+                )}
+              </div>
+            </Card>
+          )}
+        </div>
+
+        <Card className="flex min-h-[280px] flex-col overflow-hidden xl:col-span-7 xl:min-h-0">
+          <CardHeader
+            title={rightTab === "nodes" ? "主交易节点执行" : "全报告 · 触发入口"}
+            aside={
+              <ToggleGroup
+                value={[rightTab]}
+                onValueChange={(vals) => {
+                  const next = vals[0] as "nodes" | "entries" | undefined;
+                  if (next) setRightTab(next);
+                }}
+                aria-label="执行明细表切换"
+              >
+                <ToggleGroupItem value="nodes" className="h-6 px-2.5 text-2xs">
+                  交易节点 ({nodesData.length})
+                </ToggleGroupItem>
+                <ToggleGroupItem value="entries" className="h-6 px-2.5 text-2xs">
+                  触发入口 ({entries.length})
+                </ToggleGroupItem>
+              </ToggleGroup>
+            }
           />
-        )}
-
-        <AuditTable
-          title="全报告 · 触发入口"
-          columns={["工作流 / 入口", "触发轮次", "超时轮次", "有效计划", "跳过意图", "委托", "保留明细 / 轮次"]}
-          data={entries}
-          cells={(r) => [
-            `${r.workflow_name} / ${r.entry_name}`,
-            r.runs,
-            r.timeouts,
-            r.plans,
-            r.skips,
-            r.submitted,
-            coverage(r.detail_runs, r.runs),
-          ]}
-        />
+          <div className="min-h-0 flex-1 overflow-auto">
+            {rightTab === "nodes" ? (
+              nodesData.length === 0 ? (
+                <p className="px-4 py-4 text-xs text-muted-foreground">暂无主交易节点执行记录</p>
+              ) : (
+                <DataTable aria-label="主交易节点执行">
+                  <DataTableHeader>
+                    <tr>
+                      <DataTableHead>工作流 / 节点</DataTableHead>
+                      <DataTableHead numeric>方向</DataTableHead>
+                      <DataTableHead numeric>委托</DataTableHead>
+                      <DataTableHead numeric>全部成交</DataTableHead>
+                      <DataTableHead numeric>部分成交</DataTableHead>
+                      <DataTableHead numeric>未成交</DataTableHead>
+                      <DataTableHead numeric>拒绝或未发</DataTableHead>
+                      <DataTableHead numeric>数量成交率</DataTableHead>
+                      <DataTableHead numeric>原单成交率</DataTableHead>
+                    </tr>
+                  </DataTableHeader>
+                  <DataTableBody>
+                    {paginateItems(nodesData, nodePage.page, nodePage.pageSize).map((n, i) => (
+                      <DataTableRow key={`${n.workflow_name}:${n.node_id}:${n.side}:${i}`}>
+                        <DataTableCell>{`${n.workflow_name} / ${n.node_id}`}</DataTableCell>
+                        <DataTableCell numeric>{n.side === "buy" ? "买入" : "卖出"}</DataTableCell>
+                        <DataTableCell numeric>{n.execution.submitted_order_count}</DataTableCell>
+                        <DataTableCell numeric>{n.execution.fully_filled_count}</DataTableCell>
+                        <DataTableCell numeric>{n.execution.partial_count}</DataTableCell>
+                        <DataTableCell numeric>{n.execution.unfilled_count}</DataTableCell>
+                        <DataTableCell numeric>{n.rejected}</DataTableCell>
+                        <DataTableCell numeric>
+                          {unsignedRatioPercent(n.execution.fill_rate)}
+                        </DataTableCell>
+                        <DataTableCell numeric>
+                          {unsignedRatioPercent(n.execution.order_fill_rate)}
+                        </DataTableCell>
+                      </DataTableRow>
+                    ))}
+                  </DataTableBody>
+                </DataTable>
+              )
+            ) : entries.length === 0 ? (
+              <p className="px-4 py-4 text-xs text-muted-foreground">暂无触发入口记录</p>
+            ) : (
+              <DataTable aria-label="全报告 · 触发入口">
+                <DataTableHeader>
+                  <tr>
+                    <DataTableHead>工作流 / 入口</DataTableHead>
+                    <DataTableHead numeric>触发轮次</DataTableHead>
+                    <DataTableHead numeric>超时</DataTableHead>
+                    <DataTableHead numeric>有效计划</DataTableHead>
+                    <DataTableHead numeric>跳过意图</DataTableHead>
+                    <DataTableHead numeric>委托</DataTableHead>
+                    <DataTableHead numeric>保留明细 / 轮次</DataTableHead>
+                  </tr>
+                </DataTableHeader>
+                <DataTableBody>
+                  {paginateItems(entries, entryPage.page, entryPage.pageSize).map((r, i) => (
+                    <DataTableRow key={`${r.workflow_name}:${r.entry_name}:${i}`}>
+                      <DataTableCell>{`${r.workflow_name} / ${r.entry_name}`}</DataTableCell>
+                      <DataTableCell numeric>{r.runs}</DataTableCell>
+                      <DataTableCell numeric>{r.timeouts}</DataTableCell>
+                      <DataTableCell numeric>{r.plans}</DataTableCell>
+                      <DataTableCell numeric>{r.skips}</DataTableCell>
+                      <DataTableCell numeric>{r.submitted}</DataTableCell>
+                      <DataTableCell numeric>{coverage(r.detail_runs, r.runs)}</DataTableCell>
+                    </DataTableRow>
+                  ))}
+                </DataTableBody>
+              </DataTable>
+            )}
+          </div>
+          {rightTab === "nodes" && nodesData.length > nodePage.pageSize && (
+            <PaginationBar
+              className="flex-none"
+              page={nodePage.page}
+              pageSize={nodePage.pageSize}
+              total={nodesData.length}
+              onPageChange={nodePage.setPage}
+              density="compact"
+            />
+          )}
+          {rightTab === "entries" && entries.length > entryPage.pageSize && (
+            <PaginationBar
+              className="flex-none"
+              page={entryPage.page}
+              pageSize={entryPage.pageSize}
+              total={entries.length}
+              onPageChange={entryPage.setPage}
+              density="compact"
+            />
+          )}
+        </Card>
       </div>
-
-      {scope && (
-        <AuditTable
-          title="主交易节点执行"
-          columns={[
-            "工作流 / 节点",
-            "方向",
-            "委托",
-            "全成",
-            "部分成交",
-            "零成交",
-            "拒绝或未发",
-            "数量成交率",
-            "原单有成交率",
-          ]}
-          data={scope.analysis.nodes}
-          cells={(n) => [
-            `${n.workflow_name} / ${n.node_id}`,
-            n.side === "buy" ? "买入" : "卖出",
-            n.execution.submitted_order_count,
-            n.execution.fully_filled_count,
-            n.execution.partial_count,
-            n.execution.unfilled_count,
-            n.rejected,
-            unsignedRatioPercent(n.execution.fill_rate),
-            unsignedRatioPercent(n.execution.order_fill_rate),
-          ]}
-        />
-      )}
     </div>
   );
 }
