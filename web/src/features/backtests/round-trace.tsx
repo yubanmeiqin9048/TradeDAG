@@ -162,7 +162,9 @@ export function BacktestRoundTracePanel({
     ]),
   });
 
-  const [inspectorTab, setInspectorTab] = useState<"nodes" | "round-actions">("nodes");
+  const [inspectorTab, setInspectorTab] = useState<"nodes" | "round-actions">(
+    sourceRun && initialNodeId ? "round-actions" : "nodes",
+  );
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(
     issue?.group.source_node_id ?? initialNodeId ?? null,
   );
@@ -791,7 +793,7 @@ export function BacktestRoundTracePanel({
                           跳过 {round.skip_count}
                         </Badge>
                       )}
-                      {(round.issue_node_count ?? 0) > 0 && (
+                      {round.issue_node_count > 0 && (
                         <Badge tone="fail" className="font-mono tabular-nums">
                           异常节点 {round.issue_node_count}
                         </Badge>

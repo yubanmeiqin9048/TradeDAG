@@ -30,6 +30,7 @@ import {
 } from "./analysis";
 import { ComparisonPicker } from "./comparison-picker";
 import { BacktestConfigSnapshotSheet } from "./config-sheet";
+import type { DecisionTrace } from "./decisions";
 import { type IssueTarget } from "./diagnostics";
 import {
   BacktestAssumptionsBanner,
@@ -308,17 +309,25 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
     });
   };
 
-  const handleOpenRunTrace = (runId: string) => {
+  const handleOpenRunTrace = (runId: string, node?: string, symbol?: string) => {
     setTraceTarget(null);
     updateSearch({
       tab: "trace",
       date: undefined,
       start: undefined,
       end: undefined,
-      symbol: undefined,
+      symbol,
       run: runId,
-      node: undefined,
+      node,
+      side: undefined,
+      status: undefined,
     });
+  };
+
+  const trace: DecisionTrace = {
+    detail,
+    onOpenDecision: ({ source, node_id, security }) =>
+      handleOpenRunTrace(source.run_id, node_id, security ? security.market + security.code : undefined),
   };
 
   const isLedgerTab =
@@ -464,8 +473,8 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
     </div>
   );
 
-  const openDayLedger = (date: string, tab: "orders" | "fills" | "positions") =>
-    updateSearch({ tab, date, start: undefined, end: undefined });
+  const openDayLedger = (date: string, tab: "orders" | "fills" | "positions", side?: "buy" | "sell") =>
+    updateSearch({ tab, date, side, start: undefined, end: undefined, symbol: undefined, status: undefined });
   const openDayTrace = (date: string) =>
     updateSearch({ tab: "trace", date, run: undefined, node: undefined });
   const openAttribution = (range: { start_date?: string; end_date?: string }) =>
@@ -696,7 +705,8 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
           <BacktestCapitalView
             scope={activeScope}
             selectedDate={selectedDate}
-            onSelectDay={(date, tab) => openDayLedger(date, tab)}
+            trace={trace}
+            onSelectDay={openDayLedger}
           />
         )}
 
@@ -752,7 +762,7 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
         )}
 
         {activeTab === "diagnostics" && (
-          <BacktestDiagnosticsView detail={detail} scope={activeScope} onTrace={handleOpenIssueTrace} />
+          <BacktestDiagnosticsView trace={trace} scope={activeScope} onTrace={handleOpenIssueTrace} />
         )}
       </div>
 

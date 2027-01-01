@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
+from collections import Counter, defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from threading import RLock
@@ -43,7 +44,13 @@ from tradedag_sdk.types import (
 )
 
 from tradedag.kernel.calendar import XshgCalendar, closed_session_cutoff
-from tradedag.sources.models import EphemeralPublications, SourceResult, Strategy, StrategyGroup
+from tradedag.sources.models import (
+    EphemeralPublications,
+    HistoricalSourceCoverage,
+    SourceResult,
+    Strategy,
+    StrategyGroup,
+)
 
 from ._price_limits import GroupedAction, apply_ex_reference, group_corporate_actions, resolve_price_limits
 from .cache import LruCache
@@ -3271,6 +3278,33 @@ class PointInTimeMarketData:
         )
 
 
+type _SourceReadStatus = Literal["result", "empty", "pending", "missing", "error", "approximate"]
+
+
+@dataclass
+class _SourceReads:
+    strategy_name: str = ""
+    counts: Counter[_SourceReadStatus] = field(default_factory=Counter)
+
+
+def _source_read_status(strategy: Strategy | None, outcome: SourceResult | Problem) -> _SourceReadStatus:
+    if isinstance(outcome, SourceResult) and outcome.problem is not None:
+        outcome = outcome.problem
+    if isinstance(outcome, Problem):
+        if (
+            strategy is not None
+            and strategy.point_in_time
+            and outcome.code in ("missing_input", "history_short", "not_found")
+        ):
+            return "missing"
+        return "error"
+    if outcome.status == "complete":
+        if strategy is not None and not strategy.point_in_time:
+            return "approximate"
+        return "result" if outcome.members else "empty"
+    return "pending"
+
+
 class PointInTimeSources:
     """
     历史回测与画布回放专用的时点选股来源视图，实现 `Sources` 协议。
@@ -3294,6 +3328,27 @@ class PointInTimeSources:
         self._usage = usage if usage is not None else market.usage
         self._ephemeral = ephemeral if ephemeral is not None else EphemeralPublications()
         self._filtered_cache: LruCache[tuple[str, str, date, str], tuple[Security, ...]] = LruCache(256)
+        self._reads: defaultdict[tuple[str, str], _SourceReads] = defaultdict(_SourceReads)
+
+    def coverage(self) -> tuple[HistoricalSourceCoverage, ...]:
+        """
+        按来源与策略汇总本次回测中实际执行的全部读取，每次调用含重试与缓存命中各计一次。
+        """
+        return tuple(
+            HistoricalSourceCoverage(
+                plugin_id=plugin_id,
+                strategy_id=strategy_id,
+                strategy_name=reads.strategy_name or strategy_id,
+                read_count=reads.counts.total(),
+                result_count=reads.counts["result"],
+                empty_count=reads.counts["empty"],
+                pending_count=reads.counts["pending"],
+                missing_count=reads.counts["missing"],
+                error_count=reads.counts["error"],
+                approximate_count=reads.counts["approximate"],
+            )
+            for (plugin_id, strategy_id), reads in sorted(self._reads.items())
+        )
 
     def strategies(self) -> tuple[Strategy, ...]:
         """
@@ -3330,6 +3385,21 @@ class PointInTimeSources:
             kept.append(member)
         return tuple(kept)
 
+    def _approximate(self, result: SourceResult, deadline: datetime) -> SourceResult:
+        self._usage.record_non_pit_sources()
+        if result.status != "complete" or not result.members:
+            return result
+        cache_key = None
+        if result.snapshot_id is not None:
+            cache_key = (result.plugin_id, result.strategy_id, result.trading_date, result.snapshot_id)
+            cached = self._filtered_cache.get(cache_key)
+            if cached is not None:
+                return replace(result, members=cached)
+        filtered = self._filter_unlisted(result.members, result.trading_date, deadline)
+        if cache_key is not None:
+            self._filtered_cache.put(cache_key, filtered)
+        return replace(result, members=filtered)
+
     def _read(
         self,
         plugin_id: str,
@@ -3338,28 +3408,28 @@ class PointInTimeSources:
         deadline: datetime,
         ephemeral: EphemeralPublications,
     ) -> SourceResult:
-        strategy = self._find_strategy(plugin_id, strategy_id)
-        if strategy is not None and not strategy.point_in_time and not self._approximations.non_pit_sources:
-            raise Rejected(Problem("unsupported", _NON_PIT_REJECT_MESSAGE))
-        real_dl = self._market.real_deadline(deadline)
-        as_of = self._market.as_of
-        result = self._backend.candidates_at(plugin_id, strategy_id, trading_date, as_of, real_dl, ephemeral)
-        if strategy is not None and not strategy.point_in_time:
-            self._usage.record_non_pit_sources()
-            if result.status == "complete" and result.members:
-                cache_key = (
-                    (plugin_id, strategy_id, trading_date, result.snapshot_id)
-                    if result.snapshot_id is not None
-                    else None
-                )
-                cached = self._filtered_cache.get(cache_key) if cache_key is not None else None
-                if cached is not None:
-                    return replace(result, members=cached)
-                filtered = self._filter_unlisted(result.members, trading_date, deadline)
-                if cache_key is not None:
-                    self._filtered_cache.put(cache_key, filtered)
-                return replace(result, members=filtered)
-        return result
+        reads = self._reads[plugin_id, strategy_id]
+        strategy = None
+        status: _SourceReadStatus = "error"
+        try:
+            strategy = self._find_strategy(plugin_id, strategy_id)
+            if strategy is not None:
+                reads.strategy_name = strategy.name
+            approximate = strategy is not None and not strategy.point_in_time
+            if approximate and not self._approximations.non_pit_sources:
+                raise Rejected(Problem("unsupported", _NON_PIT_REJECT_MESSAGE))
+            real_dl = self._market.real_deadline(deadline)
+            as_of = self._market.as_of
+            result = self._backend.candidates_at(plugin_id, strategy_id, trading_date, as_of, real_dl, ephemeral)
+            if approximate:
+                result = self._approximate(result, deadline)
+            status = _source_read_status(strategy, result)
+            return result
+        except Rejected as exc:
+            status = _source_read_status(strategy, exc.problem)
+            raise
+        finally:
+            reads.counts[status] += 1
 
     def candidates(self, plugin_id: str, strategy_id: str, trading_date: date, deadline: datetime) -> SourceResult:
         """

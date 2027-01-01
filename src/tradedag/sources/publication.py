@@ -221,6 +221,7 @@ class SourcePublicationService:
                     problem=None,
                     cutoff=None,
                     plugin_id=self.plugin_id,
+                    available_at=available_bj,
                 ),
             )
         return SourceResult(
@@ -682,6 +683,8 @@ class SourcePublicationService:
     ) -> SourceResult:
         if as_of >= cutoff:
             raise Rejected(Problem("timeout", "来源响应晚于本次获取截止。"))
+        if state.available_at is not None and as_of < state.available_at:
+            state = Publication((), None, state.available_at, plugin_id=self.plugin_id)
         ready = state.snapshot_id is not None
         return SourceResult(
             state.plugin_id or self.plugin_id,
@@ -756,6 +759,8 @@ class SourcePublicationService:
                 if isinstance(boundary.failure, Rejected):
                     raise boundary.failure
                 raise Rejected(Problem("read_failed", "来源响应无效，无法解析候选快照。"))
+            if strategy.point_in_time and available_bj is not None:
+                updated = replace(updated, available_at=available_bj)
             ephemeral.put(key, updated)
             self._archive_snapshot(strategy, trading_date, updated, available_bj)
             return self._result_at(strategy_id, trading_date, as_of_bj, source_end, updated)

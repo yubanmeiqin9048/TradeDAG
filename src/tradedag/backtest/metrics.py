@@ -51,6 +51,8 @@ from tradedag.backtest.models import (
     BacktestMetricComparisonRow,
     BacktestMetrics,
     BacktestOrderRecord,
+    BacktestOutsidePeriod,
+    BacktestReportQuality,
     BacktestReportSummary,
     BacktestScopePerformance,
     BacktestUnitConfig,
@@ -65,6 +67,7 @@ from tradedag.kernel.calendar import closed_session_cutoff
 from tradedag.kernel.types import REFERENCE_INDICES, deadline_after
 from tradedag.market.historical_cache import HistoricalMarketCache
 from tradedag.market.point_in_time import PointInTimeMarketData
+from tradedag.trading.analytics.trades import rate
 from tradedag.trading.ledger.state import LedgerState
 from tradedag.trading.models import FeeRule, Lot, Plan, Position
 
@@ -362,7 +365,15 @@ def compute_scope_performance(
         else None
     )
 
-    analysis = trading_analysis(daily_snapshots, orders, fills, fee_rules_by_unit, unsettled_holdings)
+    analysis = trading_analysis(
+        daily_snapshots,
+        orders,
+        fills,
+        fee_rules_by_unit,
+        unsettled_holdings,
+        dividends,
+        starts_flat=opening_cash is None,
+    )
     total_turnover = analysis.fees.total_turnover
     annualized_turnover = Decimal(0)
     if n_days >= 1 and equity_sum > Decimal(0):
@@ -599,6 +610,40 @@ def _common_benchmark(
     return {}
 
 
+def _report_quality(reports: Sequence[ComparedBacktestReport]) -> dict[str, BacktestReportQuality]:
+    results: dict[str, BacktestReportQuality] = {}
+    for report in reports:
+        summary = report.summary
+        assumptions = report.assumptions
+        if summary.report_id in results or assumptions is None:
+            continue
+        skip_runs = sum(entry.skip_runs for entry in assumptions.entry_activity)
+        fine_orders = summary.progress.order_count if summary.matching.matching_mode == "fine" else 0
+        results[summary.report_id] = BacktestReportQuality(
+            planning_skip_runs=skip_runs,
+            planning_skip_rate=rate(skip_runs, summary.progress.run_count),
+            fine_degradation_rate=rate(assumptions.fine_degraded_order_count, fine_orders),
+            strict_rejection_rate=rate(assumptions.strict_rejections, fine_orders),
+        )
+    return results
+
+
+def _outside_periods(
+    snapshots: Sequence[BacktestDailySnapshot], start: date, end: date
+) -> tuple[BacktestOutsidePeriod, ...]:
+    before = [snap for snap in snapshots if snap.trading_date < start]
+    after = [snap for snap in snapshots if snap.trading_date > end]
+    return tuple(
+        BacktestOutsidePeriod(
+            trading_dates=tuple(snap.trading_date for snap in segment),
+            order_count=sum(snap.order_count for snap in segment),
+            fill_count=sum(snap.fill_count for snap in segment),
+        )
+        for segment in (before, after)
+        if segment
+    )
+
+
 def _common_period(
     reports: Sequence[ComparedBacktestReport],
     performances: Mapping[str, BacktestScopePerformance],
@@ -627,9 +672,11 @@ def _common_period(
     benchmark_nav = _common_benchmark(days, aligned_dates, aligned_benchmark_nav, performances)
     period_performances: dict[str, BacktestScopePerformance] = {}
     fills_by_report: dict[str, Sequence[BacktestFillRecord]] = {}
+    outside_periods: dict[str, tuple[BacktestOutsidePeriod, ...]] = {}
     for report in reports:
         rid = report.comparison_id
         snapshots, orders, fills, dividends = ledgers[rid]
+        outside_periods[rid] = _outside_periods(snapshots, days[0], days[-1])
         opening = next((snap for snap in reversed(snapshots) if snap.trading_date < days[0]), None)
         fills_by_report[rid] = fills
         period_performances[rid] = compute_scope_performance(
@@ -652,6 +699,8 @@ def _common_period(
         benchmark_available=bool(benchmark_nav),
         aligned_series=_comparison_series(period_performances, days, benchmark_nav),
         metric_rows=_comparison_rows(period_performances, opening_label="期初总资产"),
+        execution_by_target={rid: perf.analysis.execution for rid, perf in period_performances.items()},
+        outside_periods=outside_periods,
         comparable_unit_ids=tuple(sorted(unit_ids)) if unit_ids is not None else (),
         fill_diffs=compare_fills(fills_by_report, common_days, unit_ids),
     )
@@ -705,6 +754,8 @@ def build_comparison_response(
         aligned_dates=aligned_dates,
         aligned_series=_comparison_series(performances, aligned_dates, benchmark_nav),
         metric_rows=_comparison_rows(performances, opening_label="起始总本金"),
+        execution_by_target={rid: perf.analysis.execution for rid, perf in performances.items()},
+        report_quality=_report_quality(compared_reports),
         common_period=_common_period(
             compared_reports, performances, report_ledgers, aligned_dates, benchmark_nav, valuation_at
         ),

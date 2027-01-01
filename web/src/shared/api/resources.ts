@@ -186,6 +186,7 @@ export type BacktestFillRecord = S["BacktestFillRecord"];
 export type BacktestLedgerTotals = S["BacktestLedgerTotals"];
 export type BacktestReportSummary = S["BacktestReportSummary"];
 export type BacktestReportDetail = S["BacktestReportDetail"];
+export type BacktestDecision = S["BacktestDecision"];
 export type BacktestRoundSummary = S["BacktestRoundSummary"];
 export type BacktestDeleteResult = S["BacktestDeleteResult"];
 export type ComparedBacktestReport = S["ComparedBacktestReport"];
@@ -199,6 +200,7 @@ export type ListBacktestFillsQuery = OperationQuery<"list_backtest_fills">;
 export type ListBacktestCancelsQuery = OperationQuery<"list_backtest_cancels">;
 export type ListBacktestDividendsQuery = OperationQuery<"list_backtest_dividends">;
 export type ListBacktestPositionsQuery = OperationQuery<"list_backtest_positions">;
+export type ListBacktestDecisionsQuery = OperationQuery<"list_backtest_decisions">;
 export type ListBacktestRunsQuery = OperationQuery<"list_backtest_runs">;
 type RelaxedGraph<G extends { annotations: unknown }> = Omit<G, "annotations"> & {
   annotations?: G["annotations"];
@@ -609,6 +611,12 @@ export const api = {
     }),
   listBacktestPositions: (reportId: string, query?: ListBacktestPositionsQuery, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/backtests/{report_id}/positions", {
+      path: { report_id: reportId },
+      query,
+      signal,
+    }),
+  listBacktestDecisions: (reportId: string, query: ListBacktestDecisionsQuery, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/backtests/{report_id}/decisions", {
       path: { report_id: reportId },
       query,
       signal,

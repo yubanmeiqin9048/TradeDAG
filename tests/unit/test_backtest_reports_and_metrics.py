@@ -832,6 +832,20 @@ def test_multi_workflow_async_backtest_preview_immutability_sse_backup_exclusion
 
         detail = _wait_report_terminal(http, report_id)
         assert detail["summary"]["status"] == "completed"
+        assert detail["assumptions"]["source_coverage"] == [
+            {
+                "plugin_id": "mem_sources",
+                "strategy_id": "morning_pick",
+                "strategy_name": "早盘精选",
+                "read_count": 2,
+                "result_count": 1,
+                "empty_count": 1,
+                "pending_count": 0,
+                "missing_count": 0,
+                "error_count": 0,
+                "approximate_count": 0,
+            }
+        ]
         assert (harness.path / "backtest.sqlite3").exists()
         assert any("backtests" in topics for topics in rec_feed.published)
 
@@ -1050,6 +1064,95 @@ def test_async_backtest_cooperative_cancel_and_restart_interrupted_convergence(
         assert blocked_cancel_after.status_code == 409
 
 
+def test_position_limit_decisions_trace_skips_and_restore_next_day(tmp_path: Path) -> None:
+    harness = BacktestHarness(tmp_path / "limits")
+    with harness.open() as (http, _):
+        uid = http.post(
+            "/api/workbench/units",
+            json={
+                "name": "动态仓位",
+                "environment": "simulated",
+                "initial_cash": "100000",
+                "max_holdings": 5,
+                "base_position_limit_pct": "0.8",
+            },
+        ).json()["unit_id"]
+        workflow = http.post("/api/workbench/workflows", json={"name": "盘前风控"}).json()
+        wid = workflow["workflow_id"]
+        graph = {
+            "nodes": [
+                _node(
+                    "entry", {"kind": "trigger", "name": "早盘", "schedule": {"mode": "daily", "times": ["09:35:00"]}}
+                ),
+                _node(
+                    "limit",
+                    {
+                        "kind": "position_limit",
+                        "unit_ids": [uid],
+                        "duration": "today",
+                        "value": {"kind": "constant", "value": 0, "unit": "percent"},
+                    },
+                ),
+                _node("stocks", {"kind": "securities", "securities": [{"market": "SZ", "code": "000001"}]}),
+                _node(
+                    "buy",
+                    {
+                        "kind": "trade",
+                        "action": "buy",
+                        "unit_ids": [uid],
+                        "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100}},
+                        "rule": {
+                            "priority": 0,
+                            "confirmation": "auto",
+                            "pricing": {"mode": "value", "value": {"kind": "constant", "value": 10, "unit": "yuan"}},
+                        },
+                    },
+                ),
+            ],
+            "edges": [
+                _edge("limit-start", "entry", "start", "limit", "start", "start"),
+                _edge("stock-start", "entry", "start", "stocks", "start", "start"),
+                _edge("buy-input", "stocks", "out", "buy", "in"),
+            ],
+        }
+        saved = http.post(
+            f"/api/workbench/workflows/{wid}/revisions",
+            json={"expected_revision_id": workflow["revision_id"], "graph": graph},
+        )
+        assert saved.is_success, saved.text
+        report = http.post(
+            "/api/workbench/backtests",
+            json={
+                "name": "仓位调整与拦截",
+                "workflows": [{"workflow_id": wid}],
+                "start_date": D1.isoformat(),
+                "end_date": D2.isoformat(),
+            },
+        ).json()
+        report_id = report["report_id"]
+        detail = _wait_report_terminal(http, report_id)
+        assert detail["summary"]["status"] == "completed"
+        (entry,) = detail["assumptions"]["entry_activity"]
+        (reason,) = entry["skip_reasons"]
+        assert reason["count"] == entry["skips"] == 2
+        assert "仓位上限为 0%" in reason["reason"]
+        endpoint = f"/api/workbench/backtests/{report_id}/decisions"
+        filters = {"category": "planning", "reason": reason["reason"], "workflow_id": wid, "entry_id": "entry"}
+        skips = http.get(endpoint, params={**filters, "offset": 1, "limit": 1}).json()
+        assert skips["total"] == 2
+        (skip,) = skips["items"]
+        assert skip["kind"] == "blocked" and skip["node_id"] == "buy" and skip["security"]["code"] == "000001"
+        assert http.get(endpoint, params={**filters, "workflow_id": "unrelated"}).json()["total"] == 0
+        assert http.get(endpoint, params={"category": "limits", "unit_id": uid}).json()["total"] == 5
+        assert http.get(endpoint, params={"category": "blocked", "unit_id": "other"}).json()["total"] == 0
+        changes = http.get(endpoint, params={"category": "changes"}).json()["items"]
+        assert [row["kind"] for row in changes] == ["today", "reset", "today"]
+        reset = changes[1]
+        assert reset["source"] == skip["source"] == changes[2]["source"]
+        assert reset["trading_date"] == D2.isoformat() and reset["source"]["trading_date"] == D1.isoformat()
+        assert Decimal(reset["previous_limit"]) == 0 and Decimal(reset["applied_limit"]) == Decimal("0.8")
+
+
 def test_graded_trace_retention_locked_canvas_review_and_ledger_filters(
     tmp_path: Path,
 ) -> None:
@@ -1253,6 +1356,9 @@ def test_graded_trace_retention_locked_canvas_review_and_ledger_filters(
         assert len(runs_def) == 3
         r_d1, r_d2, r_d3 = runs_def[0], runs_def[1], runs_def[2]
 
+        exposure = det_default["portfolio"]["equity_curve"][0]["exposure"]
+        assert exposure["restricted_stocks"] == 100 and exposure["restricted_etfs"] == 0
+        assert det_default["portfolio"]["equity_curve"][1]["exposure"]["restricted_stocks"] == 0
         assert r_d1["trading_date"] == D1.isoformat()
         assert r_d1["submitted_order_count"] == 1
         assert r_d1["has_trade_action"] is True
@@ -1474,6 +1580,8 @@ def test_canvas_replay_one_click_save_report_promotion_idempotency_and_restart_p
         )
         assert replay_resp.status_code == 200, replay_resp.text
         session_id = replay_resp.json()["session_id"]
+        coverage = replay_resp.json()["assumptions"]["source_coverage"]
+        assert len(coverage) == 1 and coverage[0]["empty_count"] == coverage[0]["result_count"] == 1
 
         idem_key = f"promote-{uuid4().hex}"
         save_resp1 = http.post(
@@ -1507,6 +1615,7 @@ def test_canvas_replay_one_click_save_report_promotion_idempotency_and_restart_p
         assert detail_resp.status_code == 200, detail_resp.text
         detail = detail_resp.json()
         assert detail["summary"]["origin"] == "canvas_replay"
+        assert detail["assumptions"]["source_coverage"] == coverage
         assert detail["locked_config"]["workflows"][0]["source_kind"] == "draft"
         assert detail["locked_config"]["manual_schedules"] == {f"{wf_id}:trig_draft_manual": ["10:00:00"]}
 
@@ -2059,12 +2168,19 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
         compared = same_report.json()
         keys = [entry["comparison_id"] for entry in compared["reports"]]
         assert len(set(keys)) == 3 and keys[2] == rep1_id
+        assert list(compared["report_quality"]) == [rep1_id]
+        all_runs = http.get(f"{url}/runs").json()
+        assert len(all_runs["items"]) == all_runs["total"]
+        assert compared["report_quality"][rep1_id]["planning_skip_runs"] == sum(
+            run["skip_count"] > 0 for run in all_runs["items"]
+        )
         for entry, scope in zip(compared["reports"], [u1, u2, port], strict=True):
             assert entry["summary"]["report_id"] == rep1_id
             assert entry["scope_id"] == scope["scope_id"] and entry["scope_name"] == scope["name"]
             assert entry["metrics"] == scope["metrics"]
             key = entry["comparison_id"]
             for series in (compared, compared["common_period"]):
+                assert series["execution_by_target"][key] == scope["analysis"]["execution"]
                 for point, expected in zip(series["aligned_series"], scope["equity_curve"], strict=True):
                     assert point["nav_by_report"][key] == expected["nav"]
                     assert point["drawdown_by_report"][key] == expected["drawdown"]
@@ -2088,6 +2204,12 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
         assert opening[keys[0]] == u1["equity_curve"][0]["total_equity"]
         assert opening[keys[1]] == u2["equity_curve"][0]["total_equity"]
         assert len(opening) == 3 and common["aligned_series"][0]["trading_date"] == D2.isoformat()
+        for key, scope in zip(keys[:2], (u1, u2), strict=True):
+            (excluded,) = common["outside_periods"][key]
+            assert excluded["trading_dates"] == [D1.isoformat()]
+            assert excluded["fill_count"] == scope["equity_curve"][0]["fill_count"]
+            common_orders = common["execution_by_target"][key]["submitted_order_count"]
+            assert excluded["order_count"] + common_orders == scope["order_count"]
 
         one_day_id = http.post(
             "/api/workbench/backtests",
@@ -2621,6 +2743,7 @@ def test_backtest_store_persists_and_reloads_minute_precision_trade_days(tmp_pat
     assumptions = BacktestAssumptionsSummary(
         approximations=HistoricalApproximations(),
         minute_precision_trade_days=(D1, D2),
+        source_coverage=(),
     )
 
     store = BacktestStore(store_dir, synchronous="OFF")
@@ -2668,7 +2791,7 @@ def test_backtest_store_persists_and_reloads_minute_precision_trade_days(tmp_pat
         assert completed.status == "completed"
         with closing(sqlite3.connect(store.path)) as conn:
             (user_ver,) = conn.execute("PRAGMA user_version").fetchone()
-            assert user_ver == 5
+            assert user_ver == 6
     finally:
         store.close()
 
@@ -2677,7 +2800,7 @@ def test_backtest_store_persists_and_reloads_minute_precision_trade_days(tmp_pat
         assert reopened.path is not None
         with closing(sqlite3.connect(reopened.path)) as conn:
             (reopened_ver,) = conn.execute("PRAGMA user_version").fetchone()
-            assert reopened_ver == 5
+            assert reopened_ver == 6
         core = reopened.load_report_core("rep-min-prec")
         assert core is not None
         assert core.assumptions is not None
@@ -2736,6 +2859,7 @@ def test_backtest_store_queries_orders_by_flexible_symbol_and_termination(tmp_pa
             shares=100,
             estimated_fee=Decimal("5.00"),
             submitted_at=at_0935,
+            impediments=None,
             order=Order(
                 order_id=order_id,
                 plan_id=f"plan-{order_id}",
@@ -2775,7 +2899,7 @@ def test_backtest_store_queries_orders_by_flexible_symbol_and_termination(tmp_pa
             "rep-lf",
             started_at=at_0935,
             ended_at=at_0935,
-            assumptions=BacktestAssumptionsSummary(approximations=HistoricalApproximations()),
+            assumptions=BacktestAssumptionsSummary(approximations=HistoricalApproximations(), source_coverage=()),
             benchmark=StoredBenchmark(valuation_at=at_0935, nav_by_day={}, available=False, carried_days=()),
             ending_equity=Decimal("100000.00"),
             ending_nav=Decimal("1.000000"),

@@ -270,15 +270,8 @@ export function BacktestKpiGrid({
 }
 
 type AuxChartMode = "drawdown" | "position" | "daily_pnl";
-type SidePanelMode = "monthly" | "drawdowns" | "units";
+type SidePanelMode = "monthly" | "excess" | "drawdowns" | "units";
 type PeriodReturn = BacktestScopePerformance["risk"]["monthly_returns"][number];
-
-/** 矩阵格子较窄，保留 1 位小数；完整数值见悬停提示。 */
-function compactPercent(ratio: string | null | undefined): string {
-  const v = Number(ratio) * 100;
-  if (ratio == null || !Number.isFinite(v)) return "—";
-  return `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
-}
 
 const MONTHS = ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"];
 
@@ -296,42 +289,72 @@ function returnCellTone(ratio: string | null | undefined, maxAbs: number): strin
 export function MonthlyReturnsGrid({
   monthly,
   yearly,
+  showExcess,
+  benchmarkLabel,
+  benchmarkAvailable,
   onOpen,
 }: {
   monthly: readonly PeriodReturn[];
   yearly: readonly PeriodReturn[];
+  showExcess: boolean;
+  benchmarkLabel: string;
+  benchmarkAvailable: boolean;
   onOpen: (range: { start_date: string; end_date: string }) => void;
 }) {
+  const metric = showExcess ? "超额" : "收益";
   const years = [...new Set(monthly.map((m) => m.start_date.slice(0, 4)))].sort();
   if (years.length === 0) {
-    return <p className="px-4 py-5 text-xs text-muted-foreground">暂无月度收益统计。</p>;
+    return <p className="px-4 py-5 text-xs text-muted-foreground">暂无月度{metric}统计。</p>;
   }
   const byKey = new Map(monthly.map((m) => [m.start_date.slice(0, 7), m]));
   const yearByKey = new Map(yearly.map((y) => [y.start_date.slice(0, 4), y]));
-  const maxAbs = Math.max(0, ...monthly.map((m) => Math.abs(Number(m.return_rate) || 0)));
-  const format = years.length > 3 ? compactPercent : signedRatioPercent;
+  const excess = (period: PeriodReturn) => benchmarkAvailable ? period.excess_return : null;
+  const rate = (period: PeriodReturn) => showExcess ? excess(period) : period.return_rate;
+  const maxAbs = monthly.reduce((max, month) => {
+    const value = rate(month);
+    return value == null ? max : Math.max(max, Math.abs(Number(value)));
+  }, 0);
+  const places = years.length > 3 ? 1 : 2;
 
-  const cell = (period: PeriodReturn | undefined, label: string, tone: string) =>
-    period ? (
+  function cell(period: PeriodReturn | undefined, label: string, annual = false) {
+    if (!period) {
+      return <span className="flex h-full items-center justify-end px-2 font-mono text-2xs text-faint">—</span>;
+    }
+    const value = rate(period);
+    const tone = annual
+      ? cn("bg-inset font-semibold ring-1 ring-border-soft", value == null ? "text-faint" : pnlToneClass(value))
+      : returnCellTone(value, maxAbs);
+    const partial = period.partial ? "（部分覆盖）" : "";
+    const benchmark = benchmarkAvailable ? period.benchmark_return : null;
+    const title = [
+      `${period.start_date} ~ ${period.end_date}${partial}`,
+      `收益 ${signedRatioPercent(period.return_rate)} · 超额 ${signedRatioPercent(excess(period))}`,
+      `基准 ${benchmarkLabel} ${benchmark == null ? "缺失" : signedRatioPercent(benchmark)}`,
+      `盈亏 ${signedYuan(period.pnl)} 元`,
+    ].join("\n");
+    return (
       <button
         type="button"
         onClick={() => onOpen({ start_date: period.start_date, end_date: period.end_date })}
-        aria-label={`${label}收益 ${signedRatioPercent(period.return_rate)}，查看归因`}
-        title={`${period.start_date} ~ ${period.end_date}${period.partial ? "（部分覆盖）" : ""}\n收益 ${signedRatioPercent(period.return_rate)} · 超额 ${signedRatioPercent(period.excess_return)}\n盈亏 ${signedYuan(period.pnl)} 元`}
+        aria-label={`${label}${metric} ${signedRatioPercent(value)}${partial}，查看归因`}
+        title={title}
         className={cn(
           "flex h-full w-full cursor-pointer items-center justify-end rounded-[5px] px-2 font-mono text-2xs font-medium tabular-nums transition-[filter] hover:brightness-110 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
           tone,
           period.partial && "italic",
         )}
       >
-        {format(period.return_rate)}
+        {value == null ? "—" : signedRatioPercent(value, places)}
       </button>
-    ) : (
-      <span className="flex h-full items-center justify-end px-2 font-mono text-2xs text-faint">—</span>
     );
+  }
 
   return (
-    <table aria-label="月度收益矩阵" className="w-full table-fixed border-separate border-spacing-x-[3px] border-spacing-y-px px-2.5 pb-2">
+    <table
+      aria-label={`月度${metric}矩阵`}
+      aria-description={showExcess ? `基准 ${benchmarkLabel}` : undefined}
+      className="w-full table-fixed border-separate border-spacing-x-[3px] border-spacing-y-px px-2.5 pb-2"
+    >
       <thead>
         <tr className="text-2xs text-faint">
           <th className="w-12 py-1 pl-1.5 text-left font-normal">月份</th>
@@ -350,7 +373,7 @@ export function MonthlyReturnsGrid({
               const period = byKey.get(`${year}-${String(i + 1).padStart(2, "0")}`);
               return (
                 <td key={year} className="p-0">
-                  {cell(period, `${year} 年 ${m}`, returnCellTone(period?.return_rate, maxAbs))}
+                  {cell(period, `${year} 年 ${m}`)}
                 </td>
               );
             })}
@@ -358,18 +381,11 @@ export function MonthlyReturnsGrid({
         ))}
         <tr className="h-6">
           <th className="pl-1.5 text-left text-2xs font-medium text-foreground">全年</th>
-          {years.map((year) => {
-            const annual = yearByKey.get(year);
-            return (
-              <td key={year} className="p-0 pt-1">
-                {cell(
-                  annual,
-                  `${year} 年全年`,
-                  cn("bg-inset font-semibold ring-1 ring-border-soft", annual ? pnlToneClass(annual.return_rate) : ""),
-                )}
-              </td>
-            );
-          })}
+          {years.map((year) => (
+            <td key={year} className="p-0 pt-1">
+              {cell(yearByKey.get(year), `${year} 年全年`, true)}
+            </td>
+          ))}
         </tr>
       </tbody>
     </table>
@@ -406,6 +422,7 @@ export function BacktestOverviewView({
   const showUnitsTab = scope.scope_id === "portfolio" && detail.units.length > 1;
   const [sideMode, setSideMode] = useState<SidePanelMode>("monthly");
   const resolvedSideMode: SidePanelMode = sideMode === "units" && !showUnitsTab ? "monthly" : sideMode;
+  const showMonthly = resolvedSideMode === "monthly" || resolvedSideMode === "excess";
   const drawdowns = scope.risk.drawdowns;
   const hasSelection = Boolean(
     selectedDate && scope.equity_curve.some((pt) => pt.trading_date === selectedDate),
@@ -448,7 +465,11 @@ export function BacktestOverviewView({
       {/* 宽屏按视口高度排成一屏；视口过矮时由最小高度兜底改为滚动，避免图表被裁切。 */}
       <div className="flex flex-col gap-3 p-3.5 sm:p-4 xl:h-full xl:min-h-[650px]">
         {detail.assumptions && (
-          <BacktestHealthStrip assumptions={detail.assumptions} onOpenDiagnostics={onOpenDiagnostics} />
+          <BacktestHealthStrip
+            assumptions={detail.assumptions}
+            unitSelected={scope.scope_id !== "portfolio"}
+            onOpenDiagnostics={onOpenDiagnostics}
+          />
         )}
 
         {detail.summary.notes && <p className="flex-none truncate text-xs text-muted-foreground">{detail.summary.notes}</p>}
@@ -512,23 +533,26 @@ export function BacktestOverviewView({
 
           <Card className="flex min-h-[360px] flex-col overflow-hidden xl:col-span-4 xl:min-h-0">
             <CardHeader
+              className="gap-x-1 px-3"
               title={
-                <ToggleGroup
+                <ToggleGroup<SidePanelMode>
                   value={[resolvedSideMode]}
                   onValueChange={(vals) => {
-                    const next = vals[0] as SidePanelMode | undefined;
-                    if (next) setSideMode(next);
+                    if (vals[0]) setSideMode(vals[0]);
                   }}
                   aria-label="侧栏切换"
                 >
-                  <ToggleGroupItem value="monthly" className="h-6 px-2 text-2xs">
+                  <ToggleGroupItem value="monthly" className="h-6 px-1.5 text-2xs">
                     月度收益
                   </ToggleGroupItem>
-                  <ToggleGroupItem value="drawdowns" className="h-6 px-2 text-2xs">
+                  <ToggleGroupItem value="excess" className="h-6 px-1.5 text-2xs" title={`基准 ${benchmarkLabel}`}>
+                    月度超额
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="drawdowns" className="h-6 px-1.5 text-2xs">
                     回撤区间
                   </ToggleGroupItem>
                   {showUnitsTab && (
-                    <ToggleGroupItem value="units" className="h-6 px-2 text-2xs">
+                    <ToggleGroupItem value="units" className="h-6 px-1.5 text-2xs">
                       单元对比
                     </ToggleGroupItem>
                   )}
@@ -536,7 +560,7 @@ export function BacktestOverviewView({
               }
               aside={
                 resolvedSideMode !== "units" && (
-                  <Button type="button" size="sm" variant="ghost" className="h-6 gap-0.5 px-1.5 text-2xs" onClick={() => onOpenRisk(resolvedSideMode === "monthly" ? "calendar" : "risk")}>
+                  <Button type="button" size="sm" variant="ghost" className="h-6 gap-0.5 px-1.5 text-2xs" onClick={() => onOpenRisk(showMonthly ? "calendar" : "risk")}>
                     明细
                     <ArrowRight className="size-3" />
                   </Button>
@@ -545,10 +569,13 @@ export function BacktestOverviewView({
             />
 
             <div className="min-h-0 flex-1 overflow-y-auto">
-              {resolvedSideMode === "monthly" && (
+              {showMonthly && (
                 <MonthlyReturnsGrid
                   monthly={scope.risk.monthly_returns}
                   yearly={scope.risk.yearly_returns}
+                  showExcess={resolvedSideMode === "excess"}
+                  benchmarkLabel={benchmarkLabel}
+                  benchmarkAvailable={detail.benchmark_available}
                   onOpen={onOpenAttribution}
                 />
               )}

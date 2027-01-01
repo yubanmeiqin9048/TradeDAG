@@ -7,7 +7,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-from tradedag_sdk.types import Security, Side, is_etf_security
+from tradedag_sdk.types import PositionKey, Security, Side, is_etf_security
 
 from tradedag.backtest.models import (
     BacktestAssetFees,
@@ -18,8 +18,12 @@ from tradedag.backtest.models import (
     BacktestDailySnapshot,
     BacktestDividendRecord,
     BacktestFillRecord,
+    BacktestImpedimentGroup,
     BacktestOrderGroup,
     BacktestOrderRecord,
+    BacktestPositionCycle,
+    BacktestPositionCycles,
+    BacktestSecurityExecution,
     BacktestSubmissionPeriod,
     BacktestTradingAnalysis,
     UnsettledHoldingWarning,
@@ -72,6 +76,24 @@ def _asset(security: Security) -> _Asset:
     return "etf" if is_etf_security(security) else "stock"
 
 
+def _impediments(orders: Sequence[BacktestOrderRecord]) -> tuple[BacktestImpedimentGroup, ...]:
+    groups: defaultdict[str | None, list[BacktestOrderRecord]] = defaultdict(list)
+    for record in orders:
+        if record.order.filled_shares >= record.shares:
+            continue
+        reason = record.impediments.last.reason if record.impediments else None
+        groups[reason].append(record)
+    return tuple(
+        BacktestImpedimentGroup(
+            reason=reason,
+            order_count=len(items),
+            partial_count=sum(item.order.filled_shares > 0 for item in items),
+            unfilled_shares=sum(item.shares - item.order.filled_shares for item in items),
+        )
+        for reason, items in sorted(groups.items(), key=lambda pair: -len(pair[1]))
+    )
+
+
 def _sessions(orders: Sequence[BacktestOrderRecord]) -> tuple[BacktestSubmissionPeriod, ...]:
     groups: defaultdict[str, list[BacktestOrderRecord]] = defaultdict(list)
     for order in orders:
@@ -88,14 +110,11 @@ def _sessions(orders: Sequence[BacktestOrderRecord]) -> tuple[BacktestSubmission
 
 
 def _asset_fees(
-    orders: Sequence[BacktestOrderRecord],
+    groups: Mapping[_Asset, list[BacktestOrderRecord]],
     fee_rules: Mapping[str, FeeRule],
     fees: Mapping[_Asset, list[FeeSample]],
     sales: Mapping[_Asset, list[TradeSample]],
 ) -> tuple[BacktestAssetFees, ...]:
-    groups: defaultdict[_Asset, list[BacktestOrderRecord]] = defaultdict(list)
-    for order in orders:
-        groups[_asset(order.security)].append(order)
     rows: list[BacktestAssetFees] = []
     for asset, items in groups.items():
         commission = stamp = transfer = ZERO
@@ -131,16 +150,121 @@ def _realized(fill: BacktestFillRecord) -> Decimal:
     return fill.realized_pnl if fill.realized_pnl is not None else ZERO
 
 
+@dataclass
+class _PositionCycle:
+    first: BacktestFillRecord
+    first_day: int
+    unit_name: str
+    bought: int = 0
+    added: int = 0
+    sold: int = 0
+    buy_fees: Decimal = ZERO
+    sell_fees: Decimal = ZERO
+    dividends: Decimal = ZERO
+    realized: Decimal = ZERO
+    cost_removed: Decimal = ZERO
+
+    @property
+    def remaining(self) -> int:
+        return self.bought + self.added - self.sold
+
+    def row(self, day: int, sale: BacktestFillRecord | None = None) -> BacktestPositionCycle:
+        net = self.realized + self.dividends
+        return BacktestPositionCycle(
+            position=self.first.position,
+            unit_name=self.unit_name,
+            opened_at=self.first.filled_at or self.first.trading_date,
+            closed_at=(sale.filled_at or sale.trading_date) if sale else None,
+            held_days=day - self.first_day,
+            bought_shares=self.bought,
+            added_shares=self.added,
+            sold_shares=self.sold,
+            remaining_shares=self.remaining,
+            buy_fees=self.buy_fees,
+            sell_fees=self.sell_fees,
+            dividends=self.dividends,
+            net_pnl=net,
+            return_rate=rate(net, self.cost_removed, _RATIO) if sale else None,
+        )
+
+
+def _position_cycles(
+    snapshots: Sequence[BacktestDailySnapshot],
+    orders: Sequence[BacktestOrderRecord],
+    fills: Sequence[BacktestFillRecord],
+    dividends: Sequence[BacktestDividendRecord],
+) -> BacktestPositionCycles:
+    names = {order.unit_id: order.unit_name for order in orders}
+    by_day: defaultdict[date, list[BacktestFillRecord]] = defaultdict(list)
+    pre_open: defaultdict[date, list[BacktestDividendRecord]] = defaultdict(list)
+    for fill in fills:
+        by_day[fill.trading_date].append(fill)
+    for div in dividends:
+        pre_open[div.ex_date].append(div)
+
+    active: dict[PositionKey, _PositionCycle] = {}
+    closed: list[BacktestPositionCycle] = []
+    samples: list[TradeSample] = []
+    for day, snapshot in enumerate(snapshots):
+        for div in pre_open.get(snapshot.trading_date, ()):
+            cycle = active[PositionKey(div.unit_id, div.security)]
+            cycle.added += div.added_shares
+            cycle.dividends += div.cash_payout
+        for fill in by_day.get(snapshot.trading_date, ()):
+            key = fill.position
+            if fill.side == "buy":
+                if key not in active:
+                    active[key] = _PositionCycle(fill, day, names.get(key.unit_id, key.unit_id))
+                cycle = active[key]
+                cycle.bought += fill.shares
+                cycle.buy_fees += fill.fee
+                continue
+            cycle = active[key]
+            cycle.sold += sum(match.shares for match in fill.matches)
+            cycle.sell_fees += fill.fee
+            cycle.cost_removed += fill.cost_removed
+            cycle.realized += _realized(fill)
+            if cycle.remaining == 0:
+                del active[key]
+                row = cycle.row(day, fill)
+                closed.append(row)
+                first = cycle.first
+                samples.append(
+                    TradeSample(
+                        first.fill_id,
+                        row.net_pnl,
+                        cycle.cost_removed,
+                        first.filled_at,
+                        first.trading_date,
+                        row.held_days,
+                    )
+                )
+    return BacktestPositionCycles(
+        stats=trade_stats(samples, rate_quant=_RATIO, score_quant=_SCORE),
+        closed=tuple(reversed(closed)),
+        holding=tuple(cycle.row(len(snapshots) - 1) for cycle in reversed(active.values())),
+    )
+
+
 def trading_analysis(
     snapshots: Sequence[BacktestDailySnapshot],
     orders: Sequence[BacktestOrderRecord],
     fills: Sequence[BacktestFillRecord],
     fee_rules: Mapping[str, FeeRule],
     warnings: Sequence[UnsettledHoldingWarning],
+    dividends: Sequence[BacktestDividendRecord] = (),
+    *,
+    starts_flat: bool = True,
 ) -> BacktestTradingAnalysis:
     """
     由账本的成交移除成本生成逐笔和原单统计。分布按实际匹配批次分摊净回款，末批承接分币尾差。
+    空仓起步时按盘前权益、当日实际入账先后划分持仓周期，只有完成清仓的周期计入胜率。
     """
+    by_security: defaultdict[Security, list[BacktestOrderRecord]] = defaultdict(list)
+    by_asset: defaultdict[_Asset, list[BacktestOrderRecord]] = defaultdict(list)
+    for order in orders:
+        by_security[order.security].append(order)
+        by_asset[_asset(order.security)].append(order)
     fees: defaultdict[_Asset, list[FeeSample]] = defaultdict(list)
     sales: defaultdict[_Asset, list[TradeSample]] = defaultdict(list)
     samples: list[TradeSample] = []
@@ -170,11 +294,18 @@ def trading_analysis(
     return BacktestTradingAnalysis(
         orders=trade_stats(by_order(samples), rate_quant=_RATIO, score_quant=_SCORE),
         fills=trade_stats(samples, rate_quant=_RATIO, score_quant=_SCORE),
+        position_cycles=_position_cycles(snapshots, orders, fills, dividends) if starts_flat else None,
         distributions=trade_distributions(portions),
         fees=fee_stats((sample for group in fees.values() for sample in group), samples),
         sessions=_sessions(orders),
-        asset_fees=_asset_fees(orders, fee_rules, fees, sales),
+        asset_fees=_asset_fees(by_asset, fee_rules, fees, sales),
         execution=_execution(orders),
+        execution_by_security=tuple(
+            BacktestSecurityExecution(security, _execution(items))
+            for security, items in sorted(by_security.items(), key=lambda pair: -len(pair[1]))
+        ),
+        execution_by_asset={asset: _execution(items) for asset, items in by_asset.items()},
+        impediments=_impediments(orders),
         nodes=_order_groups(orders),
         average_position=rate(sum(ratios, ZERO), len(ratios), _RATIO),
         maximum_position=max(ratios, default=None),

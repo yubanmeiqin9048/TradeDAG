@@ -64,6 +64,12 @@ EXPIRED_REASON = "固定计划已过期"
 PLANNED_REASON = "已规划"
 MISSING_VALUATION = "持仓缺少有效估值，无法确定单元总资产"
 _ZERO_POSITION_LIMIT_REASON = "单元当前生效总仓位上限为 0%（仅允许卖出）"
+_LIMIT_SHORTAGE = "受单元当前生效总仓位上限约束，可开仓预算不足，按策略跳过"
+_LIMIT_MINIMUM = "受单元当前生效总仓位上限约束，可开仓预算不足以买入最低申报数量"
+_LIMIT_ALLOCATION = "受单元当前生效总仓位上限约束，可开仓预算不足以分配买入预算"
+POSITION_LIMIT_SKIP_REASONS = frozenset(
+    {_ZERO_POSITION_LIMIT_REASON, _LIMIT_SHORTAGE, _LIMIT_MINIMUM, _LIMIT_ALLOCATION}
+)
 type ConflictScope = tuple[Literal["live"]] | tuple[Literal["simulated"], str]
 
 _ACTION_LABEL: dict[TradeAction, str] = {
@@ -180,9 +186,9 @@ def _decorate_position_limit_reason(
     if not limited_by_position_cap:
         return skip_reason, shortage_note
     if skip_reason == "可用资金不足，按策略跳过":
-        skip_reason = "受单元当前生效总仓位上限约束，可开仓预算不足，按策略跳过"
+        skip_reason = _LIMIT_SHORTAGE
     elif skip_reason == "可用资金不足以买入最低申报数量":
-        skip_reason = "受单元当前生效总仓位上限约束，可开仓预算不足以买入最低申报数量"
+        skip_reason = _LIMIT_MINIMUM
     if shortage_note is not None and "可用资金不足" in shortage_note:
         shortage_note = shortage_note.replace("可用资金不足", "受单元当前生效总仓位上限约束，可开仓预算不足")
     return skip_reason, shortage_note
@@ -1019,7 +1025,7 @@ class Planner:
 
         if budget <= 0:
             if baseline.open_budget is not None and baseline.open_budget < baseline.available_cash:
-                return None, "受单元当前生效总仓位上限约束，可开仓预算不足以分配买入预算"
+                return None, _LIMIT_ALLOCATION
             return None, "可用资金不足以分配买入预算"
         desired = buy_quantity(budget, limit_price, sec, fee_fn)
         if desired <= 0:
@@ -1837,6 +1843,7 @@ __all__ = [
     "EXPIRED_REASON",
     "MISSING_VALUATION",
     "PLANNED_REASON",
+    "POSITION_LIMIT_SKIP_REASONS",
     "ConflictScope",
     "Planner",
 ]

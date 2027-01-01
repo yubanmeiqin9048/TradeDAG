@@ -10,13 +10,17 @@ from tradedag.backtest._sql import BacktestStore, StoredBenchmark, StoredReportC
 from tradedag.backtest.comparison import compare_fills
 from tradedag.backtest.metrics import DEFAULT_BENCHMARK_SECURITY
 from tradedag.backtest.models import (
+    BacktestAssumptionsSummary,
     BacktestComparisonResponse,
     BacktestDailySnapshot,
+    BacktestEntryActivity,
     BacktestExposure,
     BacktestFillRecord,
+    BacktestFineFallback,
     BacktestLedgerTotals,
     BacktestLotMatch,
     BacktestOrderRecord,
+    BacktestOutsidePeriod,
     BacktestReportSummary,
     BacktestTaskProgress,
     BacktestUnitConfig,
@@ -90,6 +94,7 @@ def _order(fill: BacktestFillRecord) -> BacktestOrderRecord:
         limit_price=fill.price,
         shares=fill.shares,
         estimated_fee=fill.fee,
+        impediments=None,
         order=Order(
             order_id=fill.order_id,
             plan_id=fill.plan_id,
@@ -160,7 +165,7 @@ def _report(
                 daily_pnl=equity - previous,
                 daily_return=equity / previous - 1,
                 holding_count=int(bool(value)),
-                exposure=BacktestExposure(ratio, ratio, ratio, Decimal(0), None),
+                exposure=BacktestExposure(ratio, ratio, ratio, Decimal(0), None, None, 0, 0),
                 order_count=len(today),
                 fill_count=len(today),
                 turnover_amount=sum((fill.amount for fill in today), Decimal(0)),
@@ -232,6 +237,92 @@ def test_compare_rebases_previous_equity_benchmark_and_carries_buy_lots(count: i
     assert diff.differences == ("presence",)
     assert len(diff.values) == count and diff.values["1"] is None
     assert diff.values["first"] is not None and diff.values["first"].amount == SELL.amount
+    assert period.outside_periods["first"] == (
+        BacktestOutsidePeriod((DAY1,), 1, 1),
+        BacktestOutsidePeriod((DAY4,), 0, 0),
+    )
+    assert period.outside_periods["1"] == ()
+
+
+@pytest.mark.parametrize("fallback", ["strict", "downgrade"])
+def test_compare_execution_uses_selected_days_but_quality_uses_all_orders_and_rounds(
+    fallback: BacktestFineFallback,
+) -> None:
+    core = _report("a", (DAY1, DAY2, DAY3), fills=(BUY, SELL))
+    strict = fallback == "strict"
+    matching = BacktestMatchingConfig(matching_mode="fine", fine_fallback=fallback)
+    buy, sell = core.orders
+    partial = replace(buy, shares=400, order=replace(buy.order, termination="remainder_cancelled"))
+    unfilled = replace(
+        buy,
+        order_id="unfilled",
+        order=replace(
+            buy.order,
+            order_id="unfilled",
+            acceptance="rejected" if strict else "accepted",
+            termination="rejected" if strict else "remainder_cancelled",
+            filled_shares=0,
+            filled_amount=Decimal(0),
+            calculated_fee=Decimal(0),
+        ),
+    )
+    activity = BacktestEntryActivity(
+        workflow_id="workflow",
+        workflow_name="工作流",
+        entry_id="entry",
+        entry_name="每日",
+        runs=3,
+        timeouts=0,
+        plans=3,
+        skips=5,
+        skip_runs=1,
+        skip_reasons=(),
+        submitted=3,
+        detail_runs=2,
+    )
+    first = replace(
+        core,
+        orders=(partial, unfilled, sell),
+        daily_snapshots_by_scope={
+            scope: (replace(days[0], order_count=2), *days[1:]) for scope, days in core.daily_snapshots_by_scope.items()
+        },
+        locked_config=replace(core.locked_config, matching=matching),
+        summary=replace(core.summary, matching=matching, progress=BacktestTaskProgress(run_count=3, order_count=3)),
+        ledger_totals=replace(core.ledger_totals, orders=3, runs=3),
+        assumptions=BacktestAssumptionsSummary(
+            approximations=core.summary.approximations,
+            entry_activity=(activity,),
+            source_coverage=(),
+            planning_skip_count=activity.skips,
+            fine_degraded_order_count=0 if strict else 2,
+            strict_rejections=1 if strict else 0,
+        ),
+    )
+    peer = replace(
+        _report("b", (DAY3,)), assumptions=BacktestAssumptionsSummary(HistoricalApproximations(), source_coverage=())
+    )
+    result = _compare(first, peer)
+    execution = result.execution_by_target["a"]
+    assert execution.submitted_order_count == 3 and execution.any_filled_order_count == 2
+    assert execution.order_fill_rate == Decimal("0.6667")
+    assert execution.fill_rate == Decimal("0.3333")
+    assert execution.mean_completion_rate == Decimal("0.4167")
+    quality = result.report_quality["a"]
+    assert quality.planning_skip_runs == 1 and quality.planning_skip_rate == Decimal("0.3333")
+    assert quality.fine_degradation_rate == (0 if strict else Decimal("0.6667"))
+    assert quality.strict_rejection_rate == (Decimal("0.3333") if strict else 0)
+    assert result.report_quality["b"].planning_skip_rate is None
+    assert result.report_quality["b"].fine_degradation_rate is None
+    assert result.report_quality["b"].strict_rejection_rate is None
+    period = result.common_period
+    assert period is not None
+    assert period.outside_periods["a"] == (BacktestOutsidePeriod((DAY1, DAY2), 2, 1),)
+    common = period.execution_by_target["a"]
+    assert common.submitted_order_count == common.any_filled_order_count == 1
+    assert common.fill_rate == common.mean_completion_rate == common.order_fill_rate == 1
+    empty = period.execution_by_target["b"]
+    assert empty.submitted_order_count == 0
+    assert empty.fill_rate is empty.mean_completion_rate is empty.order_fill_rate is None
 
 
 def test_compare_excludes_intraday_close_and_nonmatching_units_without_zero_filling() -> None:
@@ -244,6 +335,8 @@ def test_compare_excludes_intraday_close_and_nonmatching_units_without_zero_fill
     assert period is not None and not period.benchmark_available
     assert [p.trading_date for p in period.aligned_series] == [DAY2]
     assert period.aligned_series[0].benchmark_nav is None
+    assert period.outside_periods["b"] == (BacktestOutsidePeriod((DAY3,), 0, 0),)
+    assert period.execution_by_target["a"].submitted_order_count == 0
     assert not period.fill_diffs
     different = _report("c", (DAY3,), unit=replace(UNIT, unit_id="another"))
     period = _compare(first, different).common_period

@@ -359,6 +359,7 @@ function makePromotedDetail(summary = makePromotedSummary()): BacktestReportDeta
       non_pit_sources_count: 0,
       coalesced_triggers: [],
       entry_activity: [],
+      source_coverage: [],
       strict_rejections: 0,
       tick_series_days: [],
       minute_precision_trade_days: [],
@@ -573,6 +574,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
         non_pit_sources_count: 0,
         coalesced_triggers: [],
         entry_activity: [],
+        source_coverage: [],
         strict_rejections: 0,
         tick_series_days: [],
         minute_precision_trade_days: [],
@@ -1715,6 +1717,15 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
         ? { market: "SZ" as const, code: "399006", name: "创业板指" }
         : { market: "SH" as const, code: "000300", name: "沪深300" };
       const benchReturn = isChinext ? "0.1100" : "0.0620";
+      const filled = {
+        ...scopeAnalysis.analysis.execution,
+        submitted_order_count: 1,
+        any_filled_order_count: 1,
+        fully_filled_count: 1,
+        order_fill_rate: "1.0000",
+        mean_completion_rate: "1.0000",
+        fill_rate: "1.0000",
+      };
       const fill = {
         shares: 300,
         amount: "3125.00",
@@ -1840,7 +1851,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
               benchmark_security: r2.benchmark_security,
               retain_all_node_traces: true,
             },
-            assumptions: null,
+            assumptions: { ...makePromotedDetail(r2).assumptions!, fine_degraded_order_count: 1 },
             metrics: m2,
           },
           {
@@ -1980,8 +1991,34 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
             "bt-c3": m3[key as keyof typeof m3] as string | null,
           },
         })),
+        execution_by_target: {
+          "bt-c1": {
+            ...filled,
+            submitted_order_count: 2,
+            unfilled_count: 1,
+            order_fill_rate: "0.5",
+            mean_completion_rate: "0.5",
+            fill_rate: "0.4",
+          },
+          "bt-c2": filled,
+          "bt-c3": filled,
+        },
+        report_quality: {
+          "bt-c2": {
+            planning_skip_runs: 1,
+            planning_skip_rate: "0.5",
+            fine_degradation_rate: "1",
+            strict_rejection_rate: "0",
+          },
+        },
         common_period: {
           benchmark_available: true,
+          execution_by_target: { "bt-c1": filled, "bt-c2": filled, "bt-c3": filled },
+          outside_periods: {
+            "bt-c1": [{ trading_dates: ["2026-09-01"], order_count: 1, fill_count: 0 }],
+            "bt-c2": [{ trading_dates: ["2026-09-01"], order_count: 0, fill_count: 0 }],
+            "bt-c3": [{ trading_dates: ["2026-11-15"], order_count: 2, fill_count: 3 }],
+          },
           aligned_series: [
             {
               trading_date: "2026-10-15",
@@ -2126,6 +2163,19 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     await user.click(commonSwitch);
     expect(within(kpiSection).getByText("+7.45%")).toBeInTheDocument();
 
+    await user.click(within(compareNav).getByRole("button", { name: "执行质量" }));
+    const execution = await screen.findByRole("region", { name: "原单执行" });
+    const quality = screen.getByRole("region", { name: "全报告执行质量" });
+    expect(within(execution).getByText("40.00%")).toBeInTheDocument();
+    expect(within(quality).getByText("1 / 2")).toBeInTheDocument();
+    const executionSwitch = screen.getByRole("switch", { name: "按共同完整区间比较原单执行" });
+    await user.click(executionSwitch);
+    expect(within(execution).queryByText("40.00%")).not.toBeInTheDocument();
+    expect(within(execution).getAllByText("1 / 1")).toHaveLength(3);
+    expect(within(quality).getByText("50.00%")).toBeInTheDocument();
+    expect(within(quality).getByText("100.00%")).toBeInTheDocument();
+    await user.click(executionSwitch);
+
     await user.click(within(compareNav).getByRole("button", { name: /配置差异/ }));
     const diffSection = await screen.findByRole("region", { name: "配置差异对比" });
     expect(within(diffSection).getByText("早盘竞价主图@rev-v100(revision)")).toBeInTheDocument();
@@ -2143,6 +2193,9 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
 
     await user.click(within(compareNav).getByRole("button", { name: /成交差异/ }));
     const fillSection = await screen.findByRole("region", { name: "成交差异对比" });
+    expect(within(fillSection).getByText("共同区间外")).toBeInTheDocument();
+    expect(within(fillSection).getByText(/2 单 · 成交 3 笔/)).toHaveTextContent("2026-11-15");
+    expect(within(fillSection).getByText(/1 单 · 成交 0 笔/)).toHaveTextContent("2026-09-01");
     expect(within(fillSection).getByText("仅拆分不同（成交笔数）")).toBeInTheDocument();
     expect(within(fillSection).getByText("部分对象无成交")).toBeInTheDocument();
     expect(within(fillSection).getByText("无成交")).toBeInTheDocument();

@@ -877,6 +877,31 @@ def test_source_history_cache_store_persists_snapshots_and_progress_across_reope
         reopened.close()
 
 
+@pytest.mark.parametrize("members", [(), securities("600519")])
+def test_replay_hides_new_and_cached_complete_snapshots_until_available(setup, members: tuple[Security, ...]) -> None:
+    clock, create = setup
+    early = START - timedelta(seconds=1)
+    calls = 0
+
+    def read(*_args: object) -> SourceObservation:
+        nonlocal calls
+        calls += 1
+        return SourceObservation("complete", members, received_at=early, available_at=START)
+
+    source = create(read)
+    deadline = clock.now() + timedelta(minutes=1)
+    for _ in range(2):
+        ephemeral = EphemeralPublications()
+        before = source.candidates_at(PLUGIN_ID, "alpha", START.date(), early, deadline, ephemeral)
+        assert before.status == "pending" and before.snapshot_id is None and before.members == ()
+        assert before.next_check_at == START and before.problem is None
+        at_release = source.candidates_at(PLUGIN_ID, "alpha", START.date(), START, deadline, ephemeral)
+        assert at_release.status == "complete" and at_release.snapshot_id and at_release.members == members
+        rewind = source.candidates_at(PLUGIN_ID, "alpha", START.date(), early, deadline, ephemeral)
+        assert rewind == before
+    assert calls == 1
+
+
 def test_unified_channel_shares_known_response_across_live_trial_and_replay_with_as_of_gating(
     tmp_path: Path,
 ) -> None:

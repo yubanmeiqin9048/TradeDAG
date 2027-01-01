@@ -21,8 +21,10 @@ import {
   type ListBacktestFillsQuery,
   type ListBacktestOrdersQuery,
   type ListBacktestPositionsQuery,
+  type ListBacktestDecisionsQuery,
   type ListBacktestRunsQuery,
   type ListBacktestsQuery,
+  type BacktestDecision,
   type BacktestRoundSummary,
   type BacktestRunDetail,
   type Order,
@@ -229,6 +231,8 @@ export const queryKeys = {
       ["backtests", "detail", reportId, "dividends", params] as const,
     positions: (reportId: string, params: ListBacktestPositionsQuery = {}) =>
       ["backtests", "detail", reportId, "positions", params] as const,
+    decisions: (reportId: string, params: ListBacktestDecisionsQuery) =>
+      ["backtests", "detail", reportId, "decisions", params] as const,
     runs: (reportId: string, params: ListBacktestRunsQuery = {}) =>
       ["backtests", "detail", reportId, "runs", params] as const,
     run: (reportId: string, runId: string) => ["backtests", "detail", reportId, "runs", runId] as const,
@@ -581,6 +585,14 @@ export function backtestPositionsQueryOptions(
     queryFn: (signal) => api.listBacktestPositions(reportId, params, signal),
     topics: BACKTEST_TOPICS,
     enabled: (options?.enabled ?? true) && Boolean(reportId),
+  });
+}
+
+export function backtestDecisionsQueryOptions(reportId: string, params: ListBacktestDecisionsQuery) {
+  return workbenchQueryOptions<Page<BacktestDecision>>({
+    queryKey: queryKeys.backtests.decisions(reportId, params),
+    queryFn: (signal) => api.listBacktestDecisions(reportId, params, signal),
+    topics: BACKTEST_TOPICS,
   });
 }
 

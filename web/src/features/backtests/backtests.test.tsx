@@ -1,5 +1,6 @@
 import { scopeAnalysis, dailyAnalysis } from "./analysis-fixture";
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { ExecutionBreakdown } from "./execution-breakdown";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { computeBacktestDateRange } from "@/shared/lib/backtest-trace";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
@@ -867,6 +868,7 @@ function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReport
         },
       ],
       entry_activity: [],
+      source_coverage: [],
       strict_rejections: 0,
       tick_series_days: ["2026-09-01", "2026-09-02"],
       minute_precision_trade_days: ["2026-09-03", "2026-09-04"],
@@ -926,6 +928,16 @@ it("从详情比较同报告单元，联动净值与回撤，返回列表后可�
     unit_config: first.units[1]!,
     metrics: { ...live.metrics, total_return: "-0.03" },
   };
+  const liveExecution = {
+    submitted_order_count: 11,
+    any_filled_order_count: 8,
+    fully_filled_count: 7,
+    partial_count: 1,
+    unfilled_count: 3,
+    order_fill_rate: "0.7273",
+    fill_rate: "0.6150",
+    mean_completion_rate: "0.6818",
+  };
   detail.units = [live, sim];
   vi.spyOn(api, "getBacktestReport").mockImplementation(async (id) => ({
     ...detail, summary: id === first.report_id ? first : other,
@@ -940,7 +952,7 @@ it("从详情比较同报告单元，联动净值与回撤，返回列表后可�
         scope_name: scope.name,
         comparison_id: `${report_id}:${scope_id}`,
         locked_config: detail.locked_config,
-        assumptions: null,
+        assumptions: detail.assumptions ?? null,
         metrics: scope.metrics,
       };
     });
@@ -960,6 +972,17 @@ it("从详情比较同报告单元，联动净值与回撤，返回列表后可�
         key: "total_return", label: "累计收益率",
         values: Object.fromEntries(reports.map((r) => [r.comparison_id, r.metrics.total_return])),
       }],
+      execution_by_target: Object.fromEntries(reports.map((r) => [
+        r.comparison_id, r.scope_id === live.scope_id ? liveExecution : sim.analysis.execution,
+      ])),
+      report_quality: {
+        [first.report_id]: {
+          planning_skip_runs: 0,
+          planning_skip_rate: "0.0000",
+          fine_degradation_rate: "0.2727",
+          strict_rejection_rate: "0.0000",
+        },
+      },
       common_period: null,
     };
   });
@@ -988,6 +1011,20 @@ it("从详情比较同报告单元，联动净值与回撤，返回列表后可�
   fireEvent.mouseEnter(nav.querySelector("[data-hit-date='2026-10-30']")!);
   expect(screen.getByText("-1.50%", { selector: "b" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: /对冲虚拟单元/ }).getAttribute("href")).toContain("unit=u-sim");
+
+  await user.click(screen.getByRole("button", { name: "执行质量" }));
+  const execution = await screen.findByRole("region", { name: "原单执行" });
+  expect(within(execution).getAllByRole("columnheader")).toHaveLength(3);
+  expect(within(execution).getByText("8 / 11")).toBeInTheDocument();
+  expect(within(execution).getByText("72.73%")).toBeInTheDocument();
+  expect(within(execution).getByText("61.50%")).toBeInTheDocument();
+  expect(within(execution).getByText("68.18%")).toBeInTheDocument();
+  expect(within(execution).getAllByText("—")).toHaveLength(3);
+  const quality = screen.getByRole("region", { name: "全报告执行质量" });
+  expect(within(quality).getAllByRole("columnheader")).toHaveLength(2);
+  expect(within(quality).getByText("3 / 11")).toBeInTheDocument();
+  expect(within(quality).getByText("27.27%")).toBeInTheDocument();
+  expect(within(quality).getByText("14")).toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "返回报告列表" }));
   expect(await screen.findByRole("checkbox", { name: /勾选对比单元 双图精调正式报告 · 主攻实盘单元/ })).toBeChecked();
@@ -1018,7 +1055,7 @@ it("报告详情页醒目展示锁定修订、假设与降级/停牌警示横幅
   window.history.replaceState(null, "", "#/backtests/bt-detail-1");
   renderApp();
 
-  expect(await screen.findByText("双图精调正式报告")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "双图精调正式报告" }, { timeout: 5000 })).toBeInTheDocument();
 
   // 打开回测配置抽屉核对锁定修订与撮合参数
   await user.click(screen.getByRole("button", { name: /回测配置/ }));
@@ -1078,6 +1115,7 @@ it("报告详情页醒目展示锁定修订、假设与降级/停牌警示横幅
   });
   expect(await within(kpiSection).findByText("+6.45%")).toBeInTheDocument();
   expect(within(kpiSection).getByText(/\+12\.00%/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "月度超额" })).toHaveAttribute("title", "基准 创业板指（SZ.399006）");
 
   // 切换到「异常与执行」查看完整近似口径、分笔降级、分时包络与未了结停牌警示
   await user.click(within(healthStrip).getByRole("button", { name: /查看异常与执行/ }));
@@ -1093,8 +1131,65 @@ it("报告详情页醒目展示锁定修订、假设与降级/停牌警示横幅
   expect(within(warnBanner).getByText(/分钟级分笔序号插值（2 个交易日）：/)).toBeInTheDocument();
   expect(within(warnBanner).getByText("2026-09-03、2026-09-04")).toBeInTheDocument();
   expect(within(warnBanner).getByText(/不模拟持股期限差异化红利税/)).toBeInTheDocument();
-  expect(within(warnBanner).getByText(/SZ\.000506.*4\.50/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/SZ\.000506.*4\.50.*最近有效收盘日 2026-10-20/)).toBeInTheDocument();
   expect(within(warnBanner).getByText(/SH\.510300.*3\.845/)).toBeInTheDocument();
+});
+
+it("概览按当前基准切换月度和全年超额，保留缺数、部分覆盖与实际归因区间", async () => {
+  mockBaseShell();
+  const detail = makeReportDetailFixture("SZ399006");
+  const range = { start_date: "2026-09-01", end_date: "2026-09-28" };
+  const september = {
+    ...range,
+    trading_days: 20,
+    partial: true,
+    pnl: "50000.00",
+    return_rate: "0.033333",
+    benchmark_return: "0.0450",
+    excess_return: "-0.011667",
+    fees: "151.00",
+  };
+  const october = {
+    ...september,
+    start_date: "2026-10-09",
+    end_date: "2026-10-30",
+    return_rate: "0.14629",
+    benchmark_return: null,
+    excess_return: null,
+  };
+  detail.portfolio!.risk = {
+    ...detail.portfolio!.risk,
+    monthly_returns: [september, october],
+    yearly_returns: [
+      { ...september, end_date: october.end_date, return_rate: "0.1845", benchmark_return: "0.12", excess_return: "0.0645" },
+    ],
+  };
+  vi.spyOn(api, "getBacktestReport").mockResolvedValue(detail);
+  const attribution = vi.spyOn(api, "getBacktestAttribution").mockResolvedValue({
+    ...range,
+    opening_equity: "1500000",
+    total_pnl: september.pnl,
+    by_unit: [],
+    by_asset: {},
+    by_security: [],
+  });
+  window.history.replaceState(null, "", "#/backtests/bt-detail-1?benchmark=SZ399006");
+  renderApp();
+
+  const returns = await screen.findByRole("table", { name: "月度收益矩阵" }, { timeout: 5000 });
+  expect(within(returns).getByRole("button", { name: /9月收益/ })).toHaveTextContent("+3.33%");
+  fireEvent.click(screen.getByRole("button", { name: "月度超额" }));
+  const excess = within(screen.getByRole("table", { name: "月度超额矩阵" }));
+  const septemberCell = excess.getByRole("button", { name: /9月超额 -1.17%（部分覆盖）/ });
+  expect(septemberCell).toHaveTextContent("-1.17%");
+  expect(septemberCell).toHaveClass("bg-loss/30", "italic");
+  expect(septemberCell.title).toContain("基准 创业板指（SZ.399006） +4.50%");
+  const missing = excess.getByRole("button", { name: /10月超额 未知/ });
+  expect(missing).toHaveTextContent("—");
+  expect(missing).toHaveClass("text-faint");
+  expect(excess.getByRole("button", { name: /全年超额/ })).toHaveTextContent("+6.45%");
+  fireEvent.click(septemberCell);
+  await waitFor(() => expect(attribution).toHaveBeenCalledWith("bt-detail-1", expect.objectContaining(range), expect.anything()));
 });
 
 it("从月度收益下钻至证券账本，并能切换到仓位、平仓和执行分析", async () => {
@@ -1151,6 +1246,17 @@ it("从月度收益下钻至证券账本，并能切换到仓位、平仓和执�
   fireEvent.click(await within(riskNav).findByRole("button", { name: "日历与分期" }));
   const monthly = await screen.findByRole("table", { name: "月度收益" });
   expect(screen.getByText(/末日估值截至北京时间.*14:59:00/)).toBeInTheDocument();
+  const calendar = screen.getByRole("heading", { name: "交易日历 · 组合汇总" }).closest("section")!;
+  expect(within(calendar).getByText("+18.45%")).toBeInTheDocument();
+  const day = within(calendar).getByRole("button", { name: "2026-09-01 · 每日总盈亏 0.00 元" });
+  expect(day).toHaveStyle({ gridColumnStart: "2", gridRowStart: "1" });
+  expect(day.title).toContain("收益 0.00%");
+  fireEvent.click(day);
+  expect(await screen.findByText("已选中")).toBeInTheDocument();
+  expect(day).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(day);
+  expect(await screen.findByText("默认显示最后一个交易日")).toBeInTheDocument();
+  expect(day).toHaveAttribute("aria-pressed", "false");
   fireEvent.click(within(monthly).getByRole("button"));
   const securities = await screen.findByRole("table", { name: "证券贡献" });
   expect(attribution).toHaveBeenCalledWith("bt-detail-1", expect.objectContaining(period), expect.anything());
@@ -1173,6 +1279,48 @@ it("从月度收益下钻至证券账本，并能切换到仓位、平仓和执�
   fireEvent.click(within(reportNav).getByRole("button", { name: /运行排查/ }));
   fireEvent.click(await within(reportNav).findByRole("button", { name: "异常与执行" }));
   expect(await screen.findByText("降级原单 / 委托")).toBeInTheDocument();
+});
+
+it("成交质量切换分证券、分品种和有余量原单的末次阻因，切换后从首页查看", async () => {
+  const user = userEvent.setup();
+  const scope = makeReportDetailFixture().portfolio!;
+  const execution = {
+    submitted_order_count: 3,
+    fully_filled_count: 1,
+    partial_count: 1,
+    unfilled_count: 1,
+    any_filled_order_count: 2,
+    fill_rate: "0.25",
+    order_fill_rate: "0.6667",
+    mean_completion_rate: "0.5",
+  };
+  const analysis = {
+    ...scope.analysis,
+    execution_by_security: Array.from({ length: 16 }, (_, index) => ({
+      security: { market: "SH" as const, code: String(600000 + index) },
+      execution,
+    })),
+    execution_by_asset: { stock: execution, etf: execution },
+    impediments: [
+      { reason: "未触价", order_count: 2, partial_count: 1, unfilled_shares: 1200 },
+      { reason: null, order_count: 1, partial_count: 0, unfilled_shares: 100 },
+    ],
+  };
+  render(<ExecutionBreakdown scope={{ ...scope, analysis }} />);
+  const row = within(screen.getByRole("row", { name: /SH600000/ }));
+  expect(row.getByText("25.00%")).toBeInTheDocument();
+  expect(row.getByText("66.67%")).toBeInTheDocument();
+  expect(row.getByText("50.00%")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  expect(screen.getByText("SH600015")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "分品种" }));
+  expect(screen.getByText("普通股票")).toBeInTheDocument();
+  expect(screen.getByText("场内 ETF")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "阻因排名" }));
+  expect(screen.getByText("缺乏证据")).toBeInTheDocument();
+  expect(within(screen.getByRole("row", { name: /未触价/ })).getByText("1,200")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "分证券" }));
+  expect(screen.getByText("SH600000")).toBeInTheDocument();
 });
 
 function makeStubOrder(overrides: Partial<Order> & Pick<Order, "order_id">): Order {
@@ -1227,6 +1375,7 @@ it("报告分栏账本支持委托、成交、除权派息与每日持仓切换�
       limit_price: "3.85",
       shares: 10000,
       estimated_fee: "3.85",
+      impediments: null,
       order: makeStubOrder({
         order_id: "ord-etf-1",
         filled_shares: 10000,
@@ -1251,6 +1400,11 @@ it("报告分栏账本支持委托、成交、除权派息与每日持仓切换�
       limit_price: "12.4",
       shares: 1000,
       estimated_fee: "5.12",
+      impediments: {
+        count: 3,
+        first: { at: "2026-09-03T01:33:00+00:00", reason: "未触价", detail: "分钟最低价 12.50 元" },
+        last: { at: "2026-09-03T01:35:00+00:00", reason: "无成交量", detail: "当前分钟成交量为零" },
+      },
       order: makeStubOrder({
         order_id: "ord-stk-1",
         environment: "live",
@@ -1379,7 +1533,7 @@ it("报告分栏账本支持委托、成交、除权派息与每日持仓切换�
   window.history.replaceState(null, "", "#/backtests/bt-detail-1?tab=orders");
   renderApp();
 
-  const reportNav = await screen.findByRole("navigation", { name: "回测报告导航" });
+  const reportNav = await screen.findByRole("navigation", { name: "回测报告导航" }, { timeout: 5000 });
   const ledgersRegion = await screen.findByRole("region", { name: "回测交易账本明细" });
 
   expect(await within(ledgersRegion).findByText("3.850")).toBeInTheDocument();
@@ -1387,6 +1541,13 @@ it("报告分栏账本支持委托、成交、除权派息与每日持仓切换�
   expect(within(ledgersRegion).queryByText("12.400")).not.toBeInTheDocument();
   expect(within(ledgersRegion).getByText("38,450.00")).toBeInTheDocument();
   expect(within(ledgersRegion).getByText("5.12")).toBeInTheDocument();
+  await user.click(within(ledgersRegion).getByRole("button", { name: "无成交量 ×3" }));
+  const evidence = within(await screen.findByRole("dialog"));
+  expect(evidence.getByText("09:33:00")).toBeInTheDocument();
+  expect(evidence.getByText("分钟最低价 12.50 元")).toBeInTheDocument();
+  expect(evidence.getByText("09:35:00")).toBeInTheDocument();
+  expect(evidence.getByText("当前分钟成交量为零")).toBeInTheDocument();
+  await user.keyboard("{Escape}");
 
   // 测试账本主动筛选：买卖方向与证券代码搜索
   const sideGroup = within(ledgersRegion).getByRole("group", { name: "按买卖方向筛选" });
@@ -1462,6 +1623,11 @@ it("报告详情页在存在规划跳过或不可计算节点时醒目展示汇�
     ...base,
     assumptions: {
       ...base.assumptions!,
+      entry_activity: [{
+        workflow_id: "wf-source", workflow_name: "选股", entry_id: "entry-open", entry_name: "开盘调仓",
+        runs: 2, timeouts: 0, plans: 1, skips: 2, skip_runs: 1, submitted: 1, detail_runs: 2,
+        skip_reasons: [{ reason: "无可卖持仓", count: 2 }],
+      }],
       planning_skip_count: 17,
       planning_skip_reasons: [
         { reason: "无可卖持仓", count: 12 },
@@ -1489,11 +1655,21 @@ it("报告详情页在存在规划跳过或不可计算节点时醒目展示汇�
 
   const alert = within(warnBanner).getByRole("alert");
   expect(within(alert).getByText(/规划跳过原因（共 17 次）/)).toBeInTheDocument();
+  const decisions = vi.spyOn(api, "listBacktestDecisions").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
   const skipList = within(alert).getByRole("list", { name: "规划跳过原因列表" });
   expect(within(skipList).getByText("无可卖持仓")).toBeInTheDocument();
   expect(within(skipList).getByText("×12")).toBeInTheDocument();
   expect(within(skipList).getByText("涨跌停价格缺失")).toBeInTheDocument();
   expect(within(skipList).getByText("×5")).toBeInTheDocument();
+  await selectOption(within(alert).getByRole("combobox", { name: "按入口查看跳过原因" }), /开盘调仓/);
+  expect(await within(skipList).findByText("×2")).toBeInTheDocument();
+  expect(decisions).not.toHaveBeenCalled();
+  fireEvent.click(within(skipList).getByRole("button", { name: /无可卖持仓/ }));
+  await waitFor(() => expect(decisions).toHaveBeenCalledWith(
+    detail.summary.report_id,
+    expect.objectContaining({ category: "planning", workflow_id: "wf-source", entry_id: "entry-open", reason: "无可卖持仓" }),
+    expect.anything(),
+  ));
 
   expect(within(alert).getByText(/不可计算\/异常节点原因（共 9 次）/)).toBeInTheDocument();
   const issueList = within(alert).getByRole("list", { name: "数据异常原因列表" });
@@ -1738,6 +1914,7 @@ it("报告分栏账本四标签页支持统一分页、每页条数切换、页�
     limit_price: "12.00",
     shares: 100,
     estimated_fee: "5.00",
+    impediments: null,
     order: makeStubOrder({ order_id: `ord-${i + 1}` }),
   }));
   const fills: BacktestFillRecord[] = Array.from({ length: 60 }, (_, i) => ({

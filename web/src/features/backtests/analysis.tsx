@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { backtestAttributionQueryOptions } from "@/shared/api/queries";
 import type {
@@ -9,14 +9,16 @@ import type {
   BacktestReportDetail,
   BacktestScopePerformance,
 } from "@/shared/api/resources";
-import { DistributionPanel, OrderStatsPanel } from "@/shared/components/analytics-panels";
-import { SecurityLabel } from "@/shared/components/security-label";
+import { CalendarHeatmapPanel, DistributionPanel, OrderStatsPanel } from "@/shared/components/analytics-panels";
+import { SecurityLabel, securityText } from "@/shared/components/security-label";
 import { pnlToneClass } from "@/shared/lib/backtest-trace";
 import { signedYuan } from "@/shared/lib/decimal";
 import {
   beijingDateTime,
+  beijingTime,
   maxDrawdownPercent,
   roundDecimal,
+  shares,
   signedRatioPercent,
   unsignedRatioPercent,
   yuan,
@@ -39,6 +41,7 @@ import {
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 
 import { BacktestDrawdownChart, BacktestPositionChart, BacktestRollingChart } from "./charts";
+import { LimitDecisions, type DecisionTrace } from "./decisions";
 import type { LedgerFilter } from "./ledgers";
 
 export type AnalysisPeriod = Pick<LedgerFilter, "start_date" | "end_date">;
@@ -215,15 +218,6 @@ function LinkArrow() {
   return <ArrowUpRight aria-hidden className="ml-0.5 inline size-3 align-[-1px]" />;
 }
 
-function pnlCellTone(pnl: string | null | undefined, maxAbs: number): string {
-  const v = Number(pnl);
-  if (pnl == null || !Number.isFinite(v)) return "border border-dashed border-border bg-transparent";
-  if (v === 0) return "bg-muted ring-1 ring-inset ring-border";
-  const level = maxAbs > 0 ? Math.abs(v) / maxAbs : 0;
-  if (v > 0) return level > 0.6 ? "bg-gain/85" : level > 0.25 ? "bg-gain/55" : "bg-gain/30";
-  return level > 0.6 ? "bg-loss/85" : level > 0.25 ? "bg-loss/55" : "bg-loss/30";
-}
-
 function CalendarLegend() {
   const swatch = "size-2.5 rounded-[3px]";
   return (
@@ -240,83 +234,6 @@ function CalendarLegend() {
       </span>
       盈利
     </span>
-  );
-}
-
-/** 交易日历：每月一块，列为周一至周五，格子颜色按当日总盈亏。 */
-function PnlCalendar({
-  data,
-  monthly,
-  selectedDate,
-  onSelectDate,
-}: {
-  data: readonly BacktestEquityPoint[];
-  monthly: readonly BacktestScopePerformance["risk"]["monthly_returns"][number][];
-  selectedDate: string | null;
-  onSelectDate: (date: string) => void;
-}) {
-  const months = useMemo(() => {
-    const map = new Map<string, BacktestEquityPoint[]>();
-    for (const pt of data) {
-      const key = pt.trading_date.slice(0, 7);
-      const list = map.get(key);
-      if (list) list.push(pt);
-      else map.set(key, [pt]);
-    }
-    return [...map.entries()];
-  }, [data]);
-  const monthReturn = new Map(monthly.map((m) => [m.start_date.slice(0, 7), m.return_rate]));
-  const maxAbs = Math.max(0, ...data.map((pt) => Math.abs(Number(pt.daily_pnl) || 0)));
-
-  if (months.length === 0) return <p className={note}>暂无交易日净值记录。</p>;
-
-  return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] gap-x-3 2xl:grid-cols-[repeat(auto-fill,minmax(124px,1fr))] gap-y-3 p-4">
-      {months.map(([month, days]) => {
-        const [y, m] = month.split("-").map(Number);
-        const firstDow = (new Date(Date.UTC(y!, m! - 1, 1)).getUTCDay() + 6) % 7;
-        const ret = monthReturn.get(month);
-        return (
-          <div key={month} className="min-w-0">
-            <div className="mb-1 flex items-baseline justify-between font-mono text-2xs tabular-nums">
-              <span className="font-semibold text-foreground">{month}</span>
-              {ret != null && <span className={pnlToneClass(ret)}>{signedRatioPercent(ret)}</span>}
-            </div>
-            <div className="mb-[3px] grid grid-cols-5 gap-[3px] text-center text-[9px] leading-none text-faint">
-              {["一", "二", "三", "四", "五"].map((w) => (
-                <span key={w}>{w}</span>
-              ))}
-            </div>
-            <div className="grid grid-cols-5 gap-[3px]">
-              {days.map((pt) => {
-                const d = Number(pt.trading_date.slice(8));
-                const idx = firstDow + d - 1;
-                const col = idx % 7;
-                if (col > 4) return null;
-                const label = `${pt.trading_date} · 每日总盈亏 ${signedYuan(pt.daily_pnl)} 元`;
-                const selected = pt.trading_date === selectedDate;
-                return (
-                  <button
-                    key={pt.trading_date}
-                    type="button"
-                    aria-label={label}
-                    aria-pressed={selected}
-                    title={`${label} · 收益 ${signedRatioPercent(pt.daily_return)}`}
-                    onClick={() => onSelectDate(pt.trading_date)}
-                    style={{ gridColumnStart: col + 1, gridRowStart: Math.floor(idx / 7) + 1 }}
-                    className={cn(
-                      "h-4 cursor-pointer rounded-[3px] 2xl:h-5 transition-[filter] hover:brightness-125 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                      pnlCellTone(pt.daily_pnl, maxAbs),
-                      selected && "ring-2 ring-foreground ring-offset-1 ring-offset-card",
-                    )}
-                  />
-                );
-              })}
-            </div>
-          </div>
-        );
-      })}
-    </div>
   );
 }
 
@@ -675,7 +592,9 @@ export function BacktestCalendarView({
                 hint="颜色深浅按当日总盈亏，点击格子查看当日详情，再次点击取消"
               />
               <div className="min-h-0 flex-1 overflow-y-auto">
-                <PnlCalendar
+                <CalendarHeatmapPanel
+                  mode="total"
+                  compact
                   data={scope.equity_curve}
                   monthly={risk.monthly_returns}
                   selectedDate={selectedDate}
@@ -916,6 +835,96 @@ export function BacktestAttributionView({
   );
 }
 
+const tradeTable = cn(
+  "[&_td]:px-1.5 [&_th]:px-1.5 [&_tr>:first-child]:pl-2 [&_tr>:last-child]:pr-2",
+  "max-2xl:[&_td]:px-1 max-2xl:[&_th]:px-1 max-2xl:[&_td]:text-2xs",
+);
+
+function cycleTime(value: string | null) {
+  if (!value) return "持有中";
+  if (!value.includes("T")) return value;
+  const time = beijingTime(value);
+  return (
+    <span title={value.slice(0, 10) + " " + time}>
+      {value.slice(2, 10)} {time.slice(0, 5)}<span className="max-2xl:hidden">{time.slice(5)}</span>
+    </span>
+  );
+}
+
+function TradeBreakdown({ analysis }: { analysis: BacktestScopePerformance["analysis"] }) {
+  const [view, setView] = useState<"distribution" | "closed" | "holding">("distribution");
+  const cycles = analysis.position_cycles;
+  if (view === "distribution" || !cycles) {
+    return (
+      <Card className="flex min-h-0 flex-col overflow-hidden xl:col-span-5">
+        <CardHeader
+          title="平仓分布"
+          aside={cycles && (
+            <Button size="sm" className="h-6" onClick={() => setView(cycles.closed.length ? "closed" : "holding")}>
+              持仓周期
+            </Button>
+          )}
+        />
+        <DistributionPanel distributions={analysis.distributions} batching fill />
+        <p className="flex-none border-t border-border-soft bg-inset/35 px-4 py-2 text-2xs text-muted-foreground">
+          每笔卖出按实际匹配的买入批次拆分，净卖出款按数量分配至分。持有天数按交易日计算，买入当日记 0 天。
+        </p>
+      </Card>
+    );
+  }
+  const pair = (first: ReactNode, second: ReactNode) => (
+    <>
+      <div>{first}</div>
+      <div className="text-muted-foreground">{second}</div>
+    </>
+  );
+  return (
+    <ScrollTableCard
+      key={view}
+      className={cn(tradeTable, "xl:col-span-5 [&_td]:h-11 [&_td]:text-2xs")}
+      title="持仓周期"
+      aside={
+        <div className="flex items-center gap-2">
+          <ToggleGroup<"closed" | "holding">
+            aria-label="持仓周期状态"
+            value={[view]}
+            onValueChange={([next]) => {
+              if (next) setView(next);
+            }}
+          >
+            <ToggleGroupItem value="closed" className="h-6">已结束 {cycles.closed.length}</ToggleGroupItem>
+            <ToggleGroupItem value="holding" className="h-6">持有中 {cycles.holding.length}</ToggleGroupItem>
+          </ToggleGroup>
+          <Button size="sm" className="h-6" onClick={() => setView("distribution")}>平仓分布</Button>
+        </div>
+      }
+      columns={["证券/单元", "开仓/清仓", "持有/余量", "买费/卖费", "分红/送转", "已实现"]}
+      leftColumns={2}
+      data={cycles[view]}
+      empty={view === "closed" ? "暂无已结束的持仓周期" : "期末空仓"}
+      cells={(row) => [
+        pair(
+          <div className="font-mono font-semibold" title={securityText(row.position)}>
+            {row.position.security.market}{row.position.security.code}
+          </div>,
+          <div className="max-w-16 truncate 2xl:max-w-24" title={row.unit_name}>{row.unit_name}</div>,
+        ),
+        pair(cycleTime(row.opened_at), cycleTime(row.closed_at)),
+        pair(
+          `${row.held_days} 日`,
+          <span title={`买入 ${shares(row.bought_shares)} + 送转 ${shares(row.added_shares)} − 卖出 ${shares(row.sold_shares)}`}>
+            {shares(row.remaining_shares)}
+          </span>,
+        ),
+        pair(yuan(row.buy_fees), yuan(row.sell_fees)),
+        pair(yuan(row.dividends), shares(row.added_shares)),
+        pair(money(row.net_pnl), row.return_rate == null ? "—" : percent(row.return_rate)),
+      ]}
+      footerNote="按单元和证券从空仓起算，开仓日记 0 日。已实现净收益含分红，已扣已售份额的双边费用。"
+    />
+  );
+}
+
 export function BacktestTradesView({
   scope,
   selectedDate,
@@ -925,7 +934,7 @@ export function BacktestTradesView({
   selectedDate: string | null;
   onSelectDay: (date: string) => void;
 }) {
-  const { orders, fills, fees, distributions } = scope.analysis;
+  const { orders, fills, fees, position_cycles: cycles } = scope.analysis;
   const { analysis, equity_curve: curve } = scope;
   const stat = "font-mono font-semibold text-foreground tabular-nums";
   return (
@@ -937,20 +946,19 @@ export function BacktestTradesView({
 
         <div className="grid flex-none grid-cols-1 gap-3 xl:grid-cols-12">
           <ScrollTableCard
-            className="xl:col-span-6"
-            dense
+            className={cn(tradeTable, "xl:col-span-6")}
             title="卖出平仓统计"
             columns={["口径", "样本", "胜率", "盈亏比", "利润因子", "均盈亏", "最大盈 / 亏", "连盈 / 亏"]}
-            data={[orders, fills]}
+            data={cycles ? [orders, fills, cycles.stats] : [orders, fills]}
             cells={(row) => [
-              row === orders ? "卖出原单" : "逐笔成交",
+              row === orders ? "卖出原单" : row === fills ? "逐笔成交" : "完整周期",
               row.count,
               unsignedRatioPercent(row.win_rate),
               roundDecimal(row.profit_loss_ratio, 2),
               roundDecimal(row.profit_factor, 2),
               money(row.avg_pnl),
-              <span className="whitespace-nowrap">
-                {money(row.best_pnl)} / {money(row.worst_pnl)}
+              <span className="whitespace-nowrap max-2xl:flex max-2xl:flex-col">
+                {money(row.best_pnl)}<span className="max-2xl:hidden"> / </span>{money(row.worst_pnl)}
               </span>,
               `${row.max_win_streak} / ${row.max_loss_streak}`,
             ]}
@@ -961,11 +969,14 @@ export function BacktestTradesView({
               title="交易费用"
               aside={
                 <span className="font-mono text-2xs text-muted-foreground tabular-nums">
-                  每万元成交费用 {roundDecimal(fees.fee_turnover_bps)} 元 · 费用占毛利 {unsignedRatioPercent(fees.fee_drag_ratio)}
+                  每万元成交费用 {yuan(fees.fee_turnover_bps)} 元 · 费用占毛利 {unsignedRatioPercent(fees.fee_drag_ratio)}
                 </span>
               }
             />
-            <DataTable aria-label="品种费用 · 按有成交原单累计计费（元）" className={dense}>
+            <DataTable
+              aria-label="品种费用 · 按有成交原单累计计费（元）"
+              className={tradeTable}
+            >
               <DataTableHeader>
                 <tr>
                   <DataTableHead>品种</DataTableHead>
@@ -974,7 +985,12 @@ export function BacktestTradesView({
                   <DataTableHead numeric>印花税</DataTableHead>
                   <DataTableHead numeric>过户费</DataTableHead>
                   <DataTableHead numeric>总费用</DataTableHead>
-                  <DataTableHead numeric>最低佣金率</DataTableHead>
+                  <DataTableHead numeric aria-label="每万元费用">
+                    每万元<span className="max-2xl:block">费用</span>
+                  </DataTableHead>
+                  <DataTableHead numeric aria-label="最低佣金触发率">
+                    最低佣金<span className="max-2xl:block">触发率</span>
+                  </DataTableHead>
                 </tr>
               </DataTableHeader>
               <DataTableBody>
@@ -986,6 +1002,7 @@ export function BacktestTradesView({
                     <DataTableCell numeric>{yuan(row.stamp_tax)}</DataTableCell>
                     <DataTableCell numeric>{yuan(row.transfer)}</DataTableCell>
                     <DataTableCell numeric>{yuan(row.fees.total_fees)}</DataTableCell>
+                    <DataTableCell numeric>{yuan(row.fees.fee_turnover_bps)}</DataTableCell>
                     <DataTableCell numeric>{unsignedRatioPercent(row.fees.min_commission_ratio)}</DataTableCell>
                   </DataTableRow>
                 ))}
@@ -997,6 +1014,7 @@ export function BacktestTradesView({
                     <DataTableCell numeric className="text-faint">—</DataTableCell>
                     <DataTableCell numeric className="text-faint">—</DataTableCell>
                     <DataTableCell numeric>{yuan(fees.total_fees)}</DataTableCell>
+                    <DataTableCell numeric>{yuan(fees.fee_turnover_bps)}</DataTableCell>
                     <DataTableCell numeric>{unsignedRatioPercent(fees.min_commission_ratio)}</DataTableCell>
                   </DataTableRow>
                 )}
@@ -1006,13 +1024,7 @@ export function BacktestTradesView({
         </div>
 
         <div className="grid grid-cols-1 gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-12 xl:grid-rows-1">
-          <Card className="flex min-h-0 flex-col overflow-hidden xl:col-span-5">
-            <CardHeader title="平仓分布" />
-            <DistributionPanel distributions={distributions} batching fill />
-            <p className="flex-none border-t border-border-soft bg-inset/35 px-4 py-2 text-2xs text-muted-foreground">
-              每笔卖出按实际匹配的买入批次拆分，净卖出款按数量分配至分。持有天数按交易日计算，买入当日记 0 天。
-            </p>
-          </Card>
+          <TradeBreakdown key={scope.scope_id} analysis={analysis} />
 
           <Card className="flex min-h-[320px] flex-col overflow-hidden xl:col-span-7 xl:min-h-0">
             <CardHeader
@@ -1045,16 +1057,18 @@ export function BacktestTradesView({
 
 export function BacktestCapitalView({
   scope,
+  trace,
   selectedDate,
   onSelectDay,
 }: {
   scope: BacktestScopePerformance;
+  trace: DecisionTrace;
   selectedDate: string | null;
-  onSelectDay: (date: string, tab: "positions" | "fills") => void;
+  onSelectDay: (date: string, tab: "positions" | "fills", side?: "buy" | "sell") => void;
 }) {
-  const { equity_curve: curve } = scope;
-  const [view, setView] = useState<"position" | "cash">("position");
-  const dates = [...curve].reverse();
+  const [view, setView] = useState<"position" | "cash" | "limits">("position");
+  const dates = [...scope.equity_curve].reverse();
+  const unitId = scope.scope_id === "portfolio" ? undefined : scope.scope_id;
   const day = (date: string) => (
     <button
       type="button"
@@ -1066,65 +1080,70 @@ export function BacktestCapitalView({
       <LinkArrow />
     </button>
   );
-
+  const turnover = (date: string, side: "buy" | "sell", amount: string) => (
+    Number(amount) > 0 ? (
+      <button type="button" className={link} onClick={() => onSelectDay(date, "fills", side)}>
+        {yuan(amount)}
+      </button>
+    ) : yuan(amount)
+  );
+  const tabs = (
+    <ToggleGroup
+      value={[view]}
+      onValueChange={([next]) => {
+        if (next === "position" || next === "cash" || next === "limits") setView(next);
+      }}
+      aria-label="仓位与现金切换"
+    >
+      <ToggleGroupItem value="position" className="h-6 px-2.5 text-2xs">仓位与集中度</ToggleGroupItem>
+      <ToggleGroupItem value="cash" className="h-6 px-2.5 text-2xs">每日现金核对</ToggleGroupItem>
+      <ToggleGroupItem value="limits" className="h-6 px-2.5 text-2xs">仓位事件</ToggleGroupItem>
+    </ToggleGroup>
+  );
   return (
     <div className="flex min-h-0 flex-1 flex-col p-3.5 sm:p-4">
-      <ScrollTableCard
-        title={view === "position" ? "每日仓位与集中度" : "每日现金核对"}
-        pageSize={50}
-        aside={
-          <ToggleGroup
-            value={[view]}
-            onValueChange={(vals) => {
-              const next = vals[0] as "position" | "cash" | undefined;
-              if (next) setView(next);
-            }}
-            aria-label="仓位与现金切换"
-          >
-            <ToggleGroupItem value="position" className="h-6 px-2.5 text-2xs">
-              仓位与集中度
-            </ToggleGroupItem>
-            <ToggleGroupItem value="cash" className="h-6 px-2.5 text-2xs">
-              每日现金核对
-            </ToggleGroupItem>
-          </ToggleGroup>
-        }
-        footerNote={
-          view === "position"
-            ? "点击日期查看当日持仓。"
-            : "实际减复算 = 日终现金 −（日初现金 + 卖出 − 买入 + 分红 − 费用），非零说明现金流水与账本不一致。点击日期查看当日成交。"
-        }
-        columns={
-          view === "position"
-            ? ["日期", "持仓只数", "总仓位", "当日上限", "最大单只", "前三只", "不可卖市值", "现金", "总资产"]
-            : ["日期", "日初现金", "卖出", "买入", "分红", "费用", "日终现金", "实际减复算"]
-        }
-        data={dates}
-        cells={
-          view === "position"
-            ? ({ trading_date, exposure, holding_count, cash, total_equity }) => [
-                day(trading_date),
-                holding_count,
-                unsignedRatioPercent(exposure.position_ratio),
-                exposure.position_limit != null ? unsignedRatioPercent(exposure.position_limit) : "未限制",
-                unsignedRatioPercent(exposure.largest_ratio),
-                unsignedRatioPercent(exposure.top_three_ratio),
-                yuan(exposure.restricted_value),
-                yuan(cash),
-                yuan(total_equity),
-              ]
-            : ({ trading_date, cash_flow: flow, fee_amount, cash }) => [
-                day(trading_date),
-                yuan(flow.opening_cash),
-                yuan(flow.sales),
-                yuan(flow.purchases),
-                yuan(flow.dividends),
-                yuan(fee_amount),
-                yuan(cash),
-                money(flow.difference),
-              ]
-        }
-      />
+      {view === "limits" ? (
+        <LimitDecisions trace={trace} unitId={unitId} aside={tabs} />
+      ) : (
+        <ScrollTableCard
+          title={view === "position" ? "每日仓位与集中度" : "每日现金核对"}
+          pageSize={50}
+          dense
+          aside={tabs}
+          footerNote={view === "position"
+            ? "点击日期查看当日持仓。不可卖数量按股票股数和 ETF 份数分别统计。"
+            : "实际减复算 = 日终现金 −（日初现金 + 卖出 − 买入 + 分红 − 费用）。点击日期查看当日成交，点击买卖金额按方向查看。"}
+          columns={view === "position"
+            ? ["日期", "持仓只数", "总仓位", ...(unitId ? ["当日上限"] : []), "最大单只", "前三只", "不可卖股 / 份", "不可卖市值", "现金", "总资产"]
+            : ["日期", "日初现金", "卖出", "买入", "分红", "费用", "日终现金", "实际减复算"]}
+          data={dates}
+          cells={
+            view === "position"
+              ? ({ trading_date, exposure, holding_count, cash, total_equity }) => [
+                  day(trading_date),
+                  holding_count,
+                  unsignedRatioPercent(exposure.position_ratio),
+                  ...(unitId ? [unsignedRatioPercent(exposure.position_limit)] : []),
+                  unsignedRatioPercent(exposure.largest_ratio),
+                  unsignedRatioPercent(exposure.top_three_ratio),
+                  [shares(exposure.restricted_stocks), shares(exposure.restricted_etfs)].join(" / "),
+                  yuan(exposure.restricted_value),
+                  yuan(cash),
+                  yuan(total_equity),
+                ]
+              : ({ trading_date, cash_flow: flow, fee_amount, cash }) => [
+                  day(trading_date),
+                  yuan(flow.opening_cash),
+                  turnover(trading_date, "sell", flow.sales),
+                  turnover(trading_date, "buy", flow.purchases),
+                  yuan(flow.dividends),
+                  yuan(fee_amount),
+                  yuan(cash),
+                  money(flow.difference),
+                ]
+          }
+        />
+      )}
     </div>
   );
 }

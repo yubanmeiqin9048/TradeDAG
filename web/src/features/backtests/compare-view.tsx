@@ -438,6 +438,52 @@ function formatMetricCell(
 type CommonPeriod = NonNullable<BacktestComparisonResponse["common_period"]>;
 type FillDiff = CommonPeriod["fill_diffs"][number];
 
+function executionRate(rate: string | null | undefined, count?: number, total?: number) {
+  if (rate == null) return <span className="text-faint">—</span>;
+  return (
+    <span className="inline-flex items-baseline gap-2">
+      {count != null && <span className="text-2xs text-faint">{count} / {total}</span>}
+      {unsignedRatioPercent(rate)}
+    </span>
+  );
+}
+
+function ExecutionTable<T>({
+  title,
+  aside,
+  columns,
+  rows,
+}: {
+  title: string;
+  aside: string;
+  columns: { id: string; heading: ReactNode; value: T }[];
+  rows: [string, (value: T) => ReactNode][];
+}) {
+  return (
+    <Card aria-label={title} className="overflow-hidden">
+      <CardHeader title={title} aside={aside} className="min-h-9 py-1.5" />
+      <DataTable className="[&_td]:h-7">
+        <DataTableHeader>
+          <tr>
+            <DataTableHead className="sticky left-0 z-10 w-56 bg-card">指标</DataTableHead>
+            {columns.map(({ id, heading }) => <DataTableHead key={id} numeric>{heading}</DataTableHead>)}
+          </tr>
+        </DataTableHeader>
+        <DataTableBody>
+          {rows.map(([label, render]) => (
+            <DataTableRow key={label}>
+              <DataTableCell className="sticky left-0 bg-card font-medium text-foreground">{label}</DataTableCell>
+              {columns.map(({ id, value }) => (
+                <DataTableCell key={id} numeric className="tabular-nums">{render(value) ?? "—"}</DataTableCell>
+              ))}
+            </DataTableRow>
+          ))}
+        </DataTableBody>
+      </DataTable>
+    </Card>
+  );
+}
+
 const FILL_DIFFERENCE_LABELS = {
   presence: "部分对象无成交",
   shares: "成交量",
@@ -467,6 +513,9 @@ function FillDifferences({
   const rows = paginateItems(period.fill_diffs, pagination.page, pagination.pageSize);
   const unitNames = new Map(reports[0]?.locked_config.units.map((u) => [u.unit_id, u.name]));
   const byScope = reports.some((report) => report.scope_id !== "portfolio");
+  const outside = reports.flatMap(({ comparison_id }, index) =>
+    period.outside_periods[comparison_id].map((segment) => ({ ...segment, comparison_id, index })),
+  );
   const excluded = byScope ? [] : reports.flatMap((report) =>
     report.locked_config.units
       .filter((unit) => !period.comparable_unit_ids.includes(unit.unit_id))
@@ -479,6 +528,22 @@ function FillDifferences({
           title="成交差异对比"
           aside={<span className="tabular-nums">共同完整区间 {range}</span>}
         />
+        {outside.length > 0 && (
+          <div className="flex flex-wrap gap-x-5 gap-y-1 border-b border-border-soft bg-inset/45 px-4 py-2 text-2xs text-muted-foreground tabular-nums">
+            <span className="font-medium text-foreground">共同区间外</span>
+            {outside.map(({ comparison_id, index, trading_dates, order_count, fill_count }) => (
+              <span key={comparison_id + trading_dates[0]} className="inline-flex flex-wrap items-center gap-1.5">
+                <i aria-hidden className={cn("size-2 rounded-full", REPORT_SERIES_PALETTE[index]!.dotClass)} />
+                <span className="max-w-48 truncate" title={comparisonName(reports[index]!)}>{labels[index]}</span>
+                <span className="border-l border-border pl-1.5 font-mono" title={trading_dates.join("、")}>
+                  {trading_dates[0]}
+                  {trading_dates.length > 1 && <> ~ {trading_dates.at(-1)}（{trading_dates.length} 日）</>}
+                </span>
+                · 提交 {order_count} 单 · 成交 {fill_count} 笔
+              </span>
+            ))}
+          </div>
+        )}
         {excluded.length > 0 && (
           <p className="border-b border-border-soft px-4 py-2 text-xs text-muted-foreground">
             以下单元在部分报告中缺失，成交不可比。{excluded.join("、")}
@@ -772,8 +837,10 @@ export function BacktestCompareView({
   const resolvedTab: BacktestCompareTab = activeTab === "fills" && !common ? "performance" : activeTab;
 
   const labels = reportLabels(data.reports);
+  const sourceReports = [...new Map(data.reports.map((report) => [report.summary.report_id, report])).values()];
   const compareTabs: { id: BacktestCompareTab; label: string; badge?: ReactNode }[] = [
     { id: "performance", label: "净值与绩效" },
+    { id: "execution", label: "执行质量" },
     {
       id: "config",
       label: "配置差异",
@@ -829,7 +896,7 @@ export function BacktestCompareView({
             </h1>
             <ComparisonPicker
               label={`调整对比（${data.reports.length}）`}
-              reports={[...new Map(data.reports.map(({ summary }) => [summary.report_id, summary])).values()]}
+              reports={sourceReports.map(({ summary }) => summary)}
               initialIds={comparisonIds}
               onCompare={(ids) => setCompareSearch({ ids: ids.join(",") }, false)}
             />
@@ -878,7 +945,7 @@ export function BacktestCompareView({
                 <span className="hidden font-mono text-faint tabular-nums 2xl:inline">{commonRange}</span>
                 <Switch
                   size="sm"
-                  aria-label="按共同完整区间比较净值和绩效"
+                  aria-label={resolvedTab === "execution" ? "按共同完整区间比较原单执行" : "按共同完整区间比较净值和绩效"}
                   checked={useCommonPeriod}
                   onCheckedChange={setUseCommonPeriod}
                 />
@@ -1038,6 +1105,63 @@ export function BacktestCompareView({
                   </div>
                 </Card>
               </section>
+            </>
+          )}
+
+          {resolvedTab === "execution" && (
+            <>
+              <ExecutionTable
+                title="原单执行"
+                aside={active === data ? "各对象原区间" : commonRange}
+                columns={data.reports.map(({ comparison_id }, index) => ({
+                  id: comparison_id,
+                  heading: reportHead(index, "max-w-44 justify-end"),
+                  value: active.execution_by_target[comparison_id],
+                }))}
+                rows={[
+                  ["提交原单数", (stats) => stats.submitted_order_count],
+                  ["全成 / 部成 / 未成", (stats) =>
+                    [stats.fully_filled_count, stats.partial_count, stats.unfilled_count].join(" / ")],
+                  ["原单有成交率", (stats) =>
+                    executionRate(stats.order_fill_rate, stats.any_filled_order_count, stats.submitted_order_count)],
+                  ["数量成交率", (stats) => executionRate(stats.fill_rate)],
+                  ["原单等权完成率", (stats) => executionRate(stats.mean_completion_rate)],
+                ]}
+              />
+              <ExecutionTable
+                title="全报告执行质量"
+                aside="全部单元 · 原区间"
+                columns={sourceReports.map(({ summary, assumptions }) => ({
+                  id: summary.report_id,
+                  heading: (
+                    <span className="inline-flex max-w-44 items-center gap-1.5 text-foreground" title={summary.name}>
+                      {data.reports.map(({ comparison_id, summary: source }, index) =>
+                        source.report_id === summary.report_id && (
+                          <i
+                            key={comparison_id}
+                            aria-hidden
+                            className={cn("size-2 flex-none rounded-full", REPORT_SERIES_PALETTE[index]!.dotClass)}
+                          />
+                        ),
+                      )}
+                      <span className="truncate">{summary.name}</span>
+                    </span>
+                  ),
+                  value: { progress: summary.progress, assumptions, quality: data.report_quality[summary.report_id] },
+                }))}
+                rows={[
+                  ["触发轮次", ({ progress }) => progress.run_count],
+                  ["规划跳过率 · 有跳过轮次 / 总轮次", ({ quality, progress }) =>
+                    executionRate(quality?.planning_skip_rate, quality?.planning_skip_runs, progress.run_count)],
+                  ["实际降级率 · 降级 / 精细原单", ({ quality, assumptions, progress }) =>
+                    executionRate(quality?.fine_degradation_rate, assumptions?.fine_degraded_order_count, progress.order_count)],
+                  ["严格拒单率 · 拒单 / 精细原单", ({ quality, assumptions, progress }) =>
+                    executionRate(quality?.strict_rejection_rate, assumptions?.strict_rejections, progress.order_count)],
+                  ["盘口定价近似次数", ({ assumptions }) => assumptions?.book_pricing_count],
+                  ["静态属性近似次数", ({ assumptions }) => assumptions?.static_facts_count],
+                  ["非时点选股近似次数", ({ assumptions }) => assumptions?.non_pit_sources_count],
+                ]}
+              />
             </>
           )}
 

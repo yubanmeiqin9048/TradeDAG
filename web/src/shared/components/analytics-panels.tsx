@@ -19,8 +19,8 @@ import { cn } from "@/shared/lib/utils";
 
 type DistKind = "return" | "holding" | "session" | "weekday" | "monthly";
 
-function pnlToneClass(value: string | null | undefined): string {
-  if (!value || !isNonZeroDecimal(value)) return "text-muted-foreground";
+function pnlToneClass(value: string | null | undefined, zeroClass = "text-muted-foreground"): string {
+  if (!value || !isNonZeroDecimal(value)) return zeroClass;
   return isPositiveDecimal(value) ? "text-gain-fg" : "text-loss-fg";
 }
 
@@ -240,12 +240,25 @@ function MonthlyBreakdownTable({ rows }: { rows: readonly OverviewMonthlyPnl[] }
 
 type CalendarSeries =
   | { mode: "realized"; data: readonly OverviewDailyPnl[] }
-  | { mode: "total"; data: readonly { trading_date: string; daily_pnl: string | null }[] };
+  | { mode: "total"; data: readonly { trading_date: string; daily_pnl: string | null; daily_return?: string | null }[] };
 
-function heatmapTone(pnl: string | null, maxAbs: number): string {
-  if (pnl == null) return "border-dashed border-border text-faint";
+type CalendarDay = {
+  date: string;
+  pnl: string | null;
+  dailyReturn?: string | null;
+  overview?: OverviewDailyPnl;
+};
+
+function heatmapTone(pnl: string | null, maxAbs: number, compact: boolean): string {
+  if (pnl == null) return "border border-dashed border-border text-faint";
   const value = Number(pnl);
   const strong = Math.abs(value) > maxAbs * 0.6;
+  if (compact) {
+    const medium = Math.abs(value) > maxAbs * 0.25;
+    if (value > 0) return strong ? "bg-gain/85" : medium ? "bg-gain/55" : "bg-gain/30";
+    if (value < 0) return strong ? "bg-loss/85" : medium ? "bg-loss/55" : "bg-loss/30";
+    return "bg-muted ring-1 ring-inset ring-border";
+  }
   if (value > 0) {
     return strong ? "bg-gain/30 text-gain-fg border-gain/40" : "bg-gain/15 text-gain-fg border-gain/25";
   }
@@ -258,18 +271,23 @@ function heatmapTone(pnl: string | null, maxAbs: number): string {
 export function CalendarHeatmapPanel({
   mode,
   data,
+  compact = false,
+  monthly,
   selectedDate,
   onSelectDate,
 }: CalendarSeries & {
+  compact?: boolean;
+  monthly?: readonly { start_date: string; return_rate: string }[];
   selectedDate?: string | null;
   onSelectDate: (tradingDate: string) => void;
 }) {
   const metric = mode === "total" ? "每日总盈亏" : "当日已实现盈亏";
   const { groups, maxAbs, hasMissing } = useMemo(() => {
-    const rows = mode === "total"
-      ? data.map((d) => ({ date: d.trading_date, pnl: d.daily_pnl, overview: null }))
+    const rows: CalendarDay[] = mode === "total"
+      ? data.map((d) => ({ date: d.trading_date, pnl: d.daily_pnl, dailyReturn: d.daily_return }))
       : data.map((d) => ({ date: d.trading_date, pnl: d.realized_pnl, overview: d }));
-    const byMonth = new Map<string, (typeof rows)[number][]>();
+    const byMonth = new Map<string, CalendarDay[]>();
+    const monthReturns = new Map(monthly?.map((m) => [m.start_date.slice(0, 7), m.return_rate]));
     let maxAbs = 0;
     let hasMissing = false;
     for (const row of rows) {
@@ -280,10 +298,17 @@ export function CalendarHeatmapPanel({
       if (row.pnl == null) hasMissing = true;
       else maxAbs = Math.max(maxAbs, Math.abs(Number(row.pnl)));
     }
-    return { groups: [...byMonth.entries()].reverse(), maxAbs, hasMissing };
-  }, [data, mode]);
+    const groups = Array.from(byMonth, ([month, days]) => ({
+      month,
+      days,
+      rate: monthReturns.get(month),
+      firstWeekday: (new Date(`${month}-01T00:00:00Z`).getUTCDay() + 6) % 7,
+    }));
+    return { groups: compact ? groups : groups.reverse(), maxAbs, hasMissing };
+  }, [compact, data, mode, monthly]);
 
   if (!data.length) {
+    if (compact) return <p className="px-4 py-3 text-xs text-muted-foreground">暂无交易日净值记录。</p>;
     return (
       <EmptyState
         compact
@@ -294,6 +319,81 @@ export function CalendarHeatmapPanel({
       />
     );
   }
+
+  function renderDay({ date, pnl, dailyReturn, overview }: CalendarDay, firstWeekday: number) {
+    const offset = firstWeekday + Number(date.slice(8)) - 1;
+    if (compact && offset % 7 > 4) return null;
+    const amount = pnl == null ? "缺失" : signedYuan(pnl);
+    const label = `${date} · ${metric} ${amount}${pnl == null ? "" : " 元"}`;
+    const details = overview
+      ? `${label} · 买 ${overview.buy_count} / 平 ${overview.sell_count} · 费 ${yuan(overview.fees)} 元`
+      : label;
+    const onlyBought = overview && overview.sell_count === 0 && overview.buy_count > 0;
+    const selected = selectedDate === date;
+    const button = (
+      <button
+        key={date}
+        type="button"
+        aria-label={details}
+        aria-pressed={selected}
+        onClick={() => onSelectDate(date)}
+        title={compact ? `${details} · 收益 ${signedRatioPercent(dailyReturn)}` : undefined}
+        style={compact ? { gridColumnStart: offset % 7 + 1, gridRowStart: Math.floor(offset / 7) + 1 } : undefined}
+        className={cn(
+          "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          compact
+            ? "h-4 rounded-[3px] transition-[filter] hover:brightness-125 2xl:h-5"
+            : "flex min-w-[68px] flex-col items-start rounded-md border px-2 py-1 text-left font-mono text-2xs transition-all hover:brightness-95",
+          heatmapTone(pnl, maxAbs, compact),
+          selected && "ring-2 ring-offset-1 ring-offset-card",
+          selected && (compact ? "ring-foreground" : "ring-ring"),
+        )}
+      >
+        {!compact && (
+          <>
+            <span className="text-[10px] opacity-80">{date.slice(5)}</span>
+            <span className="font-semibold tabular-nums">
+              {onlyBought ? `买 ${overview.buy_count} 笔` : amount}
+            </span>
+          </>
+        )}
+      </button>
+    );
+    return compact ? button : <Tip key={date} content={details}>{button}</Tip>;
+  }
+
+  const calendar = (
+    <div
+      className={compact
+        ? "grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] gap-3 p-4 2xl:grid-cols-[repeat(auto-fill,minmax(124px,1fr))]"
+        : "max-h-[176px] space-y-2.5 overflow-y-auto px-4 py-2.5"}
+    >
+      {groups.map(({ month, days, rate, firstWeekday }) => (
+        <div key={month} className={compact ? "min-w-0" : "space-y-1.5"}>
+          <div className={cn(
+            "flex justify-between font-mono text-2xs",
+            compact ? "mb-1 items-baseline tabular-nums" : "items-center",
+          )}>
+            <span className="font-semibold text-foreground">{month}</span>
+            {compact ? (
+              rate != null && <span className={pnlToneClass(rate, "text-foreground")}>{signedRatioPercent(rate)}</span>
+            ) : (
+              <span className="text-faint">{days.length} 个交易日</span>
+            )}
+          </div>
+          {compact && (
+            <div className="mb-[3px] grid grid-cols-5 gap-[3px] text-center text-[9px] leading-none text-faint">
+              {["一", "二", "三", "四", "五"].map((day) => <span key={day}>{day}</span>)}
+            </div>
+          )}
+          <div className={compact ? "grid grid-cols-5 gap-[3px]" : "flex flex-wrap gap-1.5"}>
+            {days.map((day) => renderDay(day, firstWeekday))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+  if (compact) return calendar;
 
   return (
     <div className="flex flex-col">
@@ -317,47 +417,7 @@ export function CalendarHeatmapPanel({
         </div>
       </div>
 
-      <div className="max-h-[176px] space-y-2.5 overflow-y-auto px-4 py-2.5">
-        {groups.map(([month, days]) => (
-          <div key={month} className="space-y-1.5">
-            <div className="flex items-center justify-between text-2xs text-muted-foreground">
-              <span className="font-mono font-semibold text-foreground">{month}</span>
-              <span className="font-mono text-faint">{days.length} 个交易日</span>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {days.map(({ date, pnl, overview }) => {
-                const amount = pnl == null ? "缺失" : signedYuan(pnl);
-                const label = `${date} · ${metric} ${amount}${pnl == null ? "" : " 元"}`;
-                const details = overview
-                  ? `${label} · 买 ${overview.buy_count} / 平 ${overview.sell_count} · 费 ${yuan(overview.fees)} 元`
-                  : label;
-                const onlyBought = overview && overview.sell_count === 0 && overview.buy_count > 0;
-                const isSelected = selectedDate === date;
-                return (
-                  <Tip key={date} content={details}>
-                    <button
-                      type="button"
-                      aria-label={details}
-                      aria-pressed={isSelected}
-                      onClick={() => onSelectDate(date)}
-                      className={cn(
-                        "flex min-w-[68px] cursor-pointer flex-col items-start rounded-md border px-2 py-1 text-left font-mono text-2xs transition-all hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        heatmapTone(pnl, maxAbs),
-                        isSelected && "ring-2 ring-ring ring-offset-1 ring-offset-card",
-                      )}
-                    >
-                      <span className="text-[10px] opacity-80">{date.slice(5)}</span>
-                      <span className="font-semibold tabular-nums">
-                        {onlyBought ? `买 ${overview.buy_count} 笔` : amount}
-                      </span>
-                    </button>
-                  </Tip>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </div>
+      {calendar}
     </div>
   );
 }

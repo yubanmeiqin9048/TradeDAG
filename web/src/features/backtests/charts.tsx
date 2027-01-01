@@ -596,10 +596,9 @@ export function BacktestPositionChart({
           <span>
             持仓 {active.holding_count} 只 · 现金 {yuan(active.cash)} 元
           </span>
-          <span>
-            当日上限{" "}
-            {active.exposure.position_limit != null ? unsignedRatioPercent(active.exposure.position_limit) : "未限制"}
-          </span>
+          {active.exposure.position_limit != null && (
+            <span>当日上限 {unsignedRatioPercent(active.exposure.position_limit)}</span>
+          )}
         </Readout>
       )}
       <div ref={ref} className={cn("px-1", fill && "relative min-h-0 flex-1 p-0")}>

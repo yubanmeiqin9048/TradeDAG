@@ -57,6 +57,26 @@ class SourceResult:
     problem: Problem | None = None
 
 
+@dataclass(frozen=True)
+class HistoricalSourceCoverage:
+    """
+    同一选股来源与外部策略在回测中的读取统计。每次读取只归入一种状态，含缓存命中和挂起后的重试。
+    """
+
+    plugin_id: Annotated[str, Field(description="选股来源插件标识")]
+    strategy_id: Annotated[str, Field(description="外部策略标识")]
+    strategy_name: Annotated[str, Field(description="读取时的策略名称，目录不可用时使用策略标识")]
+    read_count: Annotated[int, Field(ge=1, description="来源节点实际读取次数，含缓存命中、重试和拒绝")]
+    result_count: Annotated[int, Field(ge=0, description="已发布且含候选的完整历史快照次数")]
+    empty_count: Annotated[int, Field(ge=0, description="已发布且明确为空的完整历史快照次数")]
+    pending_count: Annotated[int, Field(ge=0, description="当前虚拟时刻尚未发布完整快照且无读取错误的次数")]
+    missing_count: Annotated[
+        int, Field(ge=0, description="时点策略报告历史缺数（missing_input、history_short 或 not_found）的次数")
+    ]
+    error_count: Annotated[int, Field(ge=0, description="其他读取错误或拒绝次数，含未授权的非时点目录近似")]
+    approximate_count: Annotated[int, Field(ge=0, description="使用非时点目录近似取得完整名单的次数，含过滤后为空")]
+
+
 type PublicationKey = tuple[str, str, str]
 
 
@@ -67,6 +87,7 @@ class Publication:
 
     完成时分配 `snapshot_id` 并记录提供数据的 `plugin_id`；失败保留已有成员，
     `next_read_at` 限制重试频率，`cutoff` 记录尚未结束的来源发布截止时刻。
+    历史时点快照由 `available_at` 决定可见起始时刻。
     """
 
     members: tuple[ObservedMember, ...]
@@ -76,6 +97,7 @@ class Publication:
     problem: Problem | None = None
     cutoff: datetime | None = None
     plugin_id: str = ""
+    available_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -217,6 +239,7 @@ class Sources(Protocol):
 __all__ = [
     "CachedSourceSnapshot",
     "EphemeralPublications",
+    "HistoricalSourceCoverage",
     "MemorySourceResponseStore",
     "ObservedMember",
     "Publication",

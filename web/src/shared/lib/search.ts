@@ -47,7 +47,7 @@ export type BacktestReportTab =
   | "dividends"
   | "trace"
   | "diagnostics";
-export type BacktestCompareTab = "performance" | "config" | "fills";
+export type BacktestCompareTab = "performance" | "execution" | "config" | "fills";
 export type BacktestOrderStatusFilter = "filled" | "remainder_cancelled" | "rejected" | "open" | "not_sent" | "unknown";
 
 export interface BacktestReportSearch {
@@ -120,7 +120,7 @@ export function backtestCompareSearch(query: Query): BacktestCompareSearch {
   return {
     ids: text(query.ids),
     benchmark: text(query.benchmark),
-    tab: choice(query.tab, ["performance", "config", "fills"]),
+    tab: choice(query.tab, ["performance", "execution", "config", "fills"]),
   };
 }
 

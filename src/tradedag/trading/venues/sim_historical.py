@@ -67,6 +67,8 @@ class HistoricalMatchHost(Protocol):
 
     def update_order_waiting_reason(self, order_id: str, reason: str) -> None: ...
 
+    def record_order_impediment(self, order_id: str, reason: str, *, at: datetime, detail: str) -> None: ...
+
     def record_order_fill(self, order_id: str, *, shares: int, price: Decimal, filled_at: datetime) -> None: ...
 
     def fail_order_missing_trades(self, order_id: str, reason: str, *, at: datetime) -> None: ...
@@ -132,6 +134,60 @@ def _round_executable_shares(
     return (raw_take // step) * step
 
 
+def _record_price_impediment(
+    sandbox: HistoricalMatchHost,
+    order: Order,
+    plan: Plan,
+    reason: str,
+    *,
+    at: datetime,
+    source: str,
+    price: Decimal,
+) -> str:
+    side = "买入" if plan.side == "buy" else "卖出"
+    detail = f"{source} {price} 元，{side}限价 {plan.limit_price} 元"
+    sandbox.record_order_impediment(order.order_id, reason, at=at, detail=detail)
+    return f"{reason}，{detail}"
+
+
+def _match_volume(
+    sandbox: HistoricalMatchHost,
+    order: Order,
+    plan: Plan,
+    *,
+    at: datetime,
+    source: str,
+    available: int,
+    remaining: int,
+) -> int:
+    filled = _round_executable_shares(plan.shares, remaining, available, plan.position.security, plan.side)
+    if filled < remaining:
+        sandbox.record_order_impediment(
+            order.order_id,
+            "成交量或步长受限",
+            at=at,
+            detail=f"{source}可用 {available} 股/份，待成 {remaining} 股/份，本次成交 {filled} 股/份",
+        )
+    return filled
+
+
+def _auction_block_reason(
+    plan: Plan, price: Decimal, snapshot: OpenAuctionMatchingSnapshot | CloseAuctionMatchingSnapshot
+) -> str | None:
+    unmatched = snapshot.unmatched_shares if isinstance(snapshot, OpenAuctionMatchingSnapshot) else None
+    if plan.side == "buy":
+        if snapshot.upper_limit is not None and price >= snapshot.upper_limit and (unmatched is None or unmatched > 0):
+            return "涨停封板"
+        if plan.limit_price < price:
+            return "未触价"
+    else:
+        if snapshot.lower_limit is not None and price <= snapshot.lower_limit and (unmatched is None or unmatched < 0):
+            return "跌停封板"
+        if plan.limit_price > price:
+            return "未触价"
+    return None
+
+
 def _resolve_continuous_fill_price(
     *,
     side: Side,
@@ -146,9 +202,9 @@ def _resolve_continuous_fill_price(
     effective_lower = lower_limit if (lower_limit is not None and lower_limit <= bar.high) else None
     if side == "buy":
         if effective_upper is not None and bar.low == bar.high == effective_upper:
-            return None, "一字涨停封板，买单无法成交"
+            return None, "涨停封板"
         if bar.low > limit_price:
-            return None, "分钟最低价高于买入限价，未触价成交"
+            return None, "未触价"
         if bar.open < limit_price:
             slipped = bar.open + _slippage_delta(bar.open, tick, config)
             quantized = (slipped / tick).to_integral_value(rounding=ROUND_CEILING) * tick
@@ -160,13 +216,13 @@ def _resolve_continuous_fill_price(
         if effective_lower is not None:
             fill_price = max(fill_price, effective_lower)
         if fill_price > limit_price:
-            return None, "买入限价低于当日有效成交下限，未成交"
+            return None, "限价超出交易限制"
         return fill_price, None
 
     if effective_lower is not None and bar.low == bar.high == effective_lower:
-        return None, "一字跌停封板，卖单无法成交"
+        return None, "跌停封板"
     if bar.high < limit_price:
-        return None, "分钟最高价低于卖出限价，未触价成交"
+        return None, "未触价"
     if bar.open > limit_price:
         slipped = bar.open - _slippage_delta(bar.open, tick, config)
         quantized = max(tick, (slipped / tick).to_integral_value(rounding=ROUND_FLOOR) * tick)
@@ -178,7 +234,7 @@ def _resolve_continuous_fill_price(
     if effective_upper is not None:
         fill_price = min(fill_price, effective_upper)
     if fill_price < limit_price:
-        return None, "卖出限价高于当日有效成交上限，未成交"
+        return None, "限价超出交易限制"
     return fill_price, None
 
 
@@ -253,50 +309,36 @@ class StandardBacktestMatcher:
                 snap = sandbox.pit_market.open_auction_matching_snapshot(sec, at, deadline)
                 snapshots[sec_key] = snap
 
+            if snap.volume_shares == 0:
+                sandbox.record_order_impediment(order.order_id, "无成交量", at=at, detail="开盘集合竞价成交量为零")
+            elif snap.suspended:
+                sandbox.record_order_impediment(order.order_id, "停牌或无行情", at=at, detail="开盘集合竞价无有效行情")
             if snap.suspended or snap.price is None or snap.price <= Decimal(0):
                 sandbox.update_order_waiting_reason(
                     order.order_id, "开盘集合竞价无有效定盘价或证券停牌，余量转入连续竞价"
                 )
                 continue
             if snap.volume_shares is None or snap.volume_shares <= 0:
-                sandbox.update_order_waiting_reason(order.order_id, "开盘集合竞价成交量为零，余量转入连续竞价")
+                sandbox.update_order_waiting_reason(order.order_id, "开盘集合竞价无有效成交量，余量转入连续竞价")
                 continue
 
             auction_price = snap.price
             auction_volume = snap.volume_shares
 
-            if (
-                plan.side == "buy"
-                and snap.upper_limit is not None
-                and auction_price >= snap.upper_limit
-                and (snap.unmatched_shares is None or snap.unmatched_shares > 0)
-            ):
-                sandbox.update_order_waiting_reason(
-                    order.order_id, "开盘集合竞价涨停封板，买单未成交，余量转入连续竞价"
+            reason = _auction_block_reason(plan, auction_price, snap)
+            if reason is not None:
+                message = _record_price_impediment(
+                    sandbox, order, plan, reason, at=at, source="开盘集合竞价", price=auction_price
                 )
-                continue
-            if (
-                plan.side == "sell"
-                and snap.lower_limit is not None
-                and auction_price <= snap.lower_limit
-                and (snap.unmatched_shares is None or snap.unmatched_shares < 0)
-            ):
-                sandbox.update_order_waiting_reason(
-                    order.order_id, "开盘集合竞价跌停封板，卖单未成交，余量转入连续竞价"
-                )
-                continue
-
-            price_eligible = (
-                plan.limit_price >= auction_price if plan.side == "buy" else plan.limit_price <= auction_price
-            )
-            if not price_eligible:
-                sandbox.update_order_waiting_reason(order.order_id, "委托限价未达开盘集合竞价成交价，余量转入连续竞价")
+                sandbox.update_order_waiting_reason(order.order_id, f"{message}，余量转入连续竞价")
                 continue
 
             cap_key = (plan.position.unit_id, sec_key, plan.side)
             step_cap = _step_capacity(auction_volume, self._config.volume_participation_cap)
             available = max(0, step_cap - consumed[cap_key])
-            fill_shares = _round_executable_shares(plan.shares, remaining, available, sec, plan.side)
+            fill_shares = _match_volume(
+                sandbox, order, plan, at=at, source="开盘集合竞价", available=available, remaining=remaining
+            )
             if fill_shares <= 0:
                 sandbox.update_order_waiting_reason(
                     order.order_id, "受开盘竞价成交量参与比例或最小步长约束未成交，余量转入连续竞价"
@@ -355,6 +397,8 @@ class StandardBacktestMatcher:
                 snapshots[sec_key] = snap
 
             if snap.suspended or snap.bar is None:
+                if snap.suspended:
+                    sandbox.record_order_impediment(order.order_id, "停牌或无行情", at=at_bj, detail="无有效分钟行情")
                 sandbox.update_order_waiting_reason(order.order_id, "证券停牌或缺少当前分钟行情，未成交")
                 continue
 
@@ -366,11 +410,12 @@ class StandardBacktestMatcher:
                     order.order_id, "委托于当前分钟内生效，标准模式顺延至下一完整分钟撮合"
                 )
                 continue
-            if bar.volume_shares is None or not bar.volume_shares.is_finite() or bar.volume_shares <= Decimal(0):
-                sandbox.update_order_waiting_reason(order.order_id, "当前分钟成交量为零，未成交")
+            if bar.volume_shares is None or not bar.volume_shares.is_finite() or bar.volume_shares < 0:
+                sandbox.update_order_waiting_reason(order.order_id, "当前分钟缺少有效成交量，未成交")
                 continue
             market_volume = int(bar.volume_shares)
-            if market_volume <= 0:
+            if market_volume == 0:
+                sandbox.record_order_impediment(order.order_id, "无成交量", at=at_bj, detail="当前分钟成交量为零")
                 sandbox.update_order_waiting_reason(order.order_id, "当前分钟成交量为零，未成交")
                 continue
 
@@ -386,14 +431,25 @@ class StandardBacktestMatcher:
             )
             if fill_price is None:
                 if block_reason is not None:
-                    sandbox.update_order_waiting_reason(order.order_id, block_reason)
+                    message = _record_price_impediment(
+                        sandbox,
+                        order,
+                        plan,
+                        block_reason,
+                        at=at_bj,
+                        source="分钟最低价" if plan.side == "buy" else "分钟最高价",
+                        price=bar.low if plan.side == "buy" else bar.high,
+                    )
+                    sandbox.update_order_waiting_reason(order.order_id, message)
                 continue
 
             cap_key = (plan.position.unit_id, sec_key, plan.side)
             step_cap = _step_capacity(market_volume, self._config.volume_participation_cap)
             prior = self._first_minute_consumed[cap_key] if at_bj == self._first_minute_at else 0
             available = max(0, step_cap - consumed[cap_key] - prior)
-            fill_shares = _round_executable_shares(plan.shares, remaining, available, sec, plan.side)
+            fill_shares = _match_volume(
+                sandbox, order, plan, at=at_bj, source="当前分钟", available=available, remaining=remaining
+            )
             if fill_shares <= 0:
                 sandbox.update_order_waiting_reason(
                     order.order_id, "受单步成交量参与比例或最小成交步长约束，等待后续流动性"
@@ -447,26 +503,30 @@ class StandardBacktestMatcher:
                 or snap.volume_shares is None
                 or snap.volume_shares <= 0
             ):
+                if snap.volume_shares == 0:
+                    sandbox.record_order_impediment(order.order_id, "无成交量", at=at, detail="收盘集合竞价成交量为零")
+                elif snap.suspended:
+                    sandbox.record_order_impediment(
+                        order.order_id, "停牌或无行情", at=at, detail="收盘集合竞价无有效行情"
+                    )
                 continue
 
             auction_price = snap.price
             auction_volume = snap.volume_shares
 
-            if plan.side == "buy" and snap.upper_limit is not None and auction_price >= snap.upper_limit:
-                continue
-            if plan.side == "sell" and snap.lower_limit is not None and auction_price <= snap.lower_limit:
-                continue
-
-            price_eligible = (
-                plan.limit_price >= auction_price if plan.side == "buy" else plan.limit_price <= auction_price
-            )
-            if not price_eligible:
+            reason = _auction_block_reason(plan, auction_price, snap)
+            if reason is not None:
+                _record_price_impediment(
+                    sandbox, order, plan, reason, at=at, source="收盘集合竞价", price=auction_price
+                )
                 continue
 
             cap_key = (plan.position.unit_id, sec_key, plan.side)
             step_cap = _step_capacity(auction_volume, self._config.volume_participation_cap)
             available = max(0, step_cap - consumed[cap_key])
-            fill_shares = _round_executable_shares(plan.shares, remaining, available, sec, plan.side)
+            fill_shares = _match_volume(
+                sandbox, order, plan, at=at, source="收盘集合竞价", available=available, remaining=remaining
+            )
             if fill_shares <= 0:
                 continue
 
@@ -562,11 +622,9 @@ def _resolve_tick_fill_price(
 
     if side == "buy":
         if effective_upper is not None and tick_price >= effective_upper:
-            if mode == "open_auction":
-                return None, "开盘集合竞价涨停封板，买单未成交"
-            return None, "涨停封板未开板，买单无法成交"
+            return None, "涨停封板"
         if tick_price > limit_price:
-            return None, "分笔成交价高于买入限价，未触价成交"
+            return None, "未触价"
         delta = _slippage_delta(tick_price, tick_unit, config) if apply_slippage else Decimal(0)
         slipped = tick_price + delta
         quantized = (slipped / tick_unit).to_integral_value(rounding=ROUND_CEILING) * tick_unit
@@ -576,15 +634,13 @@ def _resolve_tick_fill_price(
         if effective_lower is not None:
             fill_price = max(fill_price, effective_lower)
         if fill_price > limit_price:
-            return None, "买入限价低于当日有效成交下限，未成交"
+            return None, "限价超出交易限制"
         return fill_price, None
 
     if effective_lower is not None and tick_price <= effective_lower:
-        if mode == "open_auction":
-            return None, "开盘集合竞价跌停封板，卖单未成交"
-        return None, "跌停封板未开板，卖单无法成交"
+        return None, "跌停封板"
     if tick_price < limit_price:
-        return None, "分笔成交价低于卖出限价，未触价成交"
+        return None, "未触价"
     delta = _slippage_delta(tick_price, tick_unit, config) if apply_slippage else Decimal(0)
     slipped = tick_price - delta
     quantized = max(tick_unit, (slipped / tick_unit).to_integral_value(rounding=ROUND_FLOOR) * tick_unit)
@@ -594,7 +650,7 @@ def _resolve_tick_fill_price(
     if effective_upper is not None:
         fill_price = min(fill_price, effective_upper)
     if fill_price < limit_price:
-        return None, "卖出限价高于当日有效成交上限，未成交"
+        return None, "限价超出交易限制"
     return fill_price, None
 
 
@@ -769,8 +825,11 @@ class FineBacktestMatcher:
                     msg = "证券停牌或缺少当前分钟行情，未成交"
                 else:
                     msg = None
-                if msg is not None:
-                    for _plan, order in sec_orders:
+                for _plan, order in sec_orders:
+                    sandbox.record_order_impediment(
+                        order.order_id, "停牌或无行情", at=at_bj, detail="当日无有效交易记录"
+                    )
+                    if msg is not None:
                         sandbox.update_order_waiting_reason(order.order_id, msg)
                 continue
 
@@ -819,15 +878,6 @@ class FineBacktestMatcher:
             else:
                 ticks = book.closing_ticks
 
-            if not ticks:
-                if mode == "open_auction":
-                    for _plan, order in sec_orders:
-                        sandbox.update_order_waiting_reason(order.order_id, "开盘集合竞价无成交，余量转入连续竞价")
-                elif mode == "continuous":
-                    for _plan, order in sec_orders:
-                        sandbox.update_order_waiting_reason(order.order_id, "当前分钟无历史分笔成交，未成交")
-                continue
-
             self._match_ticks_for_security(
                 sandbox=sandbox,
                 at_bj=at_bj,
@@ -863,6 +913,7 @@ class FineBacktestMatcher:
                 break
             consumed_on_tick: Counter[tuple[str, tuple[str, str], Side]] = Counter()
             step_cap = _step_capacity(tick_entry.tick.shares, self._config.volume_participation_cap)
+            tick_at = tick_entry.effective_timestamp_bj if mode == "continuous" else at_bj
 
             for plan, order in sec_orders:
                 oid = order.order_id
@@ -890,12 +941,22 @@ class FineBacktestMatcher:
                 )
                 if fill_price is None:
                     if block_reason is not None:
-                        last_reason_by_order[oid] = block_reason
+                        last_reason_by_order[oid] = _record_price_impediment(
+                            sandbox,
+                            order,
+                            plan,
+                            block_reason,
+                            at=tick_at,
+                            source="分笔成交价",
+                            price=tick_entry.tick.price,
+                        )
                     continue
 
                 cap_key = (plan.position.unit_id, sec_key, plan.side)
                 available = max(0, step_cap - consumed_on_tick[cap_key])
-                fill_shares = _round_executable_shares(plan.shares, rem, available, sec, plan.side)
+                fill_shares = _match_volume(
+                    sandbox, order, plan, at=tick_at, source="当前分笔", available=available, remaining=rem
+                )
                 if fill_shares <= 0:
                     last_reason_by_order[oid] = "受分笔成交量参与比例或最小成交步长约束，等待后续流动性"
                     continue
@@ -903,12 +964,11 @@ class FineBacktestMatcher:
                 consumed_on_tick[cap_key] += fill_shares
                 remaining_by_order[oid] = rem - fill_shares
                 filled_in_step.add(oid)
-                filled_at = tick_entry.effective_timestamp_bj if mode == "continuous" else at_bj
                 sandbox.record_order_fill(
                     oid,
                     shares=fill_shares,
                     price=fill_price,
-                    filled_at=filled_at,
+                    filled_at=tick_at,
                 )
 
         if mode != "close_auction":
@@ -921,8 +981,13 @@ class FineBacktestMatcher:
                     if mode == "open_auction":
                         reason = f"{reason}，余量转入连续竞价"
                     sandbox.update_order_waiting_reason(oid, reason)
-                elif mode == "continuous" and oid not in saw_causal_tick:
-                    sandbox.update_order_waiting_reason(oid, "当前分钟无历史分笔成交，未成交")
+                elif oid not in saw_causal_tick:
+                    if mode == "open_auction":
+                        reason = "开盘集合竞价无成交，余量转入连续竞价"
+                    else:
+                        reason = "本次检查区间内无委托生效后的分笔成交"
+                    sandbox.record_order_impediment(oid, "无分笔成交", at=at_bj, detail=reason)
+                    sandbox.update_order_waiting_reason(oid, reason)
 
 
 def build_backtest_matcher(config: BacktestMatchingConfig) -> HistoricalTickMatcher:

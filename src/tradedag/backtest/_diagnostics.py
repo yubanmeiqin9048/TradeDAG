@@ -56,6 +56,19 @@ class _Group:
 _ISSUE_STATUSES = _FAILURE_STATUSES | {"blocked", "partial", "interrupted"}
 
 
+def skip_reason(reason: str) -> str:
+    """统一统计和检索规划跳过时的原因文本。"""
+    return reason.strip() or "未知跳过原因"
+
+
+def top_skip_reasons(counts: Counter[str]) -> tuple[BacktestDiagnosticCount, ...]:
+    """全报告和入口按跳过意图数降序展示相同上限的原因列表。"""
+    return tuple(
+        BacktestDiagnosticCount(reason=reason, count=count)
+        for reason, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:_GROUP_LIMIT]
+    )
+
+
 def issue_node_count(results: tuple[NodeResult, ...]) -> int:
     """统计执行失败、不可计算、受上游阻断、部分跳过或带问题的节点数。"""
     return sum(1 for r in results if r.status in _ISSUE_STATUSES or r.skipped_total or r.problem is not None)

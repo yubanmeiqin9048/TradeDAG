@@ -17,6 +17,7 @@ import { Card } from "@/shared/ui/card";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
 import { PaginationBar, usePagination } from "@/shared/ui/pagination";
+import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Skeleton } from "@/shared/ui/skeleton";
 import {
@@ -81,6 +82,39 @@ const ORDER_STATUS_ITEMS: Record<string, string> = {
   not_sent: "未发送",
   open: "挂单中",
 };
+
+function OrderImpediments({ record }: { record: BacktestOrderRecord }) {
+  const remaining = record.shares - record.order.filled_shares;
+  if (!record.impediments) {
+    return <span className="text-faint">{remaining > 0 ? "缺乏证据" : "—"}</span>;
+  }
+  const { first, last, count } = record.impediments;
+  const events = count === 1 ? { "首次 / 末次": first } : { 首次: first, 末次: last };
+  return (
+    <Popover>
+      <PopoverTrigger className="inline-flex cursor-pointer items-center gap-1 text-primary hover:underline">
+        {last.reason} ×{count}
+        <ChevronDown aria-hidden className="size-3" />
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-80 space-y-2 p-3 text-xs">
+        <div className="flex justify-between gap-2 font-medium">
+          <span>撮合受阻 {count} 次</span>
+          <span className="text-muted-foreground">未成交 {shares(remaining)} 股/份</span>
+        </div>
+        {Object.entries(events).map(([label, event]) => (
+          <div key={label} className="space-y-1 border-t border-border-soft pt-2">
+            <div className="flex items-baseline gap-2">
+              <span className="text-muted-foreground">{label}</span>
+              <span className="font-mono tabular-nums">{beijingTime(event.at)}</span>
+              <span>{event.reason}</span>
+            </div>
+            <p className="break-words text-2xs text-muted-foreground">{event.detail}</p>
+          </div>
+        ))}
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 export function BacktestLedgersCard({
   detail,
@@ -412,6 +446,7 @@ export function BacktestLedgersCard({
                         费用（元）
                       </DataTableHead>
                       <DataTableHead className="px-4">状态</DataTableHead>
+                      <DataTableHead className="px-3">撮合受阻</DataTableHead>
                     </tr>
                   </DataTableHeader>
                   <DataTableBody>
@@ -472,6 +507,9 @@ export function BacktestLedgersCard({
                             >
                               {statusLabel}
                             </Badge>
+                          </td>
+                          <td className="px-3 py-2 text-xs whitespace-nowrap">
+                            <OrderImpediments record={rec} />
                           </td>
                         </DataTableRow>
                       );

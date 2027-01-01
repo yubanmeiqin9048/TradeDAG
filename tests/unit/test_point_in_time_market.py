@@ -1334,6 +1334,8 @@ def test_point_in_time_sources_with_real_sources_router_gates_non_pit_and_isolat
         observed: tuple[ObservedMember, ...],
     ) -> SourceObservation:
         assert deadline > real_clock.now()
+        if strategy_id == "future_only":
+            return SourceObservation("complete", (stock_future,), received_at=as_of, available_at=as_of)
         return SourceObservation("complete", (STOCK_SH, stock_future, ETF_SH), received_at=as_of, available_at=as_of)
 
     pit_reader = _MemorySourcesCapability(
@@ -1344,7 +1346,10 @@ def test_point_in_time_sources_with_real_sources_router_gates_non_pit_and_isolat
         pit_handler,
     )
     dir_reader = _MemorySourcesCapability(
-        (SourceStrategy("all_a_shares", "全部A股目录", point_in_time=False),),
+        (
+            SourceStrategy("all_a_shares", "全部A股目录", point_in_time=False),
+            SourceStrategy("future_only", "未来上市目录", point_in_time=False),
+        ),
         dir_handler,
     )
 
@@ -1400,6 +1405,12 @@ def test_point_in_time_sources_with_real_sources_router_gates_non_pit_and_isolat
         assert "未开启非时点选股目录近似" in rej.value.problem.message
         assert len(dir_reader.calls) == 0
         assert not usage_off.non_pit_sources_used
+        blocked, empty, ready = pit_sources_off.coverage()
+        assert (blocked.plugin_id, blocked.strategy_id) == ("src_dir", "all_a_shares")
+        assert blocked.read_count == blocked.error_count == 1
+        assert empty.strategy_id == "empty_closed" and empty.read_count == empty.empty_count == 1
+        assert ready.strategy_id == "half_past_ten" and ready.strategy_name == "十点半策略"
+        assert (ready.read_count, ready.pending_count, ready.result_count) == (3, 2, 1)
 
         usage_on = ApproximationUsageTracker()
         pit_sources_on = PointInTimeSources(
@@ -1414,10 +1425,77 @@ def test_point_in_time_sources_with_real_sources_router_gates_non_pit_and_isolat
         assert stock_future not in r_dir.members
         assert usage_on.non_pit_sources_used
         assert usage_on.snapshot().unknown_listing_count == 1
+        for _ in range(2):
+            filtered = pit_sources_on.candidates("src_dir", "future_only", D3, t_1030 + timedelta(minutes=1))
+            assert filtered.status == "complete" and filtered.members == ()
+        assert len(dir_reader.calls) == 2
+        assert usage_on.snapshot().non_pit_sources_count == 3
+        directory, future = pit_sources_on.coverage()
+        assert directory.read_count == directory.approximate_count == 1
+        assert future.read_count == future.approximate_count == 2
+        assert future.empty_count == future.missing_count == 0
     finally:
         router.close()
         mkt_svc.close()
         mkt_store.close()
+
+
+def test_source_coverage_separates_failed_observations_from_pending_and_rejections() -> None:
+    real_clock = _MutableClock(datetime(2026, 12, 26, 16, 0, tzinfo=BEIJING))
+    start = datetime.combine(D3, time(9, 30), BEIJING)
+    cache = MagicMock(spec=HistoricalMarketCache)
+    cache.market.clock = real_clock
+    market = PointInTimeMarketData(cache, as_of=start)
+    catalog = (SourceStrategy("daily", "每日精选"), SourceStrategy("unused", "未执行"))
+
+    def missing(*_args: object) -> SourceObservation:
+        return SourceObservation("failed", problem=Problem("missing_input", "缺少该日快照"))
+
+    def failures(
+        strategy_id: str, trading_date: date, as_of: datetime, deadline: datetime, observed: tuple[ObservedMember, ...]
+    ) -> SourceObservation:
+        if as_of == start:
+            return SourceObservation("failed", problem=Problem("read_failed", "网络失败"))
+        if as_of == start + timedelta(minutes=1):
+            return SourceObservation("complete", ())
+        if as_of == start + timedelta(minutes=2):
+            return SourceObservation("failed", problem=Problem("not_found", "该日快照不存在"))
+        if as_of == start + timedelta(minutes=3):
+            raise Rejected(Problem("history_short", "历史范围不足"))
+        raise Rejected(Problem("timeout", "来源超时"))
+
+    first = _MemorySourcesCapability(catalog, missing)
+    second = _MemorySourcesCapability(catalog, failures)
+    backend = MultiSourceService(
+        real_clock,
+        (SourcePluginEntry("a", "来源甲", reader=first), SourcePluginEntry("b", "来源乙", reader=second)),
+    )
+    sources = PointInTimeSources(backend, market)
+    deadline = start + timedelta(minutes=5)
+    try:
+        assert sources.strategies() and sources.coverage() == ()
+        for _ in range(2):
+            result = sources.candidates("a", "daily", D3, deadline)
+            assert result.status == "pending" and result.problem is not None
+            assert result.problem.code == "missing_input"
+        assert len(first.calls) == 1
+        for minute, code in enumerate(("read_failed", "invalid", "not_found")):
+            market.set_as_of(start + timedelta(minutes=minute))
+            result = sources.candidates("b", "daily", D3, deadline)
+            assert result.status == "pending" and result.problem is not None and result.problem.code == code
+        for minute, code in enumerate(("history_short", "timeout"), start=3):
+            market.set_as_of(start + timedelta(minutes=minute))
+            with pytest.raises(Rejected) as rejected:
+                sources.candidates("b", "daily", D3, deadline)
+            assert rejected.value.problem.code == code
+
+        a, b = sources.coverage()
+        assert a.strategy_id == b.strategy_id == "daily"
+        assert (a.plugin_id, a.read_count, a.missing_count, a.error_count) == ("a", 2, 2, 0)
+        assert (b.plugin_id, b.read_count, b.missing_count, b.error_count) == ("b", 5, 2, 3)
+        assert a.empty_count == a.pending_count == b.empty_count == b.pending_count == 0
+    finally:
+        backend.close()
 
 
 def _build_workflow_eval_harness(pit_market: PointInTimeMarketData, virtual_clock: _MutableClock):

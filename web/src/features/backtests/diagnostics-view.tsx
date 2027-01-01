@@ -3,7 +3,6 @@ import { useState } from "react";
 
 import type {
   BacktestAssumptionsSummary,
-  BacktestReportDetail,
   BacktestScopePerformance,
 } from "@/shared/api/resources";
 import { ExecutionFunnelPanel } from "@/shared/components/analytics-panels";
@@ -24,8 +23,11 @@ import { STATIC_FACTS_LABEL } from "@/shared/lib/backtest-trace";
 import { formatPrice, shares, unsignedRatioPercent, yuan } from "@/shared/lib/format";
 import { cn } from "@/shared/lib/utils";
 
+import { PlanningSkips, type DecisionTrace } from "./decisions";
 import { DataIssueList, type IssueTarget } from "./diagnostics";
+import { ExecutionBreakdown } from "./execution-breakdown";
 import { UNSETTLED_STATUS_LABEL } from "./helpers";
+import { SourceCoverage } from "./source-coverage";
 
 const dense = "max-2xl:[&_td]:h-8 max-2xl:[&_td]:px-2 max-2xl:[&_th]:px-2";
 
@@ -100,9 +102,11 @@ export function summarizeDiagnostics(
 export function BacktestHealthStrip({
   assumptions,
   onOpenDiagnostics,
+  unitSelected,
 }: {
   assumptions: BacktestAssumptionsSummary;
   onOpenDiagnostics: () => void;
+  unitSelected: boolean;
 }) {
   const counts = summarizeDiagnostics(assumptions);
   const { approximations: approx } = assumptions;
@@ -132,6 +136,7 @@ export function BacktestHealthStrip({
           className={cn("size-3.5 flex-none", counts.hasCritical ? "text-fail-fg" : "text-warn-fg")}
         />
         <span className="font-semibold text-foreground">
+          {unitSelected && "全报告 · "}
           {counts.hasCritical ? "本次回测存在数据异常" : "本次回测启用了近似口径或存在降级"}
         </span>
         {counts.dataIssueRoots > 0 && (
@@ -182,12 +187,24 @@ function coverage(value: number, total: number) {
   return total ? `${value} / ${total}（${unsignedRatioPercent(String(value / total))}）` : "—";
 }
 
+function PrecisionDays({ days }: { days: string[] }) {
+  if (days.length <= 12) return <span className="font-mono tabular-nums">{days.join("、")}</span>;
+  return (
+    <details className="mt-1">
+      <summary className="cursor-pointer text-primary">查看全部 {days.length} 日</summary>
+      <span className="font-mono tabular-nums">{days.join("、")}</span>
+    </details>
+  );
+}
+
 function DiagnosticsColumn({
   assumptions,
+  trace,
   onTrace,
   className,
 }: {
   assumptions: BacktestAssumptionsSummary;
+  trace?: DecisionTrace;
   onTrace?: (target: IssueTarget) => void;
   className?: string;
 }) {
@@ -248,31 +265,7 @@ function DiagnosticsColumn({
           </p>
         ) : (
           <div role="alert" className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5 text-xs">
-            {hasPlanningSkips && (
-              <div className="space-y-1.5">
-                <div className="font-medium text-warn-fg">
-                  规划跳过原因（共 {planningSkipCount} 次）
-                </div>
-                {planningSkipReasons.length > 0 && (
-                  <ul
-                    aria-label="规划跳过原因列表"
-                    className="divide-y divide-border-soft/75 rounded-lg border border-warn-border/60 bg-inset/35 px-3 text-2xs text-body"
-                  >
-                    {planningSkipReasons.map((item) => (
-                      <li
-                        key={item.reason}
-                        className="flex items-baseline justify-between gap-3 py-1.5"
-                      >
-                        <span className="min-w-0 break-words">{item.reason}</span>
-                        <span className="shrink-0 font-mono text-warn-fg tabular-nums">
-                          ×{item.count}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
+            {hasPlanningSkips && <PlanningSkips assumptions={assumptions} trace={trace} />}
 
             {issues && issues.root_count > 0 && (
               <DataIssueList issues={issues} onTrace={onTrace} expanded />
@@ -346,6 +339,8 @@ function DiagnosticsColumn({
             )}
           </div>
 
+          <SourceCoverage assumptions={assumptions} />
+
           {(assumptions.unknown_listing_count ?? 0) > 0 && (
             <p className="text-2xs text-warn-fg">
               近似目录保留了 {assumptions.unknown_listing_count} 只上市日期未知的证券
@@ -387,12 +382,7 @@ function DiagnosticsColumn({
                 <span className="font-medium text-warn-fg">
                   远期 240 点历史分时包络（{assumptions.tick_series_days.length} 个交易日）：
                 </span>
-                <span className="font-mono tabular-nums">
-                  {assumptions.tick_series_days.slice(0, 12).join("、")}
-                  {assumptions.tick_series_days.length > 12
-                    ? ` 等共 ${assumptions.tick_series_days.length} 日`
-                    : ""}
-                </span>
+                <PrecisionDays days={assumptions.tick_series_days} />
               </li>
             )}
 
@@ -401,12 +391,7 @@ function DiagnosticsColumn({
                 <span className="font-medium text-warn-fg">
                   分钟级分笔序号插值（{minutePrecisionTradeDays.length} 个交易日）：
                 </span>
-                <span className="font-mono tabular-nums">
-                  {minutePrecisionTradeDays.slice(0, 12).join("、")}
-                  {minutePrecisionTradeDays.length > 12
-                    ? ` 等共 ${minutePrecisionTradeDays.length} 日`
-                    : ""}
-                </span>
+                <PrecisionDays days={minutePrecisionTradeDays} />
               </li>
             )}
 
@@ -422,7 +407,7 @@ function DiagnosticsColumn({
                       const secName = w.security.name?.trim() ? ` ${w.security.name.trim()}` : "";
                       const statusLabel = UNSETTLED_STATUS_LABEL[w.status];
                       const valPrice = formatPrice(w.last_valuation_price, w.security);
-                      return `${secCode}${secName}（${statusLabel}，${shares(w.shares)} 股/份 @ ${valPrice} 元，冻结市值 ${yuan(w.market_value)} 元：${w.reason}）`;
+                      return `${secCode}${secName}（${statusLabel}，${shares(w.shares)} 股/份 @ ${valPrice} 元，最近有效收盘日 ${w.last_price_date ?? "未知"}，冻结市值 ${yuan(w.market_value)} 元：${w.reason}）`;
                     })
                     .join("；")}
                 </span>
@@ -456,20 +441,22 @@ function DiagnosticsColumn({
 
 /** 异常与执行：将异常记录、近似口径与执行统计合并到宽屏一屏视图中。 */
 export function BacktestDiagnosticsView({
-  detail,
+  trace,
   scope,
   onTrace,
 }: {
-  detail: BacktestReportDetail;
+  trace: DecisionTrace;
   scope: BacktestScopePerformance | null;
   onTrace?: (target: IssueTarget) => void;
 }) {
+  const { detail } = trace;
   const assumptions = detail.assumptions;
   const fine = detail.locked_config.matching.matching_mode === "fine";
+  const unitSelected = scope && scope.scope_id !== "portfolio";
   const days = detail.summary.trading_days_count;
   const entries = assumptions?.entry_activity ?? [];
   const orders = detail.ledger_totals.orders;
-  const [rightTab, setRightTab] = useState<"nodes" | "entries">("nodes");
+  const [rightTab, setRightTab] = useState<"nodes" | "entries" | "quality">("nodes");
 
   const nodesData = scope?.analysis.nodes ?? [];
   const nodePage = usePagination({
@@ -488,7 +475,12 @@ export function BacktestDiagnosticsView({
       <div className="flex flex-col gap-3 p-3.5 sm:p-4 xl:h-full xl:min-h-[580px]">
         {assumptions && (
           <Card className="flex-none overflow-hidden">
-            <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 [&>*]:border-border-soft [&>*:nth-child(n+3)]:border-t sm:[&>*:nth-child(3)]:border-t-0 sm:[&>*:nth-child(n+4)]:border-t lg:[&>*:nth-child(n+4)]:border-t-0 [&>*:not(:first-child)]:border-l">
+            {unitSelected && (
+              <div className="border-b border-border-soft bg-inset/35 px-3.5 py-1.5 text-2xs text-muted-foreground">
+                全报告 · 数据质量、近似与降级统计覆盖全部单元
+              </div>
+            )}
+            <dl aria-label="全报告数据质量" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 [&>*]:border-border-soft [&>*:nth-child(n+3)]:border-t sm:[&>*:nth-child(3)]:border-t-0 sm:[&>*:nth-child(n+4)]:border-t lg:[&>*:nth-child(n+4)]:border-t-0 [&>*:not(:first-child)]:border-l">
               {[
                 [
                   "保留逐股明细 / 总轮次",
@@ -524,6 +516,7 @@ export function BacktestDiagnosticsView({
           {assumptions ? (
             <DiagnosticsColumn
               assumptions={assumptions}
+              trace={trace}
               onTrace={onTrace}
             />
           ) : (
@@ -543,12 +536,12 @@ export function BacktestDiagnosticsView({
 
             <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
               <CardHeader
-                title={rightTab === "nodes" ? "主交易节点执行" : "全报告 · 触发入口"}
+                title={{ nodes: "主交易节点执行", entries: "全报告 · 触发入口", quality: "成交质量" }[rightTab]}
                 aside={
                   <ToggleGroup
                     value={[rightTab]}
                     onValueChange={(vals) => {
-                      const next = vals[0] as "nodes" | "entries" | undefined;
+                      const next = vals[0] as "nodes" | "entries" | "quality" | undefined;
                       if (next) setRightTab(next);
                     }}
                     aria-label="执行明细表切换"
@@ -559,11 +552,18 @@ export function BacktestDiagnosticsView({
                     <ToggleGroupItem value="entries" className="h-6 px-2.5 text-2xs">
                       触发入口 ({entries.length})
                     </ToggleGroupItem>
+                    {scope && (
+                      <ToggleGroupItem value="quality" className="h-6 px-2.5 text-2xs">
+                        成交质量
+                      </ToggleGroupItem>
+                    )}
                   </ToggleGroup>
                 }
               />
-              <div className="min-h-0 flex-1 overflow-auto">
-                {rightTab === "nodes" ? (
+              <div className={cn("min-h-0 flex-1 overflow-auto", rightTab === "quality" && "flex flex-col")}>
+                {rightTab === "quality" && scope ? (
+                  <ExecutionBreakdown scope={scope} />
+                ) : rightTab === "nodes" ? (
                   nodesData.length === 0 ? (
                     <p className="px-4 py-4 text-xs text-muted-foreground">暂无主交易节点执行记录</p>
                   ) : (

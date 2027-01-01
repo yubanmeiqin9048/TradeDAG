@@ -10,11 +10,12 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, with_config
-from tradedag_sdk.types import Problem, Security, Side
+from tradedag_sdk.types import PositionKey, Problem, Security, Side
 
 from tradedag.backtest.risk import BacktestRisk
 from tradedag.formula.models import FormulaSnapshot
 from tradedag.kernel.types import HistoricalApproximations
+from tradedag.sources.models import HistoricalSourceCoverage
 from tradedag.trading.models import (
     BacktestFineFallback,
     BacktestMatchingConfig,
@@ -259,8 +260,32 @@ class BacktestEntryActivity:
     timeouts: Annotated[int, Field(description="超时轮数")]
     plans: Annotated[int, Field(description="生成的计划数")]
     skips: Annotated[int, Field(description="规划跳过意图数")]
+    skip_runs: Annotated[int, Field(ge=0, description="有规划跳过的轮数，同一轮跳过多条意图只计一次")]
     submitted: Annotated[int, Field(description="已提交原单数")]
     detail_runs: Annotated[int, Field(description="保留逐股明细的轮数")]
+    skip_reasons: Annotated[tuple[BacktestDiagnosticCount, ...], Field(description="该入口规划跳过原因前 20 名")]
+
+
+type BacktestDecisionCategory = Literal["planning", "limits", "changes", "blocked"]
+type BacktestDecisionKind = Literal["skip", "blocked", "today", "persistent", "reset"]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestDecision:
+    """
+    一次规划跳过或生效仓位调整。单日上限到期时关联前一交易日的来源轮次。
+    """
+
+    trading_date: Annotated[date, Field(description="事件生效的交易日")]
+    kind: Annotated[BacktestDecisionKind, Field(description="一般跳过、仓位拦截、当日调整、长期调整或到期恢复")]
+    unit_id: Annotated[str, Field(description="目标交易单元标识")]
+    source: Annotated[BacktestRoundSummary, Field(description="产生裁决的轮次摘要")]
+    node_id: Annotated[str, Field(description="产生裁决的节点标识")]
+    reason: Annotated[str, Field(description="规划跳过原因或仓位变动说明")]
+    security: Annotated[Security | None, Field(description="被跳过的目标证券，仓位调整为空")]
+    previous_limit: Annotated[Decimal | None, Field(description="变更前的生效仓位上限，规划跳过为空")]
+    applied_limit: Annotated[Decimal | None, Field(description="变更后的生效仓位上限，规划跳过为空")]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -271,6 +296,9 @@ class BacktestAssumptionsSummary:
     """
 
     approximations: Annotated[HistoricalApproximations, Field(description="本次运行锁定的历史近似开关配置")]
+    source_coverage: Annotated[
+        tuple[HistoricalSourceCoverage, ...], Field(description="按插件与策略汇总的来源节点读取次数，含重试与缓存命中")
+    ]
     used_approximations: Annotated[
         tuple[ApproximationKey, ...],
         Field(description="运行期间实际触发过的历史近似标识列表"),
@@ -374,6 +402,9 @@ class BacktestExposure:
     top_three_ratio: Annotated[Decimal | None, Field(description="前三大证券合计市值占总资产比例")]
     restricted_value: Annotated[Decimal, Field(description="收盘时尚不可卖的持仓市值（元）")]
     position_limit: Annotated[Decimal | None, Field(description="该单元当日收盘时生效的总仓位上限，组合为空")]
+    base_position_limit: Annotated[Decimal | None, Field(description="单元当日收盘时的持久基准仓位上限，组合为空")]
+    restricted_stocks: Annotated[int, Field(ge=0, description="日终不可卖股票股数")]
+    restricted_etfs: Annotated[int, Field(ge=0, description="日终不可卖 ETF 份数")]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -943,6 +974,65 @@ class BacktestSubmissionPeriod:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
+class BacktestPositionCycle:
+    """
+    单元内一只证券从空仓买入至清仓或回测期末的连续持仓，加仓和部分卖出均延续原周期。
+    """
+
+    position: Annotated[PositionKey, Field(description="周期所属的回测单元和证券")]
+    unit_name: Annotated[str, Field(description="回测单元名称")]
+    opened_at: Annotated[datetime | date, Field(description="首次买入成交时刻，缺少时刻时取成交日")]
+    closed_at: Annotated[datetime | date | None, Field(description="清仓成交时刻，缺少时刻时取成交日，持有中为空")]
+    held_days: Annotated[int, Field(ge=0, description="从开仓次日至清仓日或期末的交易日数")]
+    bought_shares: Annotated[int, Field(description="累计买入数量，不含送转")]
+    added_shares: Annotated[int, Field(description="实际入账的送转数量")]
+    sold_shares: Annotated[int, Field(description="累计卖出数量，含卖出的送转份额")]
+    remaining_shares: Annotated[int, Field(ge=0, description="周期剩余数量，已清仓为零")]
+    buy_fees: Annotated[Decimal, Field(description="全部买入成交费用（元）")]
+    sell_fees: Annotated[Decimal, Field(description="全部卖出成交费用（元）")]
+    dividends: Annotated[Decimal, Field(description="已入账现金分红（元）")]
+    net_pnl: Annotated[Decimal, Field(description="卖出已实现净盈亏加现金分红，持有中仅计已实现部分（元）")]
+    return_rate: Annotated[Decimal | None, Field(description="已结束周期净收益占累计含费买入成本的比例，持有中为空")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestSecurityExecution:
+    """
+    按市场和证券代码合并所选视角下的同一证券原单。
+    """
+
+    security: Annotated[Security, Field(description="委托证券")]
+    execution: Annotated[ExecutionStats, Field(description="该证券的原单成交统计")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestPositionCycles:
+    """
+    持仓周期明细与按实际清仓顺序统计的完整周期绩效。
+    """
+
+    stats: Annotated[TradeStats, Field(description="仅统计已结束周期，净收益含现金分红")]
+    closed: Annotated[tuple[BacktestPositionCycle, ...], Field(description="已结束周期，按清仓入账顺序倒序排列")]
+    holding: Annotated[tuple[BacktestPositionCycle, ...], Field(description="持有中周期，按开仓入账顺序倒序排列")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestImpedimentGroup:
+    """
+    每张最终有未成交余量的原单只计入末次阻因，缺乏证据的原单单列。
+    """
+
+    reason: Annotated[str | None, Field(description="末次撮合阻因，缺乏有效证据时为空")]
+    order_count: Annotated[int, Field(ge=1, description="有未成交余量的原单数，含部分成交")]
+    partial_count: Annotated[int, Field(ge=0, description="其中部分成交的原单数")]
+    unfilled_shares: Annotated[int, Field(ge=1, description="原委托数量减去累计成交数量之和（股或份）")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
 class BacktestTradingAnalysis:
     """
     单元或组合的原单与成交表现、费用、交易分布和日终仓位摘要。
@@ -950,9 +1040,19 @@ class BacktestTradingAnalysis:
 
     orders: Annotated[TradeStats, Field(description="卖出原单绩效")]
     fills: Annotated[TradeStats, Field(description="逐笔卖出成交绩效")]
+    position_cycles: Annotated[BacktestPositionCycles | None, Field(description="从空仓起步的持仓周期，承接前期时为空")]
     distributions: Annotated[OverviewDistributions, Field(description="收益率、持有交易日、买入时段和星期分布")]
     fees: Annotated[FeeStats, Field(description="成交费用与最低佣金影响")]
     execution: Annotated[ExecutionStats, Field(description="所有已提交原单的成交统计")]
+    execution_by_security: Annotated[
+        tuple[BacktestSecurityExecution, ...], Field(description="按证券汇总的原单成交统计")
+    ]
+    execution_by_asset: Annotated[
+        dict[Literal["stock", "etf"], ExecutionStats], Field(description="按普通股票和场内 ETF 汇总的原单成交统计")
+    ]
+    impediments: Annotated[
+        tuple[BacktestImpedimentGroup, ...], Field(description="按最终有未成交余量的原单数降序排列的末次阻因")
+    ]
     asset_fees: Annotated[tuple[BacktestAssetFees, ...], Field(description="普通股票与场内 ETF 的费用明细")]
     sessions: Annotated[tuple[BacktestSubmissionPeriod, ...], Field(description="按原单提交时段统计的执行结果")]
     nodes: Annotated[tuple[BacktestOrderGroup, ...], Field(description="按工作流、主交易节点和方向分组的执行统计")]
@@ -1059,6 +1159,30 @@ class BacktestDailyPosition:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
+class BacktestMatchImpediment:
+    """
+    撮合遇阻或明确拒单时的时点证据。
+    """
+
+    at: Annotated[datetime, Field(description="受阻的虚拟时刻，连续竞价分笔采用该笔的有效时刻")]
+    reason: Annotated[str, Field(description="用于归类的阻因")]
+    detail: Annotated[str, Field(description="本次撮合依据或明确拒单说明")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestOrderImpediments:
+    """
+    原单存续期间仅保留首次和末次受阻证据，后续成交或撤单均保留记录。
+    """
+
+    first: Annotated[BacktestMatchImpediment, Field(description="首次有效阻因")]
+    last: Annotated[BacktestMatchImpediment, Field(description="末次有效阻因")]
+    count: Annotated[int, Field(ge=1, description="累计受阻次数，同一检查点内多笔分笔分别计次")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
 class BacktestOrderRecord:
     """
     回测账本中的委托明细视图：合并计划归属、委托限价数量与最终成交/撤单终态。
@@ -1081,6 +1205,10 @@ class BacktestOrderRecord:
     shares: Annotated[int, Field(ge=1, description="委托股数或份数")]
     estimated_fee: Annotated[Decimal, Field(ge=0, description="规划阶段预估费用（元）")]
     order: Annotated[Order, Field(description="完整原单状态（含已成数量、已成金额、实计费用与终结状态）")]
+    impediments: Annotated[
+        BacktestOrderImpediments | None,
+        Field(description="撮合受阻记录，缺乏有效证据时为空"),
+    ]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -1205,10 +1333,8 @@ class BacktestRoundSummary:
         BacktestTraceDetailState,
         Field(description="逐股明细保留状态：available 已保留逐股节点明细，summary_only 仅保留摘要与各出口计数"),
     ]
+    issue_node_count: Annotated[int, Field(ge=0, description="本轮执行失败、不可计算、受上游阻断或有成员跳过的节点数")]
     problem: Annotated[Problem | None, Field(description="轮次失败或部分受阻时的主原因")] = None
-    issue_node_count: Annotated[
-        int, Field(ge=0, description="本轮执行失败、不可计算、受上游阻断或有成员跳过的节点数")
-    ] = 0
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -1379,6 +1505,31 @@ class BacktestFillDiff:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
+class BacktestReportQuality:
+    """
+    来源报告全区间的规划与精细撮合质量。无适用原单或轮次时相应比例为空。
+    """
+
+    planning_skip_runs: Annotated[int, Field(ge=0, description="有规划跳过的触发轮数")]
+    planning_skip_rate: Annotated[Decimal | None, Field(description="有规划跳过的轮数除以全报告触发轮数")]
+    fine_degradation_rate: Annotated[Decimal | None, Field(description="降级原单数除以全报告精细模式原单数")]
+    strict_rejection_rate: Annotated[Decimal | None, Field(description="缺分笔严格拒单数除以全报告精细模式原单数")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestOutsidePeriod:
+    """
+    对比对象在共同完整区间之前或之后的交易日与交易笔数，含尚未收盘的末日。
+    """
+
+    trading_dates: Annotated[tuple[date, ...], Field(description="该段交易日升序列表，含无成交日")]
+    order_count: Annotated[int, Field(ge=0, description="该段提交的原单数")]
+    fill_count: Annotated[int, Field(ge=0, description="该段实际成交笔数，含各次部分成交")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
 class BacktestCommonPeriod:
     """
     按各报告都已收盘的共同交易日重算各视角绩效。期初承接前次收盘权益与持仓，报告首日采用初始本金。
@@ -1390,6 +1541,13 @@ class BacktestCommonPeriod:
         Field(description="共同完整交易日升序序列，各视角与基准均以区间期初为 1，回撤从期初重算"),
     ]
     metric_rows: Annotated[tuple[BacktestMetricComparisonRow, ...], Field(description="共同区间各视角绩效对比行")]
+    execution_by_target: Annotated[
+        dict[str, ExecutionStats], Field(description="按 comparison_id 映射的共同区间原单统计")
+    ]
+    outside_periods: Annotated[
+        dict[str, tuple[BacktestOutsidePeriod, ...]],
+        Field(description="按 comparison_id 映射的所选视角区间外交易，前后分段，独立于共同区间成交差异"),
+    ]
     comparable_unit_ids: Annotated[
         tuple[str, ...], Field(description="纯组合对比时所有报告均有的单元标识，含单元对比时为空")
     ]
@@ -1419,6 +1577,12 @@ class BacktestComparisonResponse:
         tuple[BacktestMetricComparisonRow, ...],
         Field(description="核心收益、回撤、夏普、胜率盈亏比、换手率与分项费用并排对比行"),
     ]
+    execution_by_target: Annotated[
+        dict[str, ExecutionStats], Field(description="按 comparison_id 映射的原区间原单统计")
+    ]
+    report_quality: Annotated[
+        dict[str, BacktestReportQuality], Field(description="按 report_id 汇总全报告执行质量，缺少假设摘要时无该项")
+    ]
     common_period: Annotated[
         BacktestCommonPeriod | None,
         Field(description="共同完整区间的各视角绩效与成交差异，缺少共同完整交易日时为空"),
@@ -1441,6 +1605,9 @@ __all__ = [
     "BacktestDailyPosition",
     "BacktestDailySnapshot",
     "BacktestDataIssues",
+    "BacktestDecision",
+    "BacktestDecisionCategory",
+    "BacktestDecisionKind",
     "BacktestDeleteResult",
     "BacktestDiagnosticCount",
     "BacktestDividendRecord",
@@ -1452,24 +1619,32 @@ __all__ = [
     "BacktestFillRecord",
     "BacktestFineFallback",
     "BacktestHoldingSummary",
+    "BacktestImpedimentGroup",
     "BacktestIssueGroup",
     "BacktestIssueImpact",
     "BacktestIssueSample",
     "BacktestLedgerTotals",
     "BacktestLotMatch",
     "BacktestManualEntryPreview",
+    "BacktestMatchImpediment",
     "BacktestMatchingConfig",
     "BacktestMatchingMode",
     "BacktestMetricComparisonRow",
     "BacktestMetrics",
     "BacktestOrderGroup",
+    "BacktestOrderImpediments",
     "BacktestOrderRecord",
+    "BacktestOutsidePeriod",
+    "BacktestPositionCycle",
+    "BacktestPositionCycles",
     "BacktestReportDetail",
     "BacktestReportOrigin",
+    "BacktestReportQuality",
     "BacktestReportSummary",
     "BacktestRoundSummary",
     "BacktestRunDetail",
     "BacktestScopePerformance",
+    "BacktestSecurityExecution",
     "BacktestSlippageMode",
     "BacktestSubmissionPeriod",
     "BacktestTaskProgress",

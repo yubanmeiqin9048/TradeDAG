@@ -15,6 +15,7 @@ export const scopeAnalysis = {
   analysis: {
     orders: stats,
     fills: { ...stats },
+    position_cycles: { stats: { ...stats }, closed: [], holding: [] },
     fees: { total_fees: "0.00", total_turnover: "0.00" },
     execution: {
       submitted_order_count: 0,
@@ -31,6 +32,9 @@ export const scopeAnalysis = {
       monthly_pnl: [],
     },
     asset_fees: [],
+    execution_by_security: [],
+    execution_by_asset: {},
+    impediments: [],
     sessions: [],
     nodes: [],
     average_position: null,
@@ -61,6 +65,9 @@ export const dailyAnalysis = {
     largest_ratio: "0",
     top_three_ratio: "0",
     restricted_value: "0",
+    restricted_stocks: 0,
+    restricted_etfs: 0,
+    base_position_limit: null,
     position_limit: null,
   },
 } satisfies Pick<BacktestScopePerformance["equity_curve"][number], "cash_flow" | "exposure">;

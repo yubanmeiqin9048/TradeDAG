@@ -15,10 +15,21 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal, cast
 from uuid import uuid4
 
-from tradedag_sdk.types import BEIJING, Clock, PositionKey, Problem, Rejected, Security, Side, Subject, price_tick
+from tradedag_sdk.types import (
+    BEIJING,
+    Clock,
+    PositionKey,
+    Problem,
+    Rejected,
+    Security,
+    Side,
+    Subject,
+    is_etf_security,
+    price_tick,
+)
 
 from tradedag.advice import AdviceResult, AdviceRouter, AdviceService, EphemeralAdviceProgress
-from tradedag.backtest._diagnostics import DataIssueCollector
+from tradedag.backtest._diagnostics import DataIssueCollector, skip_reason, top_skip_reasons
 from tradedag.backtest.clock import (
     CLOSE_AUCTION_TIME,
     OPEN_AUCTION_TIME,
@@ -40,13 +51,14 @@ from tradedag.backtest.models import (
     BacktestAssumptionsSummary,
     BacktestDailyPosition,
     BacktestDailySnapshot,
-    BacktestDiagnosticCount,
     BacktestDividendRecord,
     BacktestExposure,
     BacktestFillRecord,
     BacktestHoldingSummary,
     BacktestLotMatch,
+    BacktestMatchImpediment,
     BacktestMatchingConfig,
+    BacktestOrderImpediments,
     BacktestOrderRecord,
     BacktestUnitConfig,
     BacktestUnitOverride,
@@ -166,11 +178,22 @@ _RATE_QUANT = Decimal("0.0001")
 _DEFAULT_MAX_CHAIN_DEPTH = 12
 
 
-def _exposure(positions: Sequence[BacktestDailyPosition], equity: Decimal, limit: Decimal | None) -> BacktestExposure:
+def _exposure(
+    positions: Sequence[BacktestDailyPosition],
+    equity: Decimal,
+    limit: Decimal | None,
+    base_limit: Decimal | None,
+) -> BacktestExposure:
     values = ranked_values((position.security, position.market_value) for position in positions)
-    restricted = sum(
-        (fill_amount_in_yuan(p.valuation_price, p.shares - p.sellable_shares) for p in positions), Decimal(0)
-    )
+    restricted = Decimal(0)
+    stocks = etfs = 0
+    for position in positions:
+        quantity = position.shares - position.sellable_shares
+        restricted += fill_amount_in_yuan(position.valuation_price, quantity)
+        if is_etf_security(position.security):
+            etfs += quantity
+        else:
+            stocks += quantity
 
     def weight(value: Decimal) -> Decimal | None:
         return (value / equity).quantize(_NAV_QUANT, rounding=ROUND_HALF_UP) if equity > 0 else None
@@ -181,6 +204,9 @@ def _exposure(positions: Sequence[BacktestDailyPosition], equity: Decimal, limit
         top_three_ratio=weight(sum(values[:3], Decimal(0))),
         restricted_value=restricted,
         position_limit=limit,
+        base_position_limit=base_limit,
+        restricted_stocks=stocks,
+        restricted_etfs=etfs,
     )
 
 
@@ -891,6 +917,9 @@ class _HistoricalMatchHostAdapter:
     def update_order_waiting_reason(self, order_id: str, reason: str) -> None:
         self._runner.update_order_waiting_reason(order_id, reason)
 
+    def record_order_impediment(self, order_id: str, reason: str, *, at: datetime, detail: str) -> None:
+        self._runner.record_order_impediment(order_id, reason, at=at, detail=detail)
+
     def record_order_fill(self, order_id: str, *, shares: int, price: Decimal, filled_at: datetime) -> None:
         self._runner.record_order_fill(order_id, shares=shares, price=price, filled_at=filled_at)
 
@@ -1029,6 +1058,7 @@ class BacktestRunner:
         self._workflows_by_id: dict[str, LockedWorkflowSpec] = {w.workflow_id: w for w in prepared.workflows}
         self._condition_history: BacktestConditionHistory = {}
         self._pending_cancel_after_auction: set[str] = set()
+        self._order_impediments: dict[str, BacktestOrderImpediments] = {}
         self._booked_fills_by_order: dict[str, list[BookedFill]] = defaultdict(list)
         self._fills_by_id: dict[str, BacktestFillRecord] = {}
         self._fill_records: list[BacktestFillRecord] = []
@@ -1086,6 +1116,18 @@ class BacktestRunner:
             return
         with self._uow.write() as tx:
             self._planning_store.save_order(tx, replace(order, waiting_reason=reason))
+
+    def record_order_impediment(self, order_id: str, reason: str, *, at: datetime, detail: str) -> None:
+        """
+        每次实际撮合受阻均计次，顺延待撤或等待文案未变化时也保留证据。
+        """
+        previous = self._order_impediments.get(order_id)
+        event = BacktestMatchImpediment(at, reason, detail)
+        self._order_impediments[order_id] = BacktestOrderImpediments(
+            first=previous.first if previous else event,
+            last=event,
+            count=previous.count + 1 if previous else 1,
+        )
 
     def record_order_fill(self, order_id: str, *, shares: int, price: Decimal, filled_at: datetime) -> None:
         """
@@ -1255,6 +1297,7 @@ class BacktestRunner:
 
         self._pending_cancel_after_auction.discard(order_id)
         self._strict_rejections += 1
+        self.record_order_impediment(order_id, "拒单", at=at, detail=reason)
         next_cancel_state = "rejected" if order.cancel_state == "requested" else order.cancel_state
         self.ledger.release_remainder(order_id)
         with self._uow.write() as tx:
@@ -2399,7 +2442,10 @@ class BacktestRunner:
                     daily_return=daily_ret,
                     holding_count=len(u_positions),
                     exposure=_exposure(
-                        self._daily_positions[unit_start:], equity, u_view.effective_position_limit_pct(trading_date)
+                        self._daily_positions[unit_start:],
+                        equity,
+                        u_view.effective_position_limit_pct(trading_date),
+                        u_view.config.base_position_limit_pct,
                     ),
                     order_count=day_ord,
                     fill_count=day_fill,
@@ -2441,7 +2487,7 @@ class BacktestRunner:
                 daily_pnl=port_pnl,
                 daily_return=port_ret,
                 holding_count=len({pos.position.security for pos in all_positions}),
-                exposure=_exposure(self._daily_positions[day_start:], port_equity, None),
+                exposure=_exposure(self._daily_positions[day_start:], port_equity, None, None),
                 order_count=port_orders,
                 fill_count=port_fills,
                 turnover_amount=port_turnover.quantize(CENT, rounding=ROUND_HALF_UP),
@@ -2479,6 +2525,7 @@ class BacktestRunner:
                     shares=plan.shares,
                     estimated_fee=plan.estimated_fee,
                     order=order,
+                    impediments=self._order_impediments.get(oid),
                 )
             )
         return tuple(records)
@@ -2513,33 +2560,27 @@ class BacktestRunner:
             )
             if entry.order_ids
         )
-        planning_skip_counter: Counter[str] = Counter()
-        planning_skip_count = 0
-        for trace in self._rounds:
-            for tskip in trace.trace_skips:
-                planning_skip_count += 1
-                planning_skip_counter[tskip.reason.strip() or "未知跳过原因"] += 1
-
-        planning_skip_reasons = tuple(
-            BacktestDiagnosticCount(reason=reason, count=count)
-            for reason, count in sorted(planning_skip_counter.items(), key=lambda item: (-item[1], item[0]))[:20]
+        planning_skip_counter = Counter(
+            skip_reason(skip.reason) for trace in self._rounds for skip in trace.trace_skips
         )
+        report_days = set(self.prepared.trading_days)
         assumptions = BacktestAssumptionsSummary(
             approximations=self.prepared.approximations,
             used_approximations=tuple(used),
             book_pricing_count=snap.book_pricing_count,
             static_facts_count=snap.static_facts_count,
             non_pit_sources_count=snap.non_pit_sources_count,
+            source_coverage=self.pit_sources.coverage(),
             unknown_listing_count=snap.unknown_listing_count,
             coalesced_triggers=self.prepared.schedule_plan.coalesced_triggers,
-            tick_series_days=snap.tick_series_days,
+            tick_series_days=tuple(day for day in snap.tick_series_days if day in report_days),
             minute_precision_trade_days=tuple(sorted(self._minute_precision_trade_days)),
             strict_rejections=self._strict_rejections,
             fine_degraded_order_count=sum(item.order_count for item in degradations),
             fine_degradations=degradations,
             unsettled_holdings=all_warnings,
-            planning_skip_count=planning_skip_count,
-            planning_skip_reasons=planning_skip_reasons,
+            planning_skip_count=planning_skip_counter.total(),
+            planning_skip_reasons=top_skip_reasons(planning_skip_counter),
             incomputable_node_count=self._data_issues.node_count,
             data_issue_reasons=self._data_issues.reasons(),
             data_issues=self._data_issues.snapshot(),

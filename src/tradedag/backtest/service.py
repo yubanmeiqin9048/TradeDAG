@@ -5,12 +5,13 @@
 from __future__ import annotations
 
 import copy
-from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
+from itertools import pairwise
 from pathlib import Path
 from threading import Event, Lock
 from typing import Literal
@@ -19,7 +20,7 @@ from uuid import uuid4
 from tradedag_sdk.types import BEIJING, Clock, Problem, Rejected, Security, Side, Subject
 
 from tradedag.advice import AdviceRouter, AdviceService
-from tradedag.backtest._diagnostics import issue_node_count
+from tradedag.backtest._diagnostics import issue_node_count, skip_reason, top_skip_reasons
 from tradedag.backtest._sql import (
     BacktestReportSortKey,
     BacktestStore,
@@ -45,6 +46,8 @@ from tradedag.backtest.models import (
     BacktestConfigPreview,
     BacktestDailyPosition,
     BacktestDailySnapshot,
+    BacktestDecision,
+    BacktestDecisionCategory,
     BacktestDeleteResult,
     BacktestDividendRecord,
     BacktestEntryActivity,
@@ -98,6 +101,7 @@ from tradedag.platform.logging import logger
 from tradedag.sources.models import Sources
 from tradedag.trading.ledger.service import WorkbenchLedger
 from tradedag.trading.models import DEFAULT_SIMULATION_FEE, BookedFill, FeeRule, OrderTermination
+from tradedag.trading.planning.planner import POSITION_LIMIT_SKIP_REASONS
 from tradedag.trading.venues.sim_historical import HistoricalTickMatcher
 from tradedag.watchlist.service import WatchlistService
 from tradedag.workflow.environments.live import pin_providers
@@ -127,6 +131,61 @@ class _RunningTaskHandle:
     report_id: str
     cancel_event: Event
     future: Future[None] | None = None
+
+
+def _report_decisions(
+    rounds: Sequence[StoredRoundBundle],
+    daily: Mapping[str, Sequence[BacktestDailySnapshot]],
+) -> Iterator[BacktestDecision]:
+    today_limits: dict[tuple[str, date], BacktestDecision] = {}
+    for bundle in rounds:
+        source, payload = bundle.summary, bundle.payload
+        for result in payload.node_results:
+            for action in result.position_limit_actions:
+                if action.outcome != "applied":
+                    continue
+                decision = BacktestDecision(
+                    trading_date=source.trading_date,
+                    kind=action.duration,
+                    unit_id=action.unit_id,
+                    source=source,
+                    node_id=result.node_id,
+                    reason="仅下调" if action.operation == "lower_only" else "设为目标值",
+                    security=None,
+                    previous_limit=action.previous_effective_pct,
+                    applied_limit=action.applied_effective_pct,
+                )
+                if action.duration == "today":
+                    today_limits[action.unit_id, source.trading_date] = decision
+                yield decision
+        for skip, (unit_id, security) in zip(payload.skips, payload.skip_targets, strict=True):
+            reason = skip_reason(skip.reason)
+            yield BacktestDecision(
+                trading_date=source.trading_date,
+                kind="blocked" if reason in POSITION_LIMIT_SKIP_REASONS else "skip",
+                unit_id=unit_id,
+                source=source,
+                node_id=skip.node_id,
+                reason=reason,
+                security=security,
+                previous_limit=None,
+                applied_limit=None,
+            )
+
+    # 使用当日实际收盘基准，覆盖同日又调整了长期上限的情况。恢复发生在下一交易日盘前。
+    for uid, snapshots in daily.items():
+        for previous, current in pairwise(snapshots):
+            origin = today_limits.get((uid, previous.trading_date))
+            closing = previous.exposure
+            if origin and closing.position_limit != closing.base_position_limit:
+                yield replace(
+                    origin,
+                    trading_date=current.trading_date,
+                    kind="reset",
+                    reason="当日上限到期，盘前恢复基准",
+                    previous_limit=closing.position_limit,
+                    applied_limit=closing.base_position_limit,
+                )
 
 
 class BacktestService:
@@ -743,6 +802,7 @@ class BacktestService:
 
         wf_names = {w.workflow_id: w.workflow_name for w in locked_config.workflows}
         by_entry: defaultdict[tuple[str, str], list[BacktestRoundSummary]] = defaultdict(list)
+        entry_skips: defaultdict[tuple[str, str], Counter[str]] = defaultdict(Counter)
         round_bundles: list[StoredRoundBundle] = []
         for trace in artifact.rounds:
             s = trace.summary
@@ -774,6 +834,7 @@ class BacktestService:
                 issue_node_count=issue_node_count(trace.node_results),
             )
             by_entry[s.workflow_id, s.entry_id].append(round_summary)
+            entry_skips[s.workflow_id, s.entry_id].update(skip_reason(skip.reason) for skip in trace.trace_skips)
             payload = StoredRoundPayload(
                 run=trace.run,
                 trigger_kind=s.trigger_kind,
@@ -803,6 +864,8 @@ class BacktestService:
                 timeouts=sum(row.status == "timed_out" for row in rows),
                 plans=sum(row.plan_count for row in rows),
                 skips=sum(row.skip_count for row in rows),
+                skip_reasons=top_skip_reasons(entry_skips[workflow_id, entry_id]),
+                skip_runs=sum(row.skip_count > 0 for row in rows),
                 submitted=sum(row.submitted_order_count for row in rows),
                 detail_runs=sum(row.trace_detail_state == "available" for row in rows),
             )
@@ -854,6 +917,7 @@ class BacktestService:
             cancels=cancels,
             dividends=dividends,
             rounds=round_bundles,
+            decisions=_report_decisions(round_bundles, daily_by_scope),
             terminal_holdings_by_unit=terminal_holdings_by_unit,
             unsettled_holdings_by_unit=unsettled_by_unit,
             promotion_receipt_key=promotion_receipt_key,
@@ -1408,6 +1472,34 @@ class BacktestService:
             end_date=end_date,
             symbol=symbol,
             order=order,
+            offset=offset,
+            limit=limit,
+            refreshed_at=self._clock.now(),
+        )
+
+    def list_decisions(
+        self,
+        report_id: str,
+        *,
+        category: BacktestDecisionCategory,
+        reason: str | None = None,
+        workflow_id: str | None = None,
+        entry_id: str | None = None,
+        unit_id: str | None = None,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> Page[BacktestDecision]:
+        """
+        分页查询指定回测报告的规划跳过和仓位调整记录。
+        """
+        self._require_summary(report_id)
+        return self._store.query_decisions(
+            report_id,
+            category=category,
+            reason=reason,
+            workflow_id=workflow_id,
+            entry_id=entry_id,
+            unit_id=unit_id,
             offset=offset,
             limit=limit,
             refreshed_at=self._clock.now(),

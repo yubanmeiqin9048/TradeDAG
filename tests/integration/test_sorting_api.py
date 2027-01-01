@@ -577,6 +577,7 @@ def test_backtest_sorting_and_nulls_last_http(tmp_path: Path) -> None:
                     100,
                     Decimal(5),
                     dummy_order,
+                    impediments=None,
                 )
                 fill_rec = BacktestFillRecord(
                     f"bf{seq}",
@@ -652,6 +653,7 @@ def test_backtest_sorting_and_nulls_last_http(tmp_path: Path) -> None:
                     0,
                     True,
                     "available",
+                    issue_node_count=1,
                 )
                 run_obj = Run(f"r{seq}", "wf1", "rev1", "e1", ("n1",), 60, 60, 60, f"t{seq}", T0, T0, T0, "succeeded")
                 payload = StoredRoundPayload(

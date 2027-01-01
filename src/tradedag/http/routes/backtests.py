@@ -15,6 +15,8 @@ from tradedag.backtest.models import (
     BacktestComparisonResponse,
     BacktestConfigPreview,
     BacktestDailyPosition,
+    BacktestDecision,
+    BacktestDecisionCategory,
     BacktestDeleteResult,
     BacktestDividendRecord,
     BacktestFillRecord,
@@ -356,6 +358,33 @@ def list_backtest_positions(
         end_date=end_date,
         symbol=symbol,
         order=order,
+        offset=offset,
+        limit=limit,
+    )
+
+
+@router.get("/backtests/{report_id}/decisions", operation_id="list_backtest_decisions")
+def list_backtest_decisions(
+    service: BacktestsDep,
+    report_id: str,
+    category: BacktestDecisionCategory,
+    reason: str | None = None,
+    workflow_id: str | None = None,
+    entry_id: str | None = None,
+    unit_id: str | None = None,
+    offset: Offset = 0,
+    limit: Limit = 50,
+) -> Page[BacktestDecision]:
+    """
+    分页查询回测报告规划跳过和仓位调整记录。
+    """
+    return service.list_decisions(
+        report_id,
+        category=category,
+        reason=reason,
+        workflow_id=workflow_id,
+        entry_id=entry_id,
+        unit_id=unit_id,
         offset=offset,
         limit=limit,
     )

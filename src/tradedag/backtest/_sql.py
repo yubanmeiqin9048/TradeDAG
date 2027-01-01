@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -16,6 +16,8 @@ from tradedag.backtest.models import (
     BacktestAssumptionsSummary,
     BacktestDailyPosition,
     BacktestDailySnapshot,
+    BacktestDecision,
+    BacktestDecisionCategory,
     BacktestDividendRecord,
     BacktestFillRecord,
     BacktestHoldingSummary,
@@ -40,17 +42,16 @@ from tradedag.trading.models import BookedFill, OrderTermination, Plan
 from tradedag.watchlist.models import WatchlistDiff
 from tradedag.workflow.models import Member, NodeResult, Run, TracePlanningSkip
 
-_BACKTEST_SCHEMA_VERSION = 5
+_BACKTEST_SCHEMA_VERSION = 6
 _BUSY_TIMEOUT_MS = 5000
 _RATE_QUANT = Decimal("0.0001")
 
 _SQL_SORT_DIR: dict[SortOrder, Literal["ASC", "DESC"]] = {"asc": "ASC", "desc": "DESC"}
-# 异常轮次：执行未成功、带主原因、有规划跳过或存在异常节点。旧报告摘要缺少节点计数时按 0 处理。
 _ROUND_ISSUE_SQL = (
     "json_extract(summary_json, '$.status') != 'succeeded'"
     " OR json_extract(summary_json, '$.problem') IS NOT NULL"
     " OR json_extract(summary_json, '$.skip_count') > 0"
-    " OR COALESCE(json_extract(summary_json, '$.issue_node_count'), 0) > 0"
+    " OR json_extract(summary_json, '$.issue_node_count') > 0"
 )
 _BACKTEST_NUMERIC_SORT_COLS: dict[str, str] = {
     "total_return": "total_return",
@@ -220,6 +221,29 @@ _SCHEMA_DDL: tuple[str, ...] = (
     """
     CREATE INDEX IF NOT EXISTS idx_backtest_rounds_filter
     ON backtest_rounds (report_id, trading_date, has_trade_action, sequence)
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS backtest_decisions (
+        report_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        source_sequence INTEGER NOT NULL,
+        trading_date TEXT NOT NULL,
+        unit_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        node_id TEXT NOT NULL,
+        security_json TEXT,
+        previous_limit TEXT,
+        applied_limit TEXT,
+        PRIMARY KEY (report_id, seq),
+        FOREIGN KEY (report_id, source_sequence) REFERENCES backtest_rounds(report_id, sequence) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_backtest_decisions_round ON backtest_decisions (report_id, source_sequence)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_backtest_decisions_kind ON backtest_decisions (report_id, kind, unit_id)
     """,
     """
     CREATE TABLE IF NOT EXISTS backtest_round_port_members (
@@ -634,6 +658,7 @@ class BacktestStore:
         rounds: Sequence[StoredRoundBundle],
         terminal_holdings_by_unit: Mapping[str, Sequence[BacktestHoldingSummary]],
         unsettled_holdings_by_unit: Mapping[str, Sequence[UnsettledHoldingWarning]],
+        decisions: Iterable[BacktestDecision] = (),
         promotion_receipt_key: str | None = None,
         allow_overwrite_cancelled: bool = False,
     ) -> BacktestReportSummary | None:
@@ -811,6 +836,25 @@ class BacktestStore:
                             )
                             for bundle in rounds
                         ],
+                    )
+                    conn.executemany(
+                        "INSERT INTO backtest_decisions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            (
+                                report_id,
+                                seq,
+                                item.source.sequence,
+                                item.trading_date.isoformat(),
+                                item.unit_id,
+                                item.kind,
+                                item.reason,
+                                item.node_id,
+                                canonical_json(item.security) if item.security else None,
+                                str(item.previous_limit) if item.previous_limit is not None else None,
+                                str(item.applied_limit) if item.applied_limit is not None else None,
+                            )
+                            for seq, item in enumerate(decisions, start=1)
+                        ),
                     )
                     member_rows: list[tuple[str, str, str, str, str, str]] = []
                     for bundle in rounds:
@@ -1474,6 +1518,66 @@ class BacktestStore:
             ).fetchall()
             items = tuple(load_json(model, str(r[0])) for r in rows)
             return Page(items=items, total=int(total), refreshed_at=refreshed_at)
+
+    def query_decisions(
+        self,
+        report_id: str,
+        *,
+        category: BacktestDecisionCategory,
+        workflow_id: str | None,
+        entry_id: str | None,
+        reason: str | None,
+        unit_id: str | None,
+        offset: int,
+        limit: int,
+        refreshed_at: datetime,
+    ) -> Page[BacktestDecision]:
+        """按入口、原因或交易单元分页读取裁决和来源轮次，无需解析逐轮节点明细。"""
+        kinds = {
+            "planning": "d.kind IN ('skip', 'blocked')",
+            "limits": "d.kind != 'skip'",
+            "changes": "d.kind IN ('today', 'persistent', 'reset')",
+            "blocked": "d.kind = 'blocked'",
+        }
+        clauses = ["d.report_id = ?", kinds[category]]
+        params: list[object] = [report_id]
+        for column, value in (
+            ("r.workflow_id", workflow_id),
+            ("r.entry_id", entry_id),
+            ("d.reason", reason),
+            ("d.unit_id", unit_id),
+        ):
+            if value is not None:
+                clauses.append(f"{column} = ?")
+                params.append(value)
+        query = (
+            "FROM backtest_decisions d JOIN backtest_rounds r ON r.report_id = d.report_id "
+            "AND r.sequence = d.source_sequence WHERE " + " AND ".join(clauses)
+        )
+        with self._lock:
+            conn = self._require_conn()
+            (total,) = conn.execute(f"SELECT COUNT(*) {query}", params).fetchone()
+            rows = conn.execute(
+                "SELECT d.trading_date, d.kind, d.unit_id, r.summary_json, d.node_id, d.reason, d.security_json, "
+                f"d.previous_limit, d.applied_limit {query} "
+                "ORDER BY d.trading_date DESC, d.kind = 'reset' ASC, d.seq DESC LIMIT ? OFFSET ?",
+                (*params, limit, offset),
+            ).fetchall()
+        items = tuple(
+            BacktestDecision(
+                trading_date=date.fromisoformat(day),
+                kind=kind,
+                unit_id=uid,
+                source=load_json(BacktestRoundSummary, summary),
+                node_id=node,
+                reason=label,
+                security=load_json(Security, security) if security else None,
+                previous_limit=Decimal(before) if before is not None else None,
+                applied_limit=Decimal(after) if after is not None else None,
+            )
+            for day, kind, uid, summary, node, label, security, before, after in rows
+        )
+        return Page(items=items, total=int(total), refreshed_at=refreshed_at)
 
     def query_rounds(
         self,

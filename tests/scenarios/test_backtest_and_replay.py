@@ -3415,6 +3415,8 @@ def test_backtest_source_suspends_across_virtual_time_with_entry_mutex_and_timeo
     )
     assert cap_ok.reads == [(D1, time(9, 28, 0)), (D1, time(9, 29, 10))]
     assert len(artifact_ok.rounds) == 1
+    (coverage,) = artifact_ok.assumptions.source_coverage
+    assert (coverage.read_count, coverage.pending_count, coverage.result_count) == (2, 1, 1)
     round_ok = artifact_ok.rounds[0]
     assert round_ok.summary.status == "succeeded"
     assert round_ok.run.started_at == datetime.combine(D1, time(9, 28, 0), BEIJING)
@@ -3436,6 +3438,8 @@ def test_backtest_source_suspends_across_virtual_time_with_entry_mutex_and_timeo
         (D1, time(9, 29, 10)),
     ]
     assert len(artifact_timeout.rounds) == 2
+    (coverage,) = artifact_timeout.assumptions.source_coverage
+    assert (coverage.read_count, coverage.pending_count, coverage.result_count) == (5, 4, 1)
     timed_round = artifact_timeout.rounds[0]
     assert timed_round.summary.status == "failed"
     assert timed_round.summary.problem is not None
@@ -3457,3 +3461,5 @@ def test_backtest_source_suspends_across_virtual_time_with_entry_mutex_and_timeo
     assert d1_rounds[0].summary.problem is not None
     assert d1_rounds[0].summary.problem.code == "timeout"
     assert all(r.summary.trading_date != D2 for r in artifact_ceiling.rounds)
+    (coverage,) = artifact_ceiling.assumptions.source_coverage
+    assert coverage.read_count == coverage.pending_count == 1

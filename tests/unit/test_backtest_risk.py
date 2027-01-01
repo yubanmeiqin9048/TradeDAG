@@ -33,7 +33,7 @@ def _performance(
     fees_by_day = fees or {}
     snapshots = tuple(
         BacktestDailySnapshot(
-            exposure=BacktestExposure(Decimal(0), Decimal(0), Decimal(0), Decimal(0), None),
+            exposure=BacktestExposure(Decimal(0), Decimal(0), Decimal(0), Decimal(0), None, None, 0, 0),
             trading_date=day,
             cash=Decimal(equity),
             reserved_cash=Decimal(0),
