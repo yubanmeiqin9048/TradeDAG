@@ -421,7 +421,7 @@ describe("GraphEditor 画布回放交互", () => {
     fireEvent.change(volCapInput, { target: { value: "20" } });
 
     const bookPricingSwitch = screen.getByRole("switch", { name: "盘口档位定价近似" });
-    const staticFactsSwitch = screen.getByRole("switch", { name: "静态板块/行业与 ETF 属性近似" });
+    const staticFactsSwitch = screen.getByRole("switch", { name: "静态板块/行业、ST 与 ETF 属性近似" });
     const nonPitSwitch = screen.getByRole("switch", { name: "非时点选股目录近似" });
     expect(bookPricingSwitch).toHaveAttribute("aria-checked", "true");
     expect(staticFactsSwitch).toHaveAttribute("aria-checked", "false");
@@ -682,7 +682,7 @@ describe("GraphEditor 画布回放交互", () => {
     const summaryRegion = await screen.findByRole("region", { name: "画布回放摘要条" });
     expect(summaryRegion).toHaveTextContent("+8.50%");
     expect(summaryRegion).toHaveTextContent("近似：盘口档位定价 ×2");
-    expect(summaryRegion).toHaveTextContent("近似：静态板块/行业与 ETF 属性 ×1");
+    expect(summaryRegion).toHaveTextContent("近似：静态板块/行业、ST 与 ETF 属性 ×1");
     expect(summaryRegion).toHaveTextContent("近似：非时点选股目录");
     expect(summaryRegion).toHaveTextContent("亚分钟合并：极速轮询 (15s→60s)");
     expect(summaryRegion).toHaveTextContent("分笔降级 2 笔（SH.600519）");

@@ -120,7 +120,7 @@ class HistoricalApproximations:
     """
     历史回测与画布回放的三项显式历史近似开关。
 
-    `book_pricing` 默认开启；`static_facts`（静态行业、所属板块、场内 ETF 当日回转及特殊涨跌停比例近似）与
+    `book_pricing` 默认开启；`static_facts`（静态行业、所属板块、ST 状态、场内 ETF 当日回转及特殊涨跌停比例近似）与
     `non_pit_sources`（非时点选股目录近似）默认关闭。
     """
 
@@ -130,7 +130,7 @@ class HistoricalApproximations:
     ] = True
     static_facts: Annotated[
         bool,
-        Field(description="静态板块/行业与场内 ETF 属性近似：缺失历史当日快照时借用当前静态快照"),
+        Field(description="静态板块/行业、ST 与场内 ETF 属性近似：缺失历史当日快照时借用当前静态快照"),
     ] = False
     non_pit_sources: Annotated[
         bool,

@@ -578,8 +578,11 @@ def test_point_in_time_quote_many_prefetches_limit_static_facts_batch(tmp_path: 
         got2 = pit2.facts_many((sec1, sec2), t_at + timedelta(seconds=10), fields=("upper_limit", "lower_limit"))
         assert facts_calls == [((sec1, sec2), ("listing_date",))]
         t1, t2 = got2[sec1], got2[sec2]
-        assert isinstance(t1, SecurityFacts) and t1.upper_limit == Decimal("11.00")
-        assert isinstance(t2, SecurityFacts) and t2.lower_limit == Decimal("9.00")
+        for facts in (t1, t2):
+            assert isinstance(facts, SecurityFacts)
+            assert facts.upper_limit is None and facts.lower_limit is None
+            assert {problem.field for problem in facts.problems} == {"upper_limit", "lower_limit"}
+            assert all(problem.message == "静态事实暂不可用" for problem in facts.problems)
 
         facts_error = Problem("timeout", "静态事实超时")
         with pytest.raises(Rejected) as exc_info:

@@ -21,11 +21,11 @@ from tradedag_sdk.data import (
     HistoricalIntraday,
     HistoricalMinuteBar,
     HistoricalOpeningAuction,
+    HistoricalPriceLimits,
     HistoricalTrades,
     HistoricalTradeTick,
     History,
     InputSpec,
-    LimitBasis,
     LimitEvent,
     LimitEvents,
     Quote,
@@ -38,7 +38,6 @@ from tradedag.kernel.types import BEIJING, Problem, Rejected, Security
 from tradedag.market._sql import (
     HISTORY_CACHE_DATABASE_NAME,
     MarketHistoryCacheStore,
-    StoredClosingLimit,
     StoredLimitDay,
 )
 from tradedag.market.historical_cache import HistoricalMarketCache, is_closed_trading_day
@@ -67,7 +66,7 @@ def test_history_cache_store_is_independent_wal_db_and_roundtrips_all_entities(t
         assert db_path.exists()
         with closing(sqlite3.connect(db_path)) as check_conn:
             assert check_conn.execute("PRAGMA journal_mode").fetchone() == ("wal",)
-            assert check_conn.execute("PRAGMA user_version").fetchone() == (2,)
+            assert check_conn.execute("PRAGMA user_version").fetchone() == (3,)
 
         empty_status = store.status()
         assert empty_status.security_count == 0
@@ -210,31 +209,10 @@ def test_history_cache_store_is_independent_wal_db_and_roundtrips_all_entities(t
         store.put_limit_day("demo_market", MARKET_API_VERSION, limit_day)
         assert store.get_limit_days("demo_market", MARKET_API_VERSION, (d1, d2)) == {d2: limit_day}
 
-        closing_limit = StoredClosingLimit(
-            trading_date=d1,
-            event=LimitEvent(SH600519, d1, "unsealed"),
-            basis=LimitBasis(
-                security=SH600519,
-                trading_date=d1,
-                previous_date=date(2026, 7, 10),
-                reference=Decimal("1500.00"),
-                ratio=Decimal("0.10"),
-                upper_limit=Decimal("1650.00"),
-                close=Decimal("1508.50"),
-                adjusted=False,
-            ),
-            stamp=_stamp(d1),
-        )
-        negative_closing = StoredClosingLimit(trading_date=d2)
-        store.put_closing_limits_many(
-            "demo_market",
-            MARKET_API_VERSION,
-            ((SH600519, closing_limit), (SH600519, negative_closing)),
-        )
-        store.put_closing_limit("demo_market", MARKET_API_VERSION, SH600519, StoredClosingLimit(trading_date=d1))
-        assert store.get_closing_limits("demo_market", MARKET_API_VERSION, Security("SH", "600519"), (d1, d2)) == {
-            d1: closing_limit,
-            d2: negative_closing,
+        price_limits = HistoricalPriceLimits(SH600519, d1, _stamp(d1), Decimal("1650.00"), Decimal("1350.00"), False)
+        store.put_historical_price_limits_many("demo_market", MARKET_API_VERSION, (price_limits,))
+        assert store.get_historical_price_limits_many("demo_market", MARKET_API_VERSION, (SH600519,), d1) == {
+            SH600519: price_limits,
         }
 
         board = DragonBoard(stamp=_stamp(d3), trading_date=d3, members=frozenset({SZ000001}))
@@ -260,7 +238,7 @@ def test_history_cache_store_is_independent_wal_db_and_roundtrips_all_entities(t
         assert store.get_capital_changes("demo_market", MARKET_API_VERSION, SH600519) is None
         assert store.get_historical_trades("demo_market", MARKET_API_VERSION, SZ000001, d2) is None
         assert store.get_limit_days("demo_market", MARKET_API_VERSION, (d2,)) == {}
-        assert store.get_closing_limits("demo_market", MARKET_API_VERSION, SH600519, (d1, d2)) == {}
+        assert store.get_historical_price_limits_many("demo_market", MARKET_API_VERSION, (SH600519,), d1) == {}
         assert store.get_dragon_boards("demo_market", MARKET_API_VERSION, (d3,)) == {}
     finally:
         store.close()
@@ -903,12 +881,14 @@ def test_merged_intervals_anti_poisoning_extra_days_and_chunked_persistence(tmp_
         store.close()
 
 
-def test_closing_limits_host_derivation_and_negative_cache_in_sqlite(tmp_path: Path) -> None:
+def test_closing_limits_derive_from_cached_facts_and_retry_missing_facts(tmp_path: Path) -> None:
     d_target = date(2026, 7, 15)
     clock = _MutableClock(datetime(2026, 7, 16, 10, 0, tzinfo=BEIJING))
     reader = _CountingMarketCapability(clock, source="cl_mkt")
     ipo_stock = Security("SH", "600001")
     reader.listing_dates[ipo_stock] = date(2026, 7, 13)
+    for sec in (ipo_stock, SZ000001):
+        reader.daily_close_override[(sec, d_target)] = Decimal("11.00")
     reader.daily_close_override[(Security("SH", "688001"), d_target)] = Decimal("12.00")
     reader.facts_problems[Security("SZ", "000001")] = Problem("read_failed", "临时目录失败")
 
@@ -925,28 +905,22 @@ def test_closing_limits_host_derivation_and_negative_cache_in_sqlite(tmp_path: P
         assert len(star_res.events) == 1 and star_res.events[0].status == "sealed"
         assert star_res.stamp.limit_basis[0].ratio == Decimal("0.20")
         assert batch[Security("SH", "510300")] is events
-        assert batch[ipo_stock] is events
-        assert batch[Security("SZ", "000001")] is events
-
-        assert (
-            store.get_closing_limits("cl_mkt", MARKET_API_VERSION, SH510300, (d_target,))[d_target].resolvable is False
-        )
-        assert (
-            store.get_closing_limits("cl_mkt", MARKET_API_VERSION, ipo_stock, (d_target,))[d_target].resolvable is False
-        )
-        assert store.get_closing_limits("cl_mkt", MARKET_API_VERSION, SZ000001, (d_target,)) == {}
+        assert batch[ipo_stock].events[0].status == "unsealed"
+        assert batch[ipo_stock].stamp.limit_basis[0].method == "unrestricted"
+        assert batch[SZ000001].events == ()
+        assert "临时目录失败" in batch[SZ000001].closing_problems[0][1].message
 
         fresh_cache = HistoricalMarketCache(MarketService(clock, reader, source="cl_mkt"), store, clock)
         before = dict(reader.calls)
         cached_batch = fresh_cache.supplement_limit_events_many((SH688001, SH510300, ipo_stock), events, as_of, dl)
         assert cached_batch[Security("SH", "688001")].events == star_res.events
         assert cached_batch[Security("SH", "510300")] is events
-        assert cached_batch[ipo_stock] is events
+        assert cached_batch[ipo_stock].events == batch[ipo_stock].events
         assert reader.calls == before
 
         reader.facts_problems.pop(Security("SZ", "000001"))
         recovered_sz = fresh_cache.supplement_limit_events(SZ000001, events, as_of, dl)
-        assert len(recovered_sz.events) == 1 and recovered_sz.events[0].status == "unsealed"
+        assert len(recovered_sz.events) == 1 and recovered_sz.events[0].status == "sealed"
     finally:
         store.close()
 
@@ -1373,9 +1347,10 @@ def test_history_cache_store_roundtrips_trade_precision_and_rebuilds_on_schema_m
 
     db_path = tmp_path / HISTORY_CACHE_DATABASE_NAME
     with closing(sqlite3.connect(db_path)) as raw_conn:
-        assert raw_conn.execute("PRAGMA user_version").fetchone() == (2,)
-        raw_conn.execute("CREATE TABLE historical_day_facts (id INTEGER PRIMARY KEY)")
-        raw_conn.execute("PRAGMA user_version=1")
+        assert raw_conn.execute("PRAGMA user_version").fetchone() == (3,)
+        raw_conn.execute('CREATE TABLE "obsolete""table" (id INTEGER PRIMARY KEY)')
+        raw_conn.execute("DROP TABLE historical_price_limits")
+        raw_conn.execute("PRAGMA user_version=2")
         raw_conn.commit()
 
     rebuilt = MarketHistoryCacheStore(tmp_path)
@@ -1387,10 +1362,15 @@ def test_history_cache_store_roundtrips_trade_precision_and_rebuilds_on_schema_m
         rebuilt.close()
 
     with closing(sqlite3.connect(db_path)) as check_conn:
-        assert check_conn.execute("PRAGMA user_version").fetchone() == (2,)
+        assert check_conn.execute("PRAGMA user_version").fetchone() == (3,)
         tables = {row[0] for row in check_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        assert "historical_day_facts" not in tables
-        assert {"daily_money_flows", "daily_money_flows_ranges", "opening_auctions", "closing_limits"} <= tables
+        assert 'obsolete"table' not in tables
+        assert {
+            "daily_money_flows",
+            "daily_money_flows_ranges",
+            "opening_auctions",
+            "historical_price_limits",
+        } <= tables
 
     reopened = MarketHistoryCacheStore(tmp_path)
     try:

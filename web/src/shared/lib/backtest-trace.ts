@@ -21,6 +21,8 @@ export interface UnitOverrideDraftState {
   feeRule: FeeRule;
 }
 
+export const STATIC_FACTS_LABEL = "静态板块/行业、ST 与 ETF 属性";
+
 export const APPROXIMATION_SWITCH_ITEMS: readonly {
   readonly key: ApproximationKey;
   readonly title: string;
@@ -33,8 +35,8 @@ export const APPROXIMATION_SWITCH_ITEMS: readonly {
   },
   {
     key: "static_facts",
-    title: "静态板块/行业与 ETF 属性近似",
-    description: "缺少历史当日快照时，沿用当前行业、板块与场内 ETF 的 T+0 属性。",
+    title: `${STATIC_FACTS_LABEL}近似`,
+    description: "缺少历史记录时，借用当前的板块、行业、ST 状态以及场内 ETF 的 T+0 属性和涨跌幅限制。",
   },
   {
     key: "non_pit_sources",

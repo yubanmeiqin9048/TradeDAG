@@ -33,17 +33,22 @@ class InputSpec:
 @dataclass(frozen=True)
 class LimitBasis:
     """
-    收盘封板推算依据。价格为未复权元价，比例使用 0..1 小数口径（如 0.10 表示 10%），参考价已处理当日权益变动。
+    收盘封板推算依据。价格为未复权元价，比例使用 0..1 小数口径，参考价已处理当日权益变动。
+    method 标明推算方式，未参与判定的日期、价格与比例为空。below_high 使用当日最高价 high 排除封板。
+    按已收盘成交范围筛选候选限价时，high 和 low 记录当日最高价与最低价。
     """
 
     security: Security
     trading_date: date
-    previous_date: date
-    reference: Decimal
-    ratio: Decimal
-    upper_limit: Decimal
+    previous_date: date | None
+    reference: Decimal | None
+    ratio: Decimal | None
+    upper_limit: Decimal | None
     close: Decimal
     adjusted: bool
+    method: Literal["rule", "historical", "unrestricted", "below_high", "excluded", "static"] = "rule"
+    high: Decimal | None = None
+    low: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -212,12 +217,14 @@ class LimitEvent:
 class LimitEvents:
     """
     完整交易日与逐日事件。只有完整日期内缺席才表示没有涨停事件。
+    closing_problems 由宿主补算时按交易日记录，仅供收盘封板状态求值使用。
     """
 
     stamp: Stamp
     complete_days: frozenset[date]
     events: tuple[LimitEvent, ...]
     requested_days: tuple[date, ...] = ()
+    closing_problems: tuple[tuple[date, Problem], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -387,6 +394,30 @@ class HistoricalOpeningAuction:
     unmatched_amount: Decimal | None = None
 
 
+@dataclass(frozen=True)
+class HistoricalPriceLimits:
+    """
+    证券在指定交易日开始前已知的原始交易限制，交易日与 stamp.trading_date 一致。
+    涨跌停价为不复权元价，st 为当日风险警示状态。各字段未知时保留 None。
+    仅在明确无涨跌幅限制时置 unrestricted=True，此时上下限均须为空。
+    """
+
+    security: Security
+    trading_date: date
+    stamp: Stamp
+    upper_limit: Decimal | None = None
+    lower_limit: Decimal | None = None
+    st: bool | None = None
+    unrestricted: bool = False
+
+    @property
+    def has_price_rule(self) -> bool:
+        """
+        已确认无价格限制或提供了至少一侧价格时，按原始记录处理，缺失侧保持未知。
+        """
+        return self.unrestricted or self.upper_limit is not None or self.lower_limit is not None
+
+
 __all__ = [
     "AuctionResult",
     "AuctionSession",
@@ -403,6 +434,7 @@ __all__ = [
     "HistoricalMinuteBar",
     "HistoricalMinuteKind",
     "HistoricalOpeningAuction",
+    "HistoricalPriceLimits",
     "HistoricalTradeKind",
     "HistoricalTradeSide",
     "HistoricalTradeTick",

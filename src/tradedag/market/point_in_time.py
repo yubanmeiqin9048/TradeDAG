@@ -21,6 +21,7 @@ from tradedag_sdk.data import (
     HistoricalMinuteBar,
     HistoricalMinuteKind,
     HistoricalOpeningAuction,
+    HistoricalPriceLimits,
     HistoricalTrades,
     History,
     InputSpec,
@@ -44,6 +45,7 @@ from tradedag_sdk.types import (
 from tradedag.kernel.calendar import XshgCalendar, closed_session_cutoff
 from tradedag.sources.models import EphemeralPublications, SourceResult, Strategy, StrategyGroup
 
+from ._price_limits import GroupedAction, apply_ex_reference, group_corporate_actions, resolve_price_limits
 from .cache import LruCache
 from .historical_cache import HistoricalMarketCache, _merge_security_facts
 from .models import (
@@ -56,9 +58,6 @@ from .models import (
     OpenAuctionMatchingSnapshot,
 )
 
-_CHINEXT_LIMIT_REFORM_DATE = date(2020, 8, 24)
-_MAIN_BOARD_IPO_REFORM_DATE = date(2023, 4, 10)
-_RISK_WARNING_LIMIT_REFORM_DATE = date(2026, 7, 6)
 _MIN_HISTORY_DATE = date(1990, 12, 19)
 _CENT = Decimal("0.01")
 _OPEN_AUCTION_TIME = time(9, 25)
@@ -247,19 +246,6 @@ class PointInTimeSourceBackend(Protocol):
         ...
 
 
-@dataclass(frozen=True)
-class _GroupedAction:
-    ex_date: date
-    cash_per_10: Decimal
-    bonus_per_10: Decimal
-    rights_per_10: Decimal
-    rights_cost_per_10: Decimal
-
-    @property
-    def has_price_effect(self) -> bool:
-        return self.cash_per_10 != 0 or self.bonus_per_10 != 0 or self.rights_per_10 != 0
-
-
 def _identity(security: Security) -> Security:
     return Security(security.market, security.code)
 
@@ -296,42 +282,6 @@ def _share_capital_from_actions(
         if action.total_shares_after is not None and action.total_shares_after > 0:
             total = action.total_shares_after
     return circulating, total, has_subsequent
-
-
-def _group_corporate_actions(actions: tuple[CorporateAction, ...], *, through: date) -> tuple[_GroupedAction, ...]:
-    grouped: dict[date, _GroupedAction] = {}
-    for action in sorted(actions, key=lambda item: item.ex_date):
-        if action.ex_date > through:
-            break
-        existing = grouped.get(action.ex_date)
-        rights_cost = action.rights_price * action.rights_shares_per_10
-        if existing is None:
-            grouped[action.ex_date] = _GroupedAction(
-                ex_date=action.ex_date,
-                cash_per_10=action.cash_dividend_per_10,
-                bonus_per_10=action.bonus_shares_per_10,
-                rights_per_10=action.rights_shares_per_10,
-                rights_cost_per_10=rights_cost,
-            )
-        else:
-            grouped[action.ex_date] = _GroupedAction(
-                ex_date=action.ex_date,
-                cash_per_10=existing.cash_per_10 + action.cash_dividend_per_10,
-                bonus_per_10=existing.bonus_per_10 + action.bonus_shares_per_10,
-                rights_per_10=existing.rights_per_10 + action.rights_shares_per_10,
-                rights_cost_per_10=existing.rights_cost_per_10 + rights_cost,
-            )
-    return tuple(item for item in grouped.values() if item.has_price_effect)
-
-
-def _apply_ex_reference(previous_close: Decimal, action: _GroupedAction, tick: Decimal) -> Decimal:
-    denominator = Decimal(10) + action.bonus_per_10 + action.rights_per_10
-    if denominator <= 0:
-        return previous_close
-    raw = (previous_close * Decimal(10) - action.cash_per_10 + action.rights_cost_per_10) / denominator
-    if raw <= 0:
-        return tick
-    return raw.quantize(tick, rounding=ROUND_HALF_UP)
 
 
 def _opening_auction_fields(
@@ -548,6 +498,7 @@ class PointInTimeMarketData:
         self._capital_cache: LruCache[Security, CapitalChanges] = LruCache(2048)
         self._daily_cache: LruCache[Security, _DateIntervalCache[HistoricalDailyBar]] = LruCache(2048)
         self._static_facts_cache: LruCache[Security, _CachedStaticFacts] = LruCache(16384)
+        self._limit_history = LruCache[tuple[Security, date], HistoricalPriceLimits](4096)
         self._etf_ratio_cache: LruCache[Security, _CachedOptional[Decimal]] = LruCache(1024)
         self._matching_frame_cache: LruCache[tuple[Security, date], _PreparedMatchingDayFrame] = LruCache(2048)
         self._prev_trading_day_cache: dict[date, date | None] = {}
@@ -1252,20 +1203,20 @@ class PointInTimeMarketData:
         if prior_bar is None or not prior_bar.close.is_finite() or prior_bar.close <= 0:
             return None
         tick = price_tick(security)
-        actions = _group_corporate_actions(
+        actions = group_corporate_actions(
             self._get_capital_changes(security, day, real_dl, preloaded_problem=preloaded_capital_problem).actions,
             through=day,
         )
         ref = prior_bar.close
         for action in actions:
             if prior_bar.trading_date < action.ex_date <= day:
-                ref = _apply_ex_reference(ref, action, tick)
+                ref = apply_ex_reference(ref, action, tick)
         return ref.quantize(tick, rounding=ROUND_HALF_UP)
 
     def _needs_prior_daily_for_prev_close(
         self,
         intraday_prev_close: Decimal | None,
-        actions: tuple[_GroupedAction, ...],
+        actions: tuple[GroupedAction, ...],
         day: date,
     ) -> bool:
         if _valid_positive(intraday_prev_close) is None:
@@ -1288,7 +1239,7 @@ class PointInTimeMarketData:
     ) -> Decimal | None:
         ident = _identity(security)
         tick = price_tick(ident)
-        actions = _group_corporate_actions(
+        actions = group_corporate_actions(
             self._get_capital_changes(ident, day, real_dl, preloaded_problem=preloaded_capital_problem).actions,
             through=day,
         )
@@ -1306,7 +1257,7 @@ class PointInTimeMarketData:
                     ref = known_prior.close
                     for action in actions:
                         if known_prior.trading_date < action.ex_date <= day:
-                            ref = _apply_ex_reference(ref, action, tick)
+                            ref = apply_ex_reference(ref, action, tick)
                     return ref.quantize(tick, rounding=ROUND_HALF_UP)
             return intraday_prev.quantize(tick, rounding=ROUND_HALF_UP)
 
@@ -1315,35 +1266,39 @@ class PointInTimeMarketData:
             ref = prior_bar.close
             for action in actions:
                 if prior_bar.trading_date < action.ex_date <= day:
-                    ref = _apply_ex_reference(ref, action, tick)
+                    ref = apply_ex_reference(ref, action, tick)
             return ref.quantize(tick, rounding=ROUND_HALF_UP)
         if intraday_prev is not None:
             ref = intraday_prev
             for action in actions:
                 if action.ex_date == day:
-                    ref = _apply_ex_reference(ref, action, tick)
+                    ref = apply_ex_reference(ref, action, tick)
             return ref.quantize(tick, rounding=ROUND_HALF_UP)
         return None
 
-    def _is_ipo_no_limit_window(self, security: Security, day: date, listing_date: date | None) -> bool:
-        if listing_date is None:
-            return False
-        if day < listing_date:
-            return True
-        try:
-            days_since = self._calendar.held_days(listing_date, day)
-        except Rejected:
-            return False
-        code = security.code
-        if code.startswith("688"):
-            return days_since < 5
-        if code.startswith(("300", "301")):
-            if listing_date >= _CHINEXT_LIMIT_REFORM_DATE and day >= _CHINEXT_LIMIT_REFORM_DATE:
-                return days_since < 5
-            return days_since == 0
-        if listing_date >= _MAIN_BOARD_IPO_REFORM_DATE and day >= _MAIN_BOARD_IPO_REFORM_DATE:
-            return days_since < 5
-        return days_since == 0
+    def _read_price_limits(
+        self,
+        securities: tuple[Security, ...],
+        day: date,
+        real_dl: datetime,
+    ) -> dict[Security, HistoricalPriceLimits | Problem]:
+        result: dict[Security, HistoricalPriceLimits | Problem] = {}
+        missing: list[Security] = []
+        for sec in securities:
+            if is_index_security(sec):
+                continue
+            cached = self._limit_history.get((sec, day))
+            if cached is None:
+                missing.append(sec)
+            else:
+                result[sec] = cached
+        if missing:
+            fetched = self._cache.historical_price_limits_many(tuple(missing), day, real_dl)
+            for sec, item in fetched.items():
+                if isinstance(item, HistoricalPriceLimits):
+                    self._limit_history.put((sec, day), item)
+            result.update(fetched)
+        return result
 
     def _resolve_price_limits(
         self,
@@ -1351,69 +1306,52 @@ class PointInTimeMarketData:
         day: date,
         previous_close: Decimal | None,
         real_dl: datetime,
-        *,
-        limit_static_prefetched: bool = False,
     ) -> tuple[Decimal | None, Decimal | None]:
-        tick = price_tick(security)
-        if is_index_security(security) or previous_close is None or previous_close <= 0:
+        historical = self._read_price_limits((security,), day, real_dl).get(security)
+        return self._limits_for_day(security, day, previous_close, real_dl, historical)
+
+    def _limits_for_day(
+        self,
+        security: Security,
+        day: date,
+        previous_close: Decimal | None,
+        real_dl: datetime,
+        historical: HistoricalPriceLimits | Problem | None,
+        *,
+        limit_static: SecurityFacts | Problem | None = None,
+    ) -> tuple[Decimal | None, Decimal | None]:
+        if is_index_security(security) or isinstance(historical, Problem):
             return None, None
-        if is_ordinary_stock(security):
-            if limit_static_prefetched:
-                cached_static = self._static_facts_cache.get(_identity(security))
-                static = cached_static.facts if cached_static is not None else None
-            else:
-                static = self._try_static_facts(
-                    security,
-                    ("listing_date", "st") if self._approximations.static_facts else ("listing_date",),
-                    real_dl,
-                )
-            listing_date = static.listing_date if static is not None else None
-            if self._is_ipo_no_limit_window(security, day, listing_date):
-                return None, None
-            code = security.code
-            if code.startswith("688"):
-                ratio = Decimal("0.20")
-            elif code.startswith(("300", "301")):
-                ratio = Decimal("0.20") if day >= _CHINEXT_LIMIT_REFORM_DATE else Decimal("0.10")
-            elif day >= _RISK_WARNING_LIMIT_REFORM_DATE:
-                ratio = Decimal("0.10")
-            elif self._approximations.static_facts and static is not None and static.st is not None:
-                self._usage.record_static_facts()
-                ratio = Decimal("0.05") if static.st else Decimal("0.10")
-            else:
-                return None, None
-            upper = max(
-                previous_close + tick,
-                (previous_close * (Decimal(1) + ratio)).quantize(tick, rounding=ROUND_HALF_UP),
+        if historical and historical.has_price_rule:
+            return historical.upper_limit, historical.lower_limit
+        if isinstance(limit_static, Problem):
+            return None, None
+        static = limit_static
+        if is_ordinary_stock(security) and static is None:
+            static = self._try_static_facts(
+                security,
+                ("listing_date", "st") if self._approximations.static_facts else ("listing_date",),
+                real_dl,
             )
-            lower = max(
-                tick,
-                min(
-                    previous_close - tick,
-                    (previous_close * (Decimal(1) - ratio)).quantize(tick, rounding=ROUND_HALF_UP),
-                ),
-            )
-            return upper, lower
-        if is_etf_security(security):
-            if not self._approximations.static_facts:
-                return None, None
-            ratio = self._etf_current_limit_ratio(security, real_dl)
-            if ratio is None:
-                return None, None
+        limits = resolve_price_limits(
+            security,
+            day,
+            previous_close,
+            historical=historical,
+            listing_date=static.listing_date if static else None,
+            held_days=self._calendar.held_days,
+            static_st=static.st
+            if self._approximations.static_facts
+            and static
+            and not any(p.field in (None, "st") for p in static.problems)
+            else None,
+            etf_ratio=self._etf_current_limit_ratio(security, real_dl)
+            if is_etf_security(security) and self._approximations.static_facts
+            else None,
+        )
+        if limits.method == "static":
             self._usage.record_static_facts()
-            upper = max(
-                previous_close + tick,
-                (previous_close * (Decimal(1) + ratio)).quantize(tick, rounding=ROUND_HALF_UP),
-            )
-            lower = max(
-                tick,
-                min(
-                    previous_close - tick,
-                    (previous_close * (Decimal(1) - ratio)).quantize(tick, rounding=ROUND_HALF_UP),
-                ),
-            )
-            return upper, lower
-        return None, None
+        return limits.upper, limits.lower
 
     def _previous_close_for_limits(
         self,
@@ -1850,7 +1788,7 @@ class PointInTimeMarketData:
                 if intraday is None:
                     continue
                 cap = self._capital_cache.get(ident)
-                grouped = _group_corporate_actions(cap.actions, through=day) if cap is not None else ()
+                grouped = group_corporate_actions(cap.actions, through=day) if cap is not None else ()
                 if self._needs_prior_daily_for_prev_close(intraday.previous_close, grouped, day):
                     need_prior_daily.append(ident)
             if need_prior_daily:
@@ -2224,7 +2162,7 @@ class PointInTimeMarketData:
     def _action_factor(
         self,
         security: Security,
-        action: _GroupedAction,
+        action: GroupedAction,
         known_closes: dict[date, Decimal],
         known_range: tuple[date, date] | None,
         real_dl: datetime,
@@ -2264,7 +2202,7 @@ class PointInTimeMarketData:
     ) -> tuple[Bar, ...]:
         if adjustment == "none" or not bars:
             return bars
-        actions = _group_corporate_actions(
+        actions = group_corporate_actions(
             self._get_capital_changes(
                 security, anchor_day, real_dl, preloaded_problem=preloaded_capital_problem
             ).actions,
@@ -2566,12 +2504,15 @@ class PointInTimeMarketData:
         at = self._effective_as_of(as_of)
         cutoff_day = closed_session_cutoff(at)
         eligible_requested = tuple(day for day in events.requested_days if day <= cutoff_day)
-        if not eligible_requested:
-            return {ident: events for ident in unique}
         native_filtered = tuple(event for event in events.events if event.trading_date <= cutoff_day)
         complete_filtered = frozenset(day for day in events.complete_days if day <= cutoff_day)
+        if not eligible_requested:
+            empty = LimitEvents(self._virtual_stamp(at), frozenset(), (), events.requested_days)
+            return {ident: empty for ident in unique}
         delegated = LimitEvents(events.stamp, complete_filtered, native_filtered, eligible_requested)
-        supplemented_map = self._cache.supplement_limit_events_many(unique, delegated, at, real_dl)
+        supplemented_map = self._cache.supplement_limit_events_many(
+            unique, delegated, at, real_dl, allow_static=self._approximations.static_facts
+        )
         out: dict[Security, LimitEvents] = {}
         for ident in unique:
             supplemented = supplemented_map.get(ident, delegated)
@@ -2582,7 +2523,12 @@ class PointInTimeMarketData:
                 source=supplemented.stamp.source or self._source_id(),
                 limit_basis=filtered_basis,
             )
-            out[ident] = LimitEvents(stamp, complete_filtered, filtered_events, events.requested_days)
+            for basis in filtered_basis:
+                if basis.method == "static":
+                    self._usage.record_static_facts()
+            out[ident] = LimitEvents(
+                stamp, complete_filtered, filtered_events, events.requested_days, supplemented.closing_problems
+            )
         return out
 
     def daily_main_net_inflow(
@@ -2635,12 +2581,13 @@ class PointInTimeMarketData:
         *,
         requested_fields: frozenset[str],
         static_entry: SecurityFacts | Problem | None,
+        historical: HistoricalPriceLimits | Problem | None,
         daily_bar_today: HistoricalDailyBar | None = None,
         intraday_problem: Problem | None = None,
         capital_problem: Problem | None = None,
         share_fallback_entry: SecurityFacts | Problem | None = None,
         share_fallback_prefetched: bool = False,
-        limit_static_prefetched: bool = False,
+        limit_static: SecurityFacts | Problem | None = None,
     ) -> SecurityFacts:
         ident = _identity(security)
         day = at.date()
@@ -2724,6 +2671,8 @@ class PointInTimeMarketData:
         t_plus_zero: bool | None = False if ordinary else None
         st: bool | None = False if (etf or is_index_security(security)) else None
 
+        if ordinary and "st" in requested_fields and isinstance(historical, HistoricalPriceLimits):
+            st = historical.st
         if self._approximations.static_facts and static is not None:
             used_static = False
             if "industry" in requested_fields and static.industry is not None:
@@ -2735,7 +2684,14 @@ class PointInTimeMarketData:
             if etf and "t_plus_zero" in requested_fields and static.t_plus_zero is not None:
                 t_plus_zero = static.t_plus_zero
                 used_static = True
-            if ordinary and st is None and "st" in requested_fields and static.st is not None:
+            if (
+                ordinary
+                and st is None
+                and "st" in requested_fields
+                and static.st is not None
+                and not isinstance(historical, Problem)
+                and not any(p.field in (None, "st") for p in static.problems)
+            ):
                 st = static.st
                 used_static = True
             if used_static:
@@ -2744,21 +2700,34 @@ class PointInTimeMarketData:
         upper_limit: Decimal | None = None
         lower_limit: Decimal | None = None
         if ("upper_limit" in requested_fields or "lower_limit" in requested_fields) and not is_index_security(security):
-            prev_close = self._previous_close_for_limits(
-                ident,
-                at,
-                real_dl,
-                intraday_problem=intraday_problem,
-                capital_problem=capital_problem,
-            )
-            upper_limit, lower_limit = self._resolve_price_limits(
+            prev_close = None
+            if historical is None or (isinstance(historical, HistoricalPriceLimits) and not historical.has_price_rule):
+                prev_close = self._previous_close_for_limits(
+                    ident,
+                    at,
+                    real_dl,
+                    intraday_problem=intraday_problem,
+                    capital_problem=capital_problem,
+                )
+            upper_limit, lower_limit = self._limits_for_day(
                 ident,
                 day,
                 prev_close,
                 real_dl,
-                limit_static_prefetched=limit_static_prefetched,
+                historical,
+                limit_static=limit_static,
             )
 
+        problems: list[Problem] = []
+        if isinstance(historical, Problem) and ordinary and "st" in requested_fields:
+            problems.append(replace(historical, field="st"))
+        limit_problem = historical if isinstance(historical, Problem) else limit_static
+        if isinstance(limit_problem, Problem):
+            problems.extend(
+                replace(limit_problem, field=field)
+                for field in ("upper_limit", "lower_limit")
+                if field in requested_fields
+            )
         return SecurityFacts(
             security=resolved_sec,
             stamp=stamp,
@@ -2775,6 +2744,7 @@ class PointInTimeMarketData:
             blocks=blocks,
             upper_limit=upper_limit,
             lower_limit=lower_limit,
+            problems=tuple(problems),
         )
 
     def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts:
@@ -2820,6 +2790,7 @@ class PointInTimeMarketData:
             real_dl,
             requested_fields=frozenset(requested),
             static_entry=static,
+            historical=self._read_price_limits((security,), at.date(), real_dl).get(security),
             daily_bar_today=daily_bar_today,
         )
 
@@ -2854,18 +2825,23 @@ class PointInTimeMarketData:
             }
 
         need_limits = bool(requested & {"upper_limit", "lower_limit"})
+        records = self._read_price_limits(unique, day, real_dl) if need_limits or "st" in requested else {}
+        derive_limits = tuple(
+            sec
+            for sec in unique
+            if need_limits
+            and not is_index_security(sec)
+            and (
+                (record := records.get(sec)) is None
+                or (isinstance(record, HistoricalPriceLimits) and not record.has_price_rule)
+            )
+        )
         need_shares = bool(requested & {"circulating_shares", "total_shares"})
 
         capital_problems: dict[Security, Problem] = {}
         share_fallback_map: dict[Security, SecurityFacts | Problem] = {}
         share_fallback_prefetched: set[Security] = set()
-        need_capital_set: list[Security] = []
-        if need_shares:
-            need_capital_set.extend(unique)
-        if need_limits:
-            for sec in unique:
-                if not is_index_security(sec) and sec not in need_capital_set:
-                    need_capital_set.append(sec)
+        need_capital_set = unique if need_shares else derive_limits
         if need_capital_set:
             capital_problems = self._get_capital_changes_batch(tuple(need_capital_set), day, real_dl)
             if need_shares:
@@ -2912,8 +2888,8 @@ class PointInTimeMarketData:
                         daily_today_by_sec[sec] = bars[0]
             need_intraday.extend(sec for sec in unique if sec not in daily_today_by_sec)
 
-        if need_limits:
-            non_index = tuple(sec for sec in unique if not is_index_security(sec))
+        if derive_limits:
+            non_index = derive_limits
             prior_end = day - timedelta(days=1)
             prior_bars_map: dict[Security, tuple[HistoricalDailyBar, ...]] = {}
             if non_index and prior_end >= _MIN_HISTORY_DATE:
@@ -2929,14 +2905,15 @@ class PointInTimeMarketData:
         if need_intraday:
             intraday_problems = self._get_intraday_batch(tuple(need_intraday), day, real_dl)
 
-        prefetched_limit_static: set[Security] = set()
-        if need_limits:
-            need_limit_static = tuple(sec for sec in unique if is_ordinary_stock(sec))
+        prefetched_limit_static: dict[Security, SecurityFacts | Problem] = {}
+        if derive_limits:
+            need_limit_static = tuple(sec for sec in derive_limits if is_ordinary_stock(sec))
             if need_limit_static:
                 limit_fields = ("listing_date", "st") if self._approximations.static_facts else ("listing_date",)
-                self._fetch_static_facts_batch(need_limit_static, limit_fields, real_dl, tolerate_read_failed=True)
-                prefetched_limit_static.update(need_limit_static)
-            self._prefetch_etf_limit_ratios(unique, real_dl)
+                prefetched_limit_static = self._fetch_static_facts_batch(
+                    need_limit_static, limit_fields, real_dl, tolerate_read_failed=True
+                )
+            self._prefetch_etf_limit_ratios(derive_limits, real_dl)
 
         candidate_static_fields = (
             ("name", "listing_date", "industry", "blocks", "t_plus_zero", "st")
@@ -2950,10 +2927,14 @@ class PointInTimeMarketData:
         if static_fetch_fields:
             grouped_static: dict[tuple[str, ...], list[Security]] = {}
             for sec in unique:
+                history = records.get(sec)
+                has_st = isinstance(history, Problem) or (
+                    isinstance(history, HistoricalPriceLimits) and history.st is not None
+                )
                 sec_fields = tuple(
                     field_name
                     for field_name in static_fetch_fields
-                    if (field_name != "st" or is_ordinary_stock(sec))
+                    if (field_name != "st" or (is_ordinary_stock(sec) and not has_st))
                     and (field_name != "t_plus_zero" or is_etf_security(sec))
                 )
                 if not sec_fields:
@@ -2976,12 +2957,13 @@ class PointInTimeMarketData:
                 real_dl,
                 requested_fields=requested,
                 static_entry=static_entry,
+                historical=records.get(sec),
                 daily_bar_today=daily_today_by_sec.get(sec),
                 intraday_problem=intraday_problems.get(sec),
                 capital_problem=capital_problems.get(sec),
                 share_fallback_entry=share_fallback_map.get(sec),
                 share_fallback_prefetched=sec in share_fallback_prefetched,
-                limit_static_prefetched=sec in prefetched_limit_static,
+                limit_static=prefetched_limit_static.get(sec),
             )
         return out
 

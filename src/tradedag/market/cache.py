@@ -10,8 +10,10 @@ from decimal import Decimal
 from threading import TIMEOUT_MAX, Condition, Event, Lock
 from time import monotonic
 
-from tradedag_sdk.data import BookLevel, DragonBoard, LimitBasis, LimitEvent, Quote, SecurityFacts, Stamp
+from tradedag_sdk.data import BookLevel, DragonBoard, LimitEvent, Quote, SecurityFacts, Stamp
 from tradedag_sdk.types import BEIJING, Clock, Problem, Rejected, Security
+
+from ._closing_limits import ClosingLimitStatus
 
 type Prices = tuple[Decimal | None, Decimal | None]
 
@@ -385,24 +387,6 @@ class CachedLimitDay:
     events: tuple[LimitEvent, ...]
 
 
-@dataclass(frozen=True)
-class CachedClosingLimit:
-    """
-    单只证券在指定已收盘交易日的收盘封板补算缓存条目；无法确认收盘状态时 `event` 与 `basis` 为 None。
-    """
-
-    stamp: Stamp
-    event: LimitEvent | None = None
-    basis: LimitBasis | None = None
-
-    @property
-    def resolvable(self) -> bool:
-        """
-        返回该缓存条目是否包含可确认的收盘封板事件与依据。
-        """
-        return self.event is not None and self.basis is not None
-
-
 class MarketCache:
     """
     宿主持有的统一行情缓存模块：按证券无损合并报价与辅助事实字段组，固定当日开昨收，并按日复用已收盘事件。
@@ -421,7 +405,7 @@ class MarketCache:
         self._facts = LruCache[Security, _FactsSlot](capacity)
         self._boards = LruCache[date, DragonBoard](event_days_capacity)
         self._limit_days = LruCache[date, CachedLimitDay](event_days_capacity)
-        self._closing_limits = LruCache[tuple[Security, date], CachedClosingLimit](capacity)
+        self._closing_limits = LruCache[tuple[Security, date], ClosingLimitStatus](capacity)
 
     def _today(self) -> date:
         return self._clock.now().astimezone(BEIJING).date()
@@ -1092,7 +1076,7 @@ class MarketCache:
 
     def lookup_closing_limit(
         self, security: Security, day: date, as_of: datetime
-    ) -> tuple[CachedClosingLimit | None, bool]:
+    ) -> tuple[ClosingLimitStatus | None, bool]:
         """
         查询单股单日已核实的收盘封板补算缓存，返回 `(缓存条目或 None, 是否在截点前尚未收盘)`。
         """
@@ -1106,24 +1090,9 @@ class MarketCache:
             return cached, False
         return None, False
 
-    def store_closing_limit(
-        self,
-        security: Security,
-        day: date,
-        stamp: Stamp,
-        *,
-        event: LimitEvent | None = None,
-        basis: LimitBasis | None = None,
-    ) -> None:
+    def store_closing_limit(self, security: Security, status: ClosingLimitStatus) -> None:
         """
-        缓存单股已收盘封板补算结果或不可解析负缓存；已确认正向结果不会被负缓存覆盖。
+        只在内存中复用已确认的封板状态，未知结果允许下一次读取重试。
         """
-        key = (_identity(security), day)
-        entry = CachedClosingLimit(stamp=stamp, event=event, basis=basis)
-
-        def merge(current: CachedClosingLimit | None) -> CachedClosingLimit:
-            if current is not None and current.resolvable and not entry.resolvable:
-                return current
-            return entry
-
-        self._closing_limits.update(key, merge)
+        if status.sealed is not None:
+            self._closing_limits.put((_identity(security), status.day), status)

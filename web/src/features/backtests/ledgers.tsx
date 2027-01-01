@@ -53,6 +53,8 @@ export interface BacktestExtraTab {
 
 export interface BacktestLedgersCardProps {
   detail: BacktestReportDetail;
+  activeTab: string;
+  onTabChange: (next: string) => void;
   activeUnitId?: string;
   selectedDate?: string | null;
   onClearDateFilter?: () => void;
@@ -61,13 +63,14 @@ export interface BacktestLedgersCardProps {
 
 export function BacktestLedgersCard({
   detail,
+  activeTab,
+  onTabChange,
   activeUnitId,
   selectedDate,
   onClearDateFilter,
   extraTabs = [],
 }: BacktestLedgersCardProps) {
   const reportId = detail.summary.report_id;
-  const [activeTab, setActiveTab] = useState<string>("orders");
   const [order, setOrder] = useState<SortOrder>("asc");
   const pagination = usePagination({
     initialPageSize: 50,
@@ -129,7 +132,7 @@ export function BacktestLedgersCard({
         <Tabs
           value={activeTab}
           onValueChange={(next) => {
-            if (typeof next === "string") setActiveTab(next);
+            if (typeof next === "string") onTabChange(next);
           }}
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/35 px-4 py-2.5">

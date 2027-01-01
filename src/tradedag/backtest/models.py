@@ -170,6 +170,77 @@ class BacktestDiagnosticCount:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
+class BacktestIssueImpact:
+    """
+    同一根因在一个下游节点造成的跳过或阻断，保留节点自身的失败说明。
+    """
+
+    node_id: Annotated[str, Field(description="下游节点标识")]
+    node_name: Annotated[str, Field(description="下游节点在锁定修订中的名称")]
+    status: Annotated[str, Field(description="下游节点的实际状态，blocked 表示受上游阻断")]
+    reason: Annotated[str, Field(description="下游影响或失败原因")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestIssueSample:
+    """
+    释放普通逐股明细前提取的根因样本，可按轮次标识定位原始摘要。
+    """
+
+    run_id: Annotated[str, Field(description="轮次标识")]
+    sequence: Annotated[int, Field(ge=1, description="轮次在报告中的全局顺序，从 1 开始")]
+    trading_date: Annotated[date, Field(description="轮次所属交易日")]
+    security: Annotated[Security | None, Field(description="涉及证券，公共问题为空")]
+    affected_node_count: Annotated[int, Field(ge=0, description="该根因在本轮影响的下游节点数，含阻断")]
+    impacts: Annotated[tuple[BacktestIssueImpact, ...], Field(description="至多六个下游节点，优先保留失败与阻断原因")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestIssueGroup:
+    """
+    按工作流、源节点、公式输出、问题代码、字段及原因汇总根因和下游传播次数。
+    """
+
+    workflow_id: Annotated[str, Field(description="问题源节点所属工作流标识")]
+    source_node_id: Annotated[str, Field(description="问题源节点标识")]
+    source_node_name: Annotated[str, Field(description="问题源节点在锁定修订中的名称")]
+    code: Annotated[str, Field(description="问题代码或异常节点状态")]
+    field: Annotated[str | None, Field(description="缺失或异常字段标识，未提供时为空")]
+    formula_id: Annotated[str | None, Field(description="发生问题的公式标识")]
+    output: Annotated[str | None, Field(description="发生问题的公式输出")]
+    function: Annotated[str | None, Field(description="发生问题的公式函数")]
+    reason: Annotated[str, Field(description="根因说明")]
+    root_count: Annotated[int, Field(ge=1, description="同轮同证券只计一次的根因次数")]
+    propagation_count: Annotated[int, Field(ge=0, description="各根因实际造成的下游跳过次数，同一节点同一证券只计一次")]
+    affected_day_count: Annotated[int, Field(ge=0, description="本组涉及的交易日数")]
+    affected_security_count: Annotated[int, Field(ge=0, description="本组涉及的不同证券数")]
+    blocked_node_count: Annotated[int, Field(ge=0, description="本组关联的上游阻断次数，按轮次和节点去重")]
+    replace_failure_count: Annotated[int, Field(ge=0, description="本组关联的股票池覆盖执行失败次数，按轮次和节点去重")]
+    samples: Annotated[tuple[BacktestIssueSample, ...], Field(description="至多十个轮次与证券样本")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestDataIssues:
+    """
+    全区间根因和传播次数，分组与样本截断不影响总数。
+    """
+
+    root_count: Annotated[int, Field(ge=0, description="按轮次、源节点、证券、字段与问题去重的根因总数")]
+    propagation_count: Annotated[
+        int, Field(ge=0, description="全部根因实际造成的下游成员跳过次数，同一根因在同一节点多个出口只计一次")
+    ]
+    affected_day_count: Annotated[int, Field(ge=0, description="全部根因涉及的交易日数")]
+    affected_security_count: Annotated[int, Field(ge=0, description="全部根因涉及的不同证券数")]
+    blocked_node_count: Annotated[int, Field(ge=0, description="因上游阻断未执行的节点次数，按轮次和节点去重")]
+    replace_failure_count: Annotated[int, Field(ge=0, description="股票池覆盖执行失败次数，按轮次和节点去重")]
+    groups: Annotated[tuple[BacktestIssueGroup, ...], Field(description="根因次数排名前二十的分组与可追溯样本")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
 class BacktestAssumptionsSummary:
     """
     回测与画布回放假设及数据质量汇总：披露近似开关使用计数、亚分钟合并、远期分时包络、分钟级分笔插值日、分笔降级、停牌退市警示及跳过/数据异常统计。
@@ -181,7 +252,7 @@ class BacktestAssumptionsSummary:
         Field(description="运行期间实际触发过的历史近似标识列表"),
     ] = ()
     book_pricing_count: Annotated[int, Field(ge=0, description="盘口档位定价近似实际触发次数")] = 0
-    static_facts_count: Annotated[int, Field(ge=0, description="静态板块/行业与场内 ETF 属性近似实际触发次数")] = 0
+    static_facts_count: Annotated[int, Field(ge=0, description="静态板块/行业、ST 与场内 ETF 属性近似实际触发次数")] = 0
     non_pit_sources_count: Annotated[int, Field(ge=0, description="非时点选股目录近似实际触发次数")] = 0
     unknown_listing_count: Annotated[int, Field(ge=0, description="近似目录保留的上市日期未知证券数（去重）")] = 0
     coalesced_triggers: Annotated[
@@ -226,8 +297,11 @@ class BacktestAssumptionsSummary:
     ] = 0
     data_issue_reasons: Annotated[
         tuple[BacktestDiagnosticCount, ...],
-        Field(description="节点异常与端口跳过原因 Top 20 聚合计数（按次数降序、原因升序）"),
+        Field(description="数据问题原因 Top 20，新报告按根因去重，旧报告沿用原节点及成员计数"),
     ] = ()
+    data_issues: Annotated[
+        BacktestDataIssues | None, Field(description="全区间数据问题的根因、传播计数和轮次样本，旧报告为空")
+    ] = None
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -1079,12 +1153,16 @@ __all__ = [
     "BacktestConfigPreview",
     "BacktestDailyPosition",
     "BacktestDailySnapshot",
+    "BacktestDataIssues",
     "BacktestDeleteResult",
     "BacktestDiagnosticCount",
     "BacktestDividendRecord",
     "BacktestEquityPoint",
     "BacktestFineFallback",
     "BacktestHoldingSummary",
+    "BacktestIssueGroup",
+    "BacktestIssueImpact",
+    "BacktestIssueSample",
     "BacktestLedgerTotals",
     "BacktestManualEntryPreview",
     "BacktestMatchingConfig",

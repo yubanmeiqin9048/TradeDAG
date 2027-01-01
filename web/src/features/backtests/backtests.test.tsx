@@ -366,7 +366,7 @@ it("新建多工作流多回测单元表单支持前置触发校验、逐单元�
   const volCapInput = screen.getByLabelText("成交量参与比例上限 (%)");
   fireEvent.change(volCapInput, { target: { value: "30" } });
 
-  await user.click(screen.getByRole("switch", { name: "静态板块/行业与 ETF 属性近似" }));
+  await user.click(screen.getByRole("switch", { name: "静态板块/行业、ST 与 ETF 属性近似" }));
   await user.click(screen.getByRole("switch", { name: "非时点选股目录近似" }));
   await user.click(screen.getByRole("switch", { name: "保留全量轮次节点追踪明细" }));
 
@@ -925,7 +925,7 @@ it("报告详情页醒目展示锁定修订、假设与降级/停牌警示横幅
 
   const warnBanner = screen.getByRole("region", { name: "假设与数据质量警示" });
   expect(within(warnBanner).getByText(/盘口档位定价近似/)).toBeInTheDocument();
-  expect(within(warnBanner).getByText(/静态板块\/行业与 ETF 属性近似/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/静态板块\/行业、ST 与 ETF 属性近似/)).toBeInTheDocument();
   expect(within(warnBanner).getByText(/非时点选股目录近似/)).toBeInTheDocument();
   expect(within(warnBanner).getByText(/高频轮询入口.*15s → 60s/)).toBeInTheDocument();
   expect(within(warnBanner).getByText(/分笔降级 3 笔/)).toBeInTheDocument();

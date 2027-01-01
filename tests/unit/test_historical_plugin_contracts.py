@@ -205,6 +205,7 @@ def test_market_v9_historical_models_capability_managed_reader_and_service() -> 
         HistoricalMinuteBar,
         HistoricalMinuteKind,
         HistoricalOpeningAuction,
+        HistoricalPriceLimits,
         HistoricalTradeKind,
         HistoricalTrades,
         HistoricalTradeSide,
@@ -252,6 +253,7 @@ def test_market_v9_historical_models_capability_managed_reader_and_service() -> 
         "HistoricalDailyMoneyFlow",
         "HistoricalDailyMoneyFlows",
         "HistoricalOpeningAuction",
+        "HistoricalPriceLimits",
         "CorporateAction",
         "CapitalChanges",
     ):
@@ -447,6 +449,27 @@ def test_market_v9_historical_models_capability_managed_reader_and_service() -> 
     assert missing_trades.value.problem.code == "missing_input"
     assert base_cap.daily_money_flows((sec,), date(2026, 6, 1), day, deadline) == {}
     assert base_cap.opening_auctions((sec,), day, deadline) == {}
+    assert base_cap.historical_price_limits((sec,), day, deadline) == {}
+
+    clock = _FixedClock(now)
+    unsupported = ManagedMarketReader("default", base_cap)
+    service = MarketService(clock, unsupported, source="default")
+    try:
+        assert service.historical_price_limits_many((sec,), day, deadline) == {}
+        assert service.observation is None
+    finally:
+        service.close()
+        unsupported.drain()
+
+    etf = Security("SH", "510300")
+    other = Security("SZ", "000001")
+    missing = Security("SZ", "000002")
+    skipped = Security("SZ", "000003")
+    limits = HistoricalPriceLimits(sec, day, raw_stamp, st=False)
+    etf_limits = HistoricalPriceLimits(etf, day, raw_stamp, Decimal("3.123"), Decimal("2.555"))
+    unrestricted = HistoricalPriceLimits(other, day, raw_stamp, unrestricted=True)
+    problem = Problem("missing_input", "历史交易限制缺失。", subject=missing)
+    batches: list[tuple[tuple[Security, ...], date, datetime]] = []
 
     class _FullV9Market(_BaseV9Market):
         def historical_trades(
@@ -483,7 +506,18 @@ def test_market_v9_historical_models_capability_managed_reader_and_service() -> 
             del trading_date, deadline, stop
             return {sec: opening_auction} if sec in securities else {}
 
-    clock = _FixedClock(now)
+        def historical_price_limits(
+            self,
+            securities: tuple[Security, ...],
+            trading_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, HistoricalPriceLimits | Problem]:
+            assert managed.has_in_flight and stop is not None and not stop.is_set()
+            batches.append((securities, trading_date, deadline))
+            return {sec: limits, etf: etf_limits, other: unrestricted, missing: problem}
+
     managed = ManagedMarketReader("demo_mkt", _FullV9Market())
     got_managed_flows = managed.daily_money_flows((sec,), date(2026, 6, 1), day, deadline)
     assert got_managed_flows == {sec: money_flows}
@@ -511,6 +545,19 @@ def test_market_v9_historical_models_capability_managed_reader_and_service() -> 
         assert got_trades.stamp.source == "demo_mkt"
         assert got_trades.ticks[0].kind == "opening_match"
 
+        batch = (sec, etf, other, missing, skipped)
+        assert router.historical_price_limits_many((), day, deadline) == {}
+        got_limits = router.historical_price_limits_many((replace(sec, name="当前名称"), *batch), day, deadline)
+        assert batches == [(batch, day, deadline)]
+        assert batches[0][0][0].name is None
+        bound_stamp = replace(raw_stamp, source="demo_mkt")
+        assert got_limits == {
+            sec: replace(limits, stamp=bound_stamp),
+            etf: replace(etf_limits, stamp=bound_stamp),
+            other: replace(unrestricted, stamp=bound_stamp),
+            missing: problem,
+        }
+
         with pytest.raises(Rejected) as bad_range:
             router.daily_bars_range(sec, date(2026, 6, 10), date(2026, 6, 1), deadline)
         assert bad_range.value.problem.code == "invalid"
@@ -527,6 +574,9 @@ def test_market_v9_historical_models_capability_managed_reader_and_service() -> 
     with pytest.raises(Rejected) as closed_auction_err:
         managed.opening_auctions((sec,), day, deadline)
     assert closed_auction_err.value.problem.code == "read_failed"
+    with pytest.raises(Rejected) as closed_limits_err:
+        managed.historical_price_limits((sec,), day, deadline)
+    assert closed_limits_err.value.problem.code == "read_failed"
 
 
 def _write_pkg_plugin(root: Path, plugin_id: str, capabilities: str, source: str) -> Path:

@@ -60,6 +60,7 @@ from tradedag_sdk.market import (
     HistoricalDailyMoneyFlows,
     HistoricalIntraday,
     HistoricalOpeningAuction,
+    HistoricalPriceLimits,
     HistoricalTrades,
     LimitEvents,
     MarketCapability,
@@ -773,6 +774,23 @@ class ManagedMarketReader(MarketCapability):
         return self._run(
             stop,
             lambda signal: self._capability.opening_auctions(securities, trading_date, deadline, stop=signal),
+        )
+
+    @property
+    def supports_historical_price_limits(self) -> bool:
+        return self._capability.supports_historical_price_limits
+
+    def historical_price_limits(
+        self,
+        securities: tuple[Security, ...],
+        trading_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> dict[Security, HistoricalPriceLimits | Problem]:
+        return self._run(
+            stop,
+            lambda signal: self._capability.historical_price_limits(securities, trading_date, deadline, stop=signal),
         )
 
     def revoke(self) -> None:

@@ -1,207 +1,222 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
-from typing import Literal
+from decimal import Decimal
 
 from tradedag_sdk.data import (
     CapitalChanges,
-    CorporateAction,
     HistoricalDailyBar,
+    HistoricalDailyBars,
+    HistoricalPriceLimits,
     LimitBasis,
     LimitEvent,
+    LimitEvents,
     SecurityFacts,
+    Stamp,
 )
-from tradedag_sdk.types import Security, is_ordinary_stock, price_tick
+from tradedag_sdk.types import Problem, Rejected, Security, is_ordinary_stock, price_tick
 
-_STAR_MARKET_CODE_PREFIX = "688"
-_CHINEXT_CODE_PREFIXES = ("300", "301")
-_CHINEXT_LIMIT_REFORM_DATE = date(2020, 8, 24)
-_RISK_WARNING_LIMIT_REFORM_DATE = date(2026, 7, 6)
-_RISK_WARNING_NAME_PREFIXES = ("ST", "*ST")
-_UNPRICED_NAME_PREFIXES = ("N", "C", "S")
-CLOSING_LIMIT_FACTS_FIELDS = ("name", "ordinary_a_share", "listing_date")
-_CLOSING_LIMIT_FACTS_FIELD_SET = frozenset(CLOSING_LIMIT_FACTS_FIELDS)
+from tradedag.kernel.rules import is_valid_price
+
+from ._price_limits import apply_ex_reference, group_corporate_actions, resolve_price_limits
 
 
 @dataclass(frozen=True)
-class ClosingLimitOutcome:
-    trading_date: date
-    event: LimitEvent | None = None
+class ClosingLimitStatus:
+    day: date
+    stamp: Stamp
+    sealed: bool | None = None
     basis: LimitBasis | None = None
+    problem: Problem | None = None
 
-    @property
-    def resolvable(self) -> bool:
-        return self.event is not None and self.basis is not None
-
-
-def facts_usable_for_closing_limits(facts: SecurityFacts) -> bool:
-    return not any(p.field is None or p.field in _CLOSING_LIMIT_FACTS_FIELD_SET for p in facts.problems)
+    def event(self) -> LimitEvent:
+        assert self.basis is not None and self.sealed is not None
+        return LimitEvent(self.basis.security, self.day, "sealed" if self.sealed else "unsealed")
 
 
-def closing_limit_ratio(security: Security, name: str | None, ordinary: bool | None, day: date) -> int | None:
-    if not is_ordinary_stock(security):
-        return None
-    label = (name or "").strip().upper()
-    risk = label.startswith(_RISK_WARNING_NAME_PREFIXES)
-    if ordinary is not True or not label or "退" in label or (not risk and label.startswith(_UNPRICED_NAME_PREFIXES)):
-        return None
-    if security.code.startswith(_STAR_MARKET_CODE_PREFIX):
-        return 20
-    if security.code.startswith(_CHINEXT_CODE_PREFIXES):
-        return 20 if day >= _CHINEXT_LIMIT_REFORM_DATE else None
-    if day < _RISK_WARNING_LIMIT_REFORM_DATE:
-        return None
-    return 10
-
-
-def split_eligible_days(
-    security: Security,
-    days: tuple[date, ...],
-    sessions: tuple[date, ...],
-    facts: SecurityFacts,
-) -> tuple[tuple[date, ...], tuple[date, ...]]:
-    session_index = {day: idx for idx, day in enumerate(sessions)}
-    name = facts.security.name
-    ordinary = facts.ordinary_a_share
-    listing_date = facts.listing_date
-    eligible: list[date] = []
-    ineligible: list[date] = []
-    for day in days:
-        idx = session_index.get(day)
-        if (
-            idx is None
-            or idx < 5
-            or listing_date is None
-            or listing_date > sessions[idx - 5]
-            or closing_limit_ratio(security, name, ordinary, day) is None
-        ):
-            ineligible.append(day)
-        else:
-            eligible.append(day)
-    return tuple(eligible), tuple(ineligible)
-
-
-def _quantize(value: Decimal, tick: Decimal) -> Decimal:
-    return value.quantize(tick, rounding=ROUND_HALF_UP)
-
-
-def _valid_daily_bar(bar: HistoricalDailyBar, *, tick: Decimal) -> bool:
+def _valid_daily_bar(bar: HistoricalDailyBar, tick: Decimal) -> bool:
     prices = (bar.open, bar.high, bar.low, bar.close)
-    if any(not p.is_finite() or p <= 0 or p != _quantize(p, tick) for p in prices):
-        return False
     return (
-        bar.volume_shares is not None
+        all(is_valid_price(p, tick) for p in prices)
+        and bar.volume_shares is not None
         and bar.volume_shares.is_finite()
         and bar.volume_shares > 0
         and bar.low <= min(bar.open, bar.close) <= max(bar.open, bar.close) <= bar.high
     )
 
 
-def _price_effect_actions(actions: tuple[CorporateAction, ...], day: date) -> tuple[CorporateAction, ...]:
-    return tuple(
-        action
-        for action in actions
-        if action.ex_date == day
-        and (action.cash_dividend_per_10 != 0 or action.bonus_shares_per_10 != 0 or action.rights_shares_per_10 != 0)
+def _unknown(sec: Security, day: date, stamp: Stamp, reason: str) -> ClosingLimitStatus:
+    problem = Problem("missing_input", f"收盘封板无法确定，{reason}", subject=sec, field="sealed")
+    return ClosingLimitStatus(day, stamp, problem=problem)
+
+
+def _closing_status(
+    sec: Security,
+    current: HistoricalDailyBar,
+    previous: HistoricalDailyBar | None,
+    stamp: Stamp,
+    facts: SecurityFacts | Problem | None,
+    capital: CapitalChanges | Problem | None,
+    historical: HistoricalPriceLimits | Problem | None,
+    held_days: Callable[[date, date], int],
+    allow_static: bool,
+) -> ClosingLimitStatus:
+    day = current.trading_date
+    tick = price_tick(sec)
+    listing_date = None
+    static_st = None
+    if isinstance(facts, SecurityFacts):
+        sec = facts.security
+        listing_date = facts.listing_date
+        if allow_static and not any(p.field in (None, "st") for p in facts.problems):
+            static_st = facts.st
+    if isinstance(historical, Problem):
+        return _unknown(sec, day, stamp, historical.message)
+    direct = historical is not None and historical.has_price_rule
+    if not direct and isinstance(facts, Problem):
+        return _unknown(sec, day, stamp, facts.message)
+    reference = None
+    adjusted = False
+    if not direct and previous is not None and _valid_daily_bar(previous, tick) and isinstance(capital, CapitalChanges):
+        reference = previous.close
+        relevant = tuple(action for action in capital.actions if previous.trading_date < action.ex_date <= day)
+        try:
+            for action in group_corporate_actions(relevant, through=day):
+                reference = apply_ex_reference(reference, action, tick)
+                adjusted = True
+        except Rejected as exc:
+            return _unknown(sec, day, stamp, exc.problem.message)
+    limits = resolve_price_limits(
+        sec, day, reference, historical=historical, listing_date=listing_date, held_days=held_days, static_st=static_st
     )
-
-
-def _reference_price(
-    previous_close: Decimal,
-    actions: tuple[CorporateAction, ...],
-    *,
-    tick: Decimal,
-) -> Decimal | None:
-    previous = previous_close
-    for action in actions:
-        values = (
-            action.cash_dividend_per_10,
-            action.rights_price,
-            action.bonus_shares_per_10,
-            action.rights_shares_per_10,
-        )
-        if any(not value.is_finite() or value < 0 for value in values):
-            return None
-        cash, rights_price, bonus, rights = values
-        denominator = Decimal(10) + bonus + rights
-        if denominator <= 0:
-            return None
-        previous = (previous * Decimal(10) - cash + rights_price * rights) / denominator
-    if not previous.is_finite() or previous <= 0:
-        return None
-    ref = _quantize(previous, tick)
-    return ref if ref.is_finite() and ref > 0 else None
-
-
-def _derived_limits(
-    reference: Decimal | None,
-    ratio: int | None,
-    *,
-    tick: Decimal,
-) -> tuple[Decimal | None, Decimal | None]:
-    if ratio is None or reference is None or not reference.is_finite() or reference <= 0:
-        return None, None
-    upper = max(reference + tick, _quantize(reference * Decimal(100 + ratio) / Decimal(100), tick))
-    lower = max(tick, min(reference - tick, _quantize(reference * Decimal(100 - ratio) / Decimal(100), tick)))
-    return upper, lower
+    if limits.status == "unknown" and reference is None and isinstance(capital, Problem):
+        return _unknown(sec, day, stamp, capital.message)
+    basis = LimitBasis(
+        sec,
+        day,
+        previous.trading_date if previous and reference is not None else None,
+        reference,
+        limits.ratio,
+        limits.upper,
+        current.close,
+        adjusted,
+        limits.method,
+    )
+    if limits.status == "unrestricted":
+        return ClosingLimitStatus(day, stamp, False, basis)
+    if limits.candidates:
+        viable = [band for band in limits.candidates if band.lower <= current.low and current.high <= band.upper]
+        if not viable:
+            return _unknown(sec, day, stamp, "当日行情超出适用涨跌停价格范围")
+        basis = replace(basis, high=current.high, low=current.low)
+        upper_prices = {band.upper for band in viable}
+        if current.close not in upper_prices:
+            basis = replace(basis, method="excluded", upper_limit=None, ratio=None)
+            return ClosingLimitStatus(day, stamp, False, basis)
+        if len(upper_prices) == 1:
+            ratio = viable[0].ratio if len(viable) == 1 else None
+            basis = replace(basis, method="rule", upper_limit=current.close, ratio=ratio)
+            return ClosingLimitStatus(day, stamp, True, basis)
+    if (limits.upper is not None and current.high > limits.upper) or (
+        limits.lower is not None and current.low < limits.lower
+    ):
+        return _unknown(sec, day, stamp, "当日行情超出适用涨跌停价格范围")
+    if limits.upper is None:
+        return _unknown(sec, day, stamp, limits.reason or "缺少当日涨停价")
+    return ClosingLimitStatus(day, stamp, current.close == limits.upper, basis)
 
 
 def derive_closing_limits(
-    security: Security,
-    days: tuple[date, ...],
-    sessions: tuple[date, ...],
+    requests: Mapping[Security, Sequence[date]],
+    previous_dates: Mapping[date, date],
     *,
-    facts: SecurityFacts,
-    daily_bars: Mapping[date, HistoricalDailyBar],
-    capital_changes: CapitalChanges,
-) -> dict[date, ClosingLimitOutcome]:
-    session_index = {day: idx for idx, day in enumerate(sessions)}
-    tick = price_tick(security)
-    observed = Security(security.market, security.code, facts.security.name)
-    outcomes: dict[date, ClosingLimitOutcome] = {}
-    for day in days:
-        idx = session_index.get(day)
-        ratio = closing_limit_ratio(security, facts.security.name, facts.ordinary_a_share, day)
-        if (
-            idx is None
-            or idx < 5
-            or facts.listing_date is None
-            or facts.listing_date > sessions[idx - 5]
-            or ratio is None
-        ):
-            outcomes[day] = ClosingLimitOutcome(day)
-            continue
-        prev_day = sessions[idx - 1]
-        before = daily_bars.get(prev_day)
-        current = daily_bars.get(day)
-        if (
-            before is None
-            or current is None
-            or not _valid_daily_bar(before, tick=tick)
-            or not _valid_daily_bar(current, tick=tick)
-        ):
-            outcomes[day] = ClosingLimitOutcome(day)
-            continue
-        daily_actions = _price_effect_actions(capital_changes.actions, day)
-        reference = _reference_price(before.close, daily_actions, tick=tick)
-        upper, lower = _derived_limits(reference, ratio, tick=tick)
-        if reference is None or upper is None or lower is None or current.high > upper or current.low < lower:
-            outcomes[day] = ClosingLimitOutcome(day)
-            continue
-        status: Literal["sealed", "unsealed"] = "sealed" if current.close == upper else "unsealed"
-        event = LimitEvent(observed, day, status)
-        basis = LimitBasis(
-            observed,
-            day,
-            prev_day,
-            reference,
-            Decimal(ratio) / Decimal(100),
-            upper,
-            current.close,
-            bool(daily_actions),
-        )
-        outcomes[day] = ClosingLimitOutcome(day, event=event, basis=basis)
-    return outcomes
+    held_days: Callable[[date, date], int],
+    read_limits: Callable[[tuple[Security, ...], date], Mapping[Security, HistoricalPriceLimits | Problem]],
+    read_bars: Callable[[tuple[Security, ...], date, date], Mapping[Security, HistoricalDailyBars | Problem]],
+    read_facts: Callable[[tuple[Security, ...]], Mapping[Security, SecurityFacts | Problem]],
+    read_capital: Callable[[tuple[Security, ...], date], Mapping[Security, CapitalChanges | Problem]],
+    stamp: Stamp,
+    allow_static: bool = False,
+) -> dict[Security, dict[date, ClosingLimitStatus]]:
+    results: dict[Security, dict[date, ClosingLimitStatus]] = {sec: {} for sec in requests}
+    by_day: dict[date, list[Security]] = {}
+    for sec, days in requests.items():
+        for day in days:
+            by_day.setdefault(day, []).append(sec)
+    if not by_day:
+        return results
+    raw = {day: read_limits(tuple(secs), day) for day, secs in by_day.items()}
+    eligible = tuple(
+        sec for sec, days in requests.items() if is_ordinary_stock(sec) or any(sec in raw[d] for d in days)
+    )
+    if not eligible:
+        return results
+    bars = read_bars(eligible, previous_dates[min(by_day)], max(by_day))
+    pending: dict[Security, list[HistoricalDailyBar]] = {}
+    by_security: dict[Security, dict[date, HistoricalDailyBar]] = {}
+    need_rules: set[Security] = set()
+    for sec in eligible:
+        entry = bars.get(sec)
+        series = {bar.trading_date: bar for bar in entry.bars} if isinstance(entry, HistoricalDailyBars) else {}
+        by_security[sec] = series
+        for day in requests[sec]:
+            current = series.get(day)
+            historical = raw[day].get(sec)
+            if current is None or not _valid_daily_bar(current, price_tick(sec)):
+                reason = entry.message if isinstance(entry, Problem) else "缺少有效不复权日线"
+                results[sec][day] = _unknown(sec, day, stamp, reason)
+                continue
+            assert isinstance(entry, HistoricalDailyBars)
+            direct = isinstance(historical, HistoricalPriceLimits) and historical.has_price_rule
+            if not direct and is_ordinary_stock(sec) and current.close < current.high:
+                basis = LimitBasis(sec, day, None, None, None, None, current.close, False, "below_high", current.high)
+                results[sec][day] = ClosingLimitStatus(day, entry.stamp, False, basis)
+                continue
+            pending.setdefault(sec, []).append(current)
+            if not direct and not isinstance(historical, Problem):
+                need_rules.add(sec)
+    keys = tuple(sec for sec in pending if sec in need_rules)
+    facts = read_facts(keys) if keys else {}
+    capital = read_capital(keys, max(by_day)) if keys else {}
+    for sec, current_bars in pending.items():
+        entry = bars[sec]
+        assert isinstance(entry, HistoricalDailyBars)
+        for bar in current_bars:
+            day = bar.trading_date
+            historical = raw[day].get(sec)
+            sources = [entry.stamp]
+            sources.extend(
+                item.stamp
+                for item in (historical, facts.get(sec), capital.get(sec))
+                if item is not None and not isinstance(item, Problem)
+            )
+            latest = max(sources, key=lambda item: item.received_at)
+            results[sec][day] = _closing_status(
+                sec,
+                bar,
+                by_security[sec].get(previous_dates[day]),
+                latest,
+                facts.get(sec),
+                capital.get(sec),
+                historical,
+                held_days,
+                allow_static,
+            )
+    return results
+
+
+def merge_closing_statuses(
+    events: LimitEvents, native: Sequence[LimitEvent], statuses: Sequence[ClosingLimitStatus]
+) -> LimitEvents:
+    if not statuses:
+        return events
+    latest = max((status.stamp for status in statuses), key=lambda item: item.received_at)
+    bases = tuple(status.basis for status in statuses if status.basis is not None)
+    return replace(
+        events,
+        stamp=replace(latest, limit_basis=bases),
+        events=tuple(native) + tuple(status.event() for status in statuses if status.sealed is not None),
+        closing_problems=tuple((status.day, status.problem) for status in statuses if status.problem is not None),
+    )

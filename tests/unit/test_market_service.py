@@ -22,6 +22,7 @@ from tradedag_sdk.data import (
     HistoricalIntraday,
     HistoricalMinuteBar,
     HistoricalOpeningAuction,
+    HistoricalPriceLimits,
     History,
     InputSpec,
     LimitBasis,
@@ -244,14 +245,7 @@ def test_only_uncovered_security_days_are_supplemented_and_cached() -> None:
 
     result = market.supplement_limit_events(STOCK, original, START, END)
     expected_basis = LimitBasis(
-        replace(STOCK, name="普通股"),
-        days[3],
-        days[2],
-        Decimal("10.00"),
-        Decimal("0.10"),
-        Decimal("11.00"),
-        Decimal("10.00"),
-        False,
+        STOCK, days[3], None, None, None, None, Decimal("10.00"), False, "below_high", Decimal("10.50")
     )
     expected_event = LimitEvent(replace(STOCK, name="普通股"), days[3], "unsealed")
     assert result.events == (sealed, broken, expected_event)
@@ -277,15 +271,16 @@ def test_only_uncovered_security_days_are_supplemented_and_cached() -> None:
     calls_after_batch = len(reader.calls)
     assert market.supplement_limit_events(etf, original, START, END) is original
     assert market.supplement_limit_events(star, original, START, END).events == star_res.events
-    assert len(reader.calls) == calls_after_batch
+    assert reader.calls[calls_after_batch:] == [
+        ("daily_bars_range", ((star,), market.previous_trading_days(days[0], 2)[0], days[1]))
+    ]
 
     pre_reform_days = market.previous_trading_days(date(2026, 6, 12), 2)
     pre_events = LimitEvents(_stamp(clock), frozenset(), (), pre_reform_days)
     pre_res = market.supplement_limit_events(STOCK, pre_events, START, END)
-    assert pre_res is pre_events
-    calls_after_pre = len(reader.calls)
-    assert market.supplement_limit_events(STOCK, pre_events, START, END) is pre_events
-    assert len(reader.calls) == calls_after_pre
+    assert not pre_res.events
+    assert len(pre_res.closing_problems) == 2
+    assert all("不复权日线" in problem.message for _, problem in pre_res.closing_problems)
 
     bad_calendar = LimitEvents(_stamp(clock), frozenset(), (), (days[0], days[3]))
     with pytest.raises(Rejected, match="交易日历不一致"):
@@ -1525,6 +1520,64 @@ def test_market_service_v6_batch_primitives_history_many_facts_and_ranges() -> N
     caps_b = caps_got[sec_b]
     assert set(caps_got) == {sec_a, sec_b}
     assert isinstance(caps_b, CapitalChanges) and caps_b.stamp.source == "v6_src"
+
+
+def test_historical_price_limits_validate_identity_date_prices_and_pre_market_evidence() -> None:
+    clock = Clock()
+    day = date(2026, 11, 19)
+    previous = day - timedelta(days=1)
+    stamp = replace(_stamp(clock), trading_date=day)
+    limits = HistoricalPriceLimits(STOCK, day, stamp, Decimal("11.00"), Decimal("9.00"), st=False)
+    basis = LimitBasis(STOCK, day, previous, Decimal(10), Decimal("0.1"), Decimal(11), Decimal(11), False)
+
+    class LimitReader(FakeReader):
+        response = limits
+
+        def historical_price_limits(
+            self,
+            securities: tuple[Security, ...],
+            trading_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, HistoricalPriceLimits | Problem]:
+            self.calls.append(("historical_price_limits", securities))
+            return {STOCK: self.response}
+
+    reader = LimitReader(clock)
+    service = MarketService(clock, reader, source="bound")
+    try:
+        with pytest.raises(Rejected) as unsupported:
+            service.historical_price_limits_many((Security("SZ", "600000"),), day, END)
+        assert unsupported.value.problem.code == "unsupported"
+        with pytest.raises(Rejected) as timeout:
+            service.historical_price_limits_many((STOCK,), day, clock.now())
+        assert timeout.value.problem.code == "timeout"
+        assert reader.calls == []
+
+        reader.response = HistoricalPriceLimits(STOCK, day, stamp)
+        assert service.historical_price_limits_many((STOCK,), day, END) == {}
+        for invalid in (
+            replace(limits, security=Security("SH", "600000")),
+            replace(limits, trading_date=previous),
+            replace(limits, stamp=replace(stamp, trading_date=previous)),
+            replace(limits, stamp=replace(stamp, limit_basis=(basis,))),
+            replace(limits, upper_limit=Decimal("NaN")),
+            replace(limits, lower_limit=Decimal("Infinity")),
+            replace(limits, upper_limit=Decimal(0)),
+            replace(limits, lower_limit=Decimal(-1)),
+            replace(limits, upper_limit=Decimal("11.001")),
+            replace(limits, lower_limit=Decimal(12)),
+            replace(limits, upper_limit=None, unrestricted=True),
+            replace(limits, lower_limit=None, unrestricted=True),
+        ):
+            reader.response = invalid
+            with pytest.raises(Rejected) as rejected:
+                service.historical_price_limits_many((STOCK,), day, END)
+            assert rejected.value.problem.code == "invalid"
+            assert rejected.value.problem.subject == STOCK
+    finally:
+        service.close()
 
 
 def test_market_service_v9_historical_coalescing_validation_and_optional_primitives() -> None:

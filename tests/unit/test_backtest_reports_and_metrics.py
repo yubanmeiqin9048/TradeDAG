@@ -2013,6 +2013,129 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
         assert http.get(f"/api/workbench/backtests/{one_day_id}/cancels").json()["total"] == 0
 
 
+def test_data_issues_keep_causes_and_downstream_failures_before_detail_eviction(tmp_path: Path) -> None:
+    def rule(field: str) -> dict[str, Any]:
+        return {
+            "port_id": field,
+            "name": field,
+            "condition": {
+                "kind": "group",
+                "combine": "all",
+                "items": [
+                    {
+                        "kind": "compare",
+                        "left": {"kind": "field", "namespace": "market", "field": field},
+                        "comparison": {"operator": "ge", "threshold": {"kind": "constant", "value": 1}},
+                    }
+                ],
+            },
+        }
+
+    with BacktestHarness(tmp_path / "issues").open() as (http, _):
+        wf = http.post("/api/workbench/workflows", json={"name": "诊断追溯"}).json()
+        pool = http.post("/api/workbench/watchlists", json={"name": "观察池", "lifetime": "permanent"}).json()
+        other = http.post("/api/workbench/watchlists", json={"name": "备用池", "lifetime": "permanent"}).json()
+        graph = {
+            "nodes": [
+                _node(
+                    "t",
+                    {
+                        "kind": "trigger",
+                        "name": "早盘",
+                        "schedule": {"mode": "daily", "times": ["09:35:00", "09:36:00"]},
+                    },
+                ),
+                _node("s", {"kind": "securities", "securities": [vars(STOCK_SH), vars(STOCK_SZ)]}),
+                _node(
+                    "filter",
+                    {"kind": "route", "match_mode": "independent", "rules": [rule("iopv"), rule("premium_rate")]},
+                    name="折溢价筛选",
+                ),
+                _node(
+                    "write",
+                    {"kind": "watchlist_write", "watchlist_id": pool["watchlist_id"], "operation": "replace"},
+                    name="覆盖观察池",
+                ),
+                _node(
+                    "compute",
+                    {
+                        "kind": "compute",
+                        "fields": [
+                            {
+                                "name": "价格",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                                "unit": "yuan",
+                            }
+                        ],
+                    },
+                ),
+                _node(
+                    "blocked",
+                    {"kind": "watchlist_write", "watchlist_id": other["watchlist_id"], "operation": "replace"},
+                    name="覆盖备用池",
+                ),
+            ],
+            "edges": [
+                _edge("start", "t", "start", "s", "start", "start"),
+                _edge("filter-in", "s", "out", "filter", "in"),
+                _edge("write-in", "filter", "iopv", "write", "in"),
+                _edge("compute-in", "filter", "premium_rate", "compute", "in"),
+                _edge("blocked-in", "compute", "out", "blocked", "in"),
+            ],
+        }
+        revision = http.post(
+            f"/api/workbench/workflows/{wf['workflow_id']}/revisions",
+            json={"expected_revision_id": wf["revision_id"], "graph": graph},
+        )
+        assert revision.status_code == 200, revision.text
+        for retain in (False, True):
+            report = http.post(
+                "/api/workbench/backtests",
+                json={
+                    "name": f"诊断保留 {retain}",
+                    "workflows": [{"workflow_id": wf["workflow_id"]}],
+                    "start_date": D1.isoformat(),
+                    "end_date": D5.isoformat(),
+                    "retain_all_node_traces": retain,
+                },
+            )
+            assert report.status_code == 200, report.text
+            report_id = report.json()["report_id"]
+            detail = _wait_report_terminal(http, report_id)
+            assert detail["summary"]["status"] == "completed", detail["summary"]
+            issues = detail["assumptions"]["data_issues"]
+            assert issues["root_count"] == 40
+            assert issues["propagation_count"] == 40
+            assert issues["blocked_node_count"] == 10
+            assert issues["replace_failure_count"] == 10
+            assert issues["affected_day_count"] == 5
+            assert issues["affected_security_count"] == 2
+            groups = {group["field"]: group for group in issues["groups"]}
+            assert set(groups) == {"iopv", "premium_rate"}
+            blocked = groups["premium_rate"]
+            assert blocked["propagation_count"] == 20
+            assert blocked["blocked_node_count"] == 10
+            assert blocked["replace_failure_count"] == 0
+            assert [impact["status"] for impact in blocked["samples"][0]["impacts"]] == ["not_computable", "blocked"]
+            group = groups["iopv"]
+            assert group["root_count"] == group["propagation_count"] == 20
+            assert group["affected_day_count"] == 5
+            assert group["affected_security_count"] == 2
+            assert group["replace_failure_count"] == 10
+            assert group["blocked_node_count"] == 0
+            assert group["source_node_name"] == "折溢价筛选"
+            assert len(group["samples"]) == 10
+            sample = group["samples"][0]
+            assert sample["trading_date"] == D1.isoformat()
+            assert sample["security"]["code"] == STOCK_SH.code
+            (impact,) = sample["impacts"]
+            assert impact["node_name"] == "覆盖观察池"
+            assert "2 只归属未知股票" in impact["reason"]
+            assert "覆盖失败并保留原股票池" in impact["reason"]
+            run = http.get(f"/api/workbench/backtests/{report_id}/runs/{sample['run_id']}").json()
+            assert run["trace_detail_state"] == ("available" if retain else "summary_only")
+
+
 def test_backtest_diagnostics_aggregation_and_legacy_assumptions_json_compat(tmp_path: Path) -> None:
     from typing import cast
 
@@ -2063,6 +2186,7 @@ def test_backtest_diagnostics_aggregation_and_legacy_assumptions_json_compat(tmp
     assert loaded.planning_skip_reasons == ()
     assert loaded.incomputable_node_count == 0
     assert loaded.data_issue_reasons == ()
+    assert loaded.data_issues is None
 
     graph = Graph(
         nodes=(
@@ -2165,7 +2289,7 @@ def test_backtest_diagnostics_aggregation_and_legacy_assumptions_json_compat(tmp
         shares=None,
         problem=Problem("missing_input", "停牌无分时数据", subject=STOCK_SZ),
     )
-    runner._rounds.append(
+    runner._record_round(
         RecordedRoundTrace(
             summary=ReplayRoundSummary(
                 run_id="run-diag",

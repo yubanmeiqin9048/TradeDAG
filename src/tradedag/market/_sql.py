@@ -20,8 +20,8 @@ from tradedag_sdk.data import (
     HistoricalDailyMoneyFlows,
     HistoricalIntraday,
     HistoricalOpeningAuction,
+    HistoricalPriceLimits,
     HistoricalTrades,
-    LimitBasis,
     LimitEvent,
     Stamp,
 )
@@ -35,7 +35,7 @@ from tradedag.platform.db.tx_runtime import read_conn, write_conn
 from .models import MarketHistoryCacheStatus, MarketUpdate
 
 HISTORY_CACHE_DATABASE_NAME = "market_history_cache.sqlite3"
-_CACHE_SCHEMA_VERSION = 2
+_CACHE_SCHEMA_VERSION = 3
 _BUSY_TIMEOUT_MS = 5000
 _SECURITY_BATCH_SIZE = 400
 _MIN_HISTORY_DATE = date(1990, 12, 19)
@@ -50,13 +50,8 @@ _CACHE_TABLES = (
     "daily_money_flows_ranges",
     "opening_auctions",
     "limit_events",
-    "closing_limits",
+    "historical_price_limits",
     "dragon_boards",
-)
-
-_DROP_TABLES_ON_REBUILD = (
-    *_CACHE_TABLES,
-    "historical_day_facts",
 )
 
 _SCHEMA_DDL = (
@@ -172,14 +167,13 @@ _SCHEMA_DDL = (
     )
     """,
     """
-    CREATE TABLE IF NOT EXISTS closing_limits (
+    CREATE TABLE IF NOT EXISTS historical_price_limits (
         plugin_id TEXT NOT NULL,
         api_version INTEGER NOT NULL,
         market TEXT NOT NULL,
         code TEXT NOT NULL,
         trading_date TEXT NOT NULL,
-        resolvable INTEGER NOT NULL,
-        data TEXT,
+        data TEXT NOT NULL,
         stored_at TEXT NOT NULL,
         PRIMARY KEY (plugin_id, api_version, market, code, trading_date)
     )
@@ -251,7 +245,7 @@ def _query_rows_by_securities(
         "daily_bars",
         "daily_money_flows_ranges",
         "daily_money_flows",
-        "closing_limits",
+        "historical_price_limits",
     ],
     columns: str,
     plugin_id: str,
@@ -289,7 +283,7 @@ def _query_rows_by_securities(
 
 def _query_by_securities[T](
     conn: sqlite3.Connection,
-    table: Literal["intraday_bars", "opening_auctions"],
+    table: Literal["intraday_bars", "opening_auctions", "historical_price_limits"],
     plugin_id: str,
     api_version: int,
     securities: tuple[Security, ...],
@@ -417,18 +411,6 @@ class StoredLimitDay:
 
 
 @dataclass(frozen=True)
-class StoredClosingLimit:
-    trading_date: date
-    event: LimitEvent | None = None
-    basis: LimitBasis | None = None
-    stamp: Stamp | None = None
-
-    @property
-    def resolvable(self) -> bool:
-        return self.event is not None and self.basis is not None and self.stamp is not None
-
-
-@dataclass(frozen=True)
 class StoredCapitalChanges:
     value: CapitalChanges
     covered_through: date
@@ -456,8 +438,12 @@ class MarketHistoryCacheStore:
             conn.execute("BEGIN IMMEDIATE")
             (version,) = conn.execute("PRAGMA user_version").fetchone()
             if version != _CACHE_SCHEMA_VERSION:
-                for table in _DROP_TABLES_ON_REBUILD:
-                    conn.execute(f"DROP TABLE IF EXISTS {table}")
+                tables = conn.execute(
+                    "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*'"
+                ).fetchall()
+                for (name,) in tables:
+                    identifier = name.replace('"', '""')
+                    conn.execute(f'DROP TABLE "{identifier}"')
                 conn.execute(f"PRAGMA user_version={_CACHE_SCHEMA_VERSION}")
             for statement in _SCHEMA_DDL:
                 conn.execute(statement)
@@ -1040,6 +1026,15 @@ class MarketHistoryCacheStore:
         api_version: int,
         values: Iterable[HistoricalOpeningAuction],
     ) -> None:
+        self._put_daily_records("opening_auctions", plugin_id, api_version, values)
+
+    def _put_daily_records(
+        self,
+        table: Literal["opening_auctions", "historical_price_limits"],
+        plugin_id: str,
+        api_version: int,
+        values: Iterable[HistoricalOpeningAuction | HistoricalPriceLimits],
+    ) -> None:
         stored_at = _now_iso()
         params = [
             (
@@ -1060,8 +1055,8 @@ class MarketHistoryCacheStore:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 conn.executemany(
-                    """
-                    INSERT INTO opening_auctions (plugin_id, api_version, market, code, trading_date, data, stored_at)
+                    f"""
+                    INSERT INTO {table} (plugin_id, api_version, market, code, trading_date, data, stored_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(plugin_id, api_version, market, code, trading_date)
                     DO UPDATE SET data=excluded.data, stored_at=excluded.stored_at
@@ -1251,114 +1246,34 @@ class MarketHistoryCacheStore:
                 ),
             )
 
-    def get_closing_limits(
-        self,
-        plugin_id: str,
-        api_version: int,
-        security: Security,
-        days: tuple[date, ...],
-    ) -> dict[date, StoredClosingLimit]:
-        ident = _identity(security)
-        batch = self.get_closing_limits_many(plugin_id, api_version, (ident,), days)
-        return {day: value for (sec, day), value in batch.items() if sec == ident}
-
-    def get_closing_limits_many(
+    def get_historical_price_limits_many(
         self,
         plugin_id: str,
         api_version: int,
         securities: tuple[Security, ...],
-        days: tuple[date, ...],
-    ) -> dict[tuple[Security, date], StoredClosingLimit]:
-        unique_secs = tuple(dict.fromkeys(_identity(sec) for sec in securities))
-        unique_days = tuple(dict.fromkeys(days))
-        if not unique_secs or not unique_days:
+        trading_date: date,
+    ) -> dict[Security, HistoricalPriceLimits]:
+        unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
+        if not unique:
             return {}
-        placeholders = ",".join("?" for _ in unique_days)
-        day_params = tuple(day.isoformat() for day in unique_days)
         with self._lock:
-            rows = _query_rows_by_securities(
+            return _query_by_securities(
                 self._require_conn(),
-                "closing_limits",
-                "market, code, trading_date, resolvable, data",
+                "historical_price_limits",
                 plugin_id,
                 api_version,
-                unique_secs,
-                extra_where=f"trading_date IN ({placeholders})",
-                extra_params=day_params,
+                unique,
+                trading_date,
+                HistoricalPriceLimits,
             )
-        result: dict[tuple[Security, date], StoredClosingLimit] = {}
-        for market, code, day_s, resolvable, payload in rows:
-            sec = Security(market, code)
-            day = date.fromisoformat(day_s)
-            if resolvable and payload is not None:
-                result[(sec, day)] = load_json(StoredClosingLimit, payload)
-            else:
-                result[(sec, day)] = StoredClosingLimit(trading_date=day)
-        return result
 
-    def put_closing_limit(
+    def put_historical_price_limits_many(
         self,
         plugin_id: str,
         api_version: int,
-        security: Security,
-        value: StoredClosingLimit,
+        values: Iterable[HistoricalPriceLimits],
     ) -> None:
-        self.put_closing_limits_many(plugin_id, api_version, ((security, value),))
-
-    def put_closing_limits_many(
-        self,
-        plugin_id: str,
-        api_version: int,
-        items: Iterable[tuple[Security, StoredClosingLimit]],
-    ) -> None:
-        stored_at = _now_iso()
-        params = [
-            (
-                plugin_id,
-                api_version,
-                sec.market,
-                sec.code,
-                value.trading_date.isoformat(),
-                int(value.resolvable),
-                canonical_json(value) if value.resolvable else None,
-                stored_at,
-            )
-            for sec, value in items
-        ]
-        if not params:
-            return
-        with self._lock:
-            conn = self._require_conn()
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                conn.executemany(
-                    """
-                    INSERT INTO closing_limits (
-                        plugin_id, api_version, market, code, trading_date, resolvable, data, stored_at
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(plugin_id, api_version, market, code, trading_date)
-                    DO UPDATE SET
-                        resolvable=CASE
-                            WHEN closing_limits.resolvable = 1 AND excluded.resolvable = 0 THEN 1
-                            ELSE excluded.resolvable
-                        END,
-                        data=CASE
-                            WHEN closing_limits.resolvable = 1 AND excluded.resolvable = 0 THEN closing_limits.data
-                            ELSE excluded.data
-                        END,
-                        stored_at=CASE
-                            WHEN closing_limits.resolvable = 1 AND excluded.resolvable = 0 THEN closing_limits.stored_at
-                            ELSE excluded.stored_at
-                        END
-                    """,
-                    params,
-                )
-                conn.execute("COMMIT")
-            except BaseException:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
-                raise
+        self._put_daily_records("historical_price_limits", plugin_id, api_version, values)
 
     def get_dragon_boards(
         self,
@@ -1419,7 +1334,7 @@ class MarketHistoryCacheStore:
                     UNION SELECT market, code FROM daily_money_flows
                     UNION SELECT market, code FROM daily_money_flows_ranges
                     UNION SELECT market, code FROM opening_auctions
-                    UNION SELECT market, code FROM closing_limits
+                    UNION SELECT market, code FROM historical_price_limits
                 )
                 """
             ).fetchone()
@@ -1432,7 +1347,7 @@ class MarketHistoryCacheStore:
                     UNION SELECT trading_date FROM daily_money_flows
                     UNION SELECT trading_date FROM opening_auctions
                     UNION SELECT trading_date FROM limit_events
-                    UNION SELECT trading_date FROM closing_limits
+                    UNION SELECT trading_date FROM historical_price_limits
                     UNION SELECT trading_date FROM dragon_boards
                 )
                 """

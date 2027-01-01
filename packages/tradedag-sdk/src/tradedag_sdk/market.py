@@ -21,6 +21,7 @@ from .data import (
     HistoricalMinuteBar,
     HistoricalMinuteKind,
     HistoricalOpeningAuction,
+    HistoricalPriceLimits,
     HistoricalTradeKind,
     HistoricalTrades,
     HistoricalTradeSide,
@@ -273,6 +274,28 @@ class MarketCapability(ABC):
         """
         return {}
 
+    @property
+    def supports_historical_price_limits(self) -> bool:
+        """
+        宿主据此跳过未实现历史交易限制读取的来源，插件覆写读取方法后自动启用。
+        """
+        return type(self).historical_price_limits is not MarketCapability.historical_price_limits
+
+    def historical_price_limits(
+        self,
+        securities: tuple[Security, ...],
+        trading_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> dict[Security, HistoricalPriceLimits | Problem]:
+        """
+        批量读取指定交易日开市前已知的原始涨跌停价、风险警示状态及无涨跌幅限制标志。
+        禁止用当日成交或收盘结果、当前快照及规则推算值填充。未提供此能力时默认返回空字典，
+        成员级失败返回 Problem，公共故障整体抛出 Rejected。
+        """
+        return {}
+
 
 __all__ = [
     "MARKET_API_VERSION",
@@ -290,6 +313,7 @@ __all__ = [
     "HistoricalMinuteBar",
     "HistoricalMinuteKind",
     "HistoricalOpeningAuction",
+    "HistoricalPriceLimits",
     "HistoricalTradeKind",
     "HistoricalTradeSide",
     "HistoricalTradeTick",

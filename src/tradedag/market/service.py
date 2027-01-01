@@ -5,6 +5,7 @@ from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import date, datetime, time
+from decimal import Decimal
 from threading import TIMEOUT_MAX, Condition, Event, Lock, RLock, Thread
 from typing import cast
 from uuid import uuid4
@@ -20,10 +21,10 @@ from tradedag_sdk.data import (
     HistoricalDailyMoneyFlows,
     HistoricalIntraday,
     HistoricalOpeningAuction,
+    HistoricalPriceLimits,
     HistoricalTrades,
     History,
     InputSpec,
-    LimitBasis,
     LimitEvent,
     LimitEvents,
     Quote,
@@ -38,19 +39,15 @@ from tradedag_sdk.types import (
     Rejected,
     Security,
     is_market_reference,
-    is_ordinary_stock,
     market_for,
+    price_tick,
 )
 
 from tradedag.kernel.calendar import XshgCalendar
 from tradedag.kernel.errors import UntrustedBoundary, UntrustedFailure
+from tradedag.kernel.rules import is_valid_price
 
-from ._closing_limits import (
-    CLOSING_LIMIT_FACTS_FIELDS,
-    derive_closing_limits,
-    facts_usable_for_closing_limits,
-    split_eligible_days,
-)
+from ._closing_limits import ClosingLimitStatus, derive_closing_limits, merge_closing_statuses
 from .cache import DEFAULT_MARKET_CAPACITY, KeyedCoalescer, MarketCache, fresh
 from .history import HistoryCache, HistoryPlan, cutoff_bucket
 
@@ -78,6 +75,24 @@ def _validate_market_security(security: Security) -> None:
 
 def _retag_stamp(evidence: Stamp, source: str) -> Stamp:
     return evidence if evidence.source == source else replace(evidence, source=source)
+
+
+def _validate_historical_price_limits(entry: HistoricalPriceLimits, security: Security, trading_date: date) -> None:
+    if entry.security != security or entry.trading_date != trading_date or entry.stamp.trading_date != trading_date:
+        raise Rejected(Problem("invalid", "历史交易限制证券或交易日不匹配。", subject=security))
+    if entry.stamp.limit_basis:
+        raise Rejected(Problem("invalid", "历史交易限制不得包含收盘封板推算依据。", subject=security))
+    if not isinstance(entry.unrestricted, bool) or (entry.st is not None and not isinstance(entry.st, bool)):
+        raise Rejected(Problem("invalid", "历史交易限制状态无效。", subject=security))
+    upper, lower = entry.upper_limit, entry.lower_limit
+    if entry.unrestricted and (upper is not None or lower is not None):
+        raise Rejected(Problem("invalid", "无涨跌幅限制时不能同时提供涨跌停价。", subject=security))
+    tick = price_tick(security)
+    for price in (upper, lower):
+        if price is not None and (not isinstance(price, Decimal) or not is_valid_price(price, tick)):
+            raise Rejected(Problem("invalid", "历史涨跌停价须为符合最小报价单位的有限正数。", subject=security))
+    if upper is not None and lower is not None and lower > upper:
+        raise Rejected(Problem("invalid", "历史跌停价高于涨停价。", subject=security))
 
 
 def _identity(security: Security) -> Security:
@@ -197,7 +212,7 @@ class MarketService(XshgCalendar):
         deadline: datetime,
     ) -> dict[Security, LimitEvents]:
         """
-        批量为多只证券未知的已收盘交易日按宿主规则本地补算收盘封板状态，正负结果均写入内存缓存。
+        批量为多只证券未知的已收盘交易日按宿主规则本地补算收盘封板状态，仅复用有明确依据的推算结果。
         """
         unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
         if not unique:
@@ -220,14 +235,12 @@ class MarketService(XshgCalendar):
         if not unknown_by_sec:
             return final_results
 
-        sessions = self.previous_trading_days(events.requested_days[-1], len(events.requested_days) + 5)
-        if sessions[5:] != events.requested_days:
+        sessions = self.previous_trading_days(events.requested_days[-1], len(events.requested_days) + 1)
+        if sessions[1:] != events.requested_days:
             raise Rejected(Problem("read_failed", "涨停事件日期与交易日历不一致。"))
         previous_dates = dict(zip(sessions[1:], sessions[:-1], strict=True))
 
-        supplemented: dict[Security, dict[date, tuple[LimitEvent, LimitBasis, Stamp]]] = {
-            ident: {} for ident in unknown_by_sec
-        }
+        supplemented: dict[Security, dict[date, ClosingLimitStatus]] = {ident: {} for ident in unknown_by_sec}
         attempted: set[tuple[Security, date]] = set()
 
         while True:
@@ -240,11 +253,7 @@ class MarketService(XshgCalendar):
                     if unclosed:
                         attempted.add((ident, day))
                     elif cached is not None:
-                        if cached.resolvable:
-                            assert cached.event is not None and cached.basis is not None
-                            supplemented[ident][day] = (cached.event, cached.basis, cached.stamp)
-                        else:
-                            attempted.add((ident, day))
+                        supplemented[ident][day] = cached
                     else:
                         missing_pairs.append((ident, day))
             if not missing_pairs:
@@ -260,71 +269,20 @@ class MarketService(XshgCalendar):
                         day = cast(date, key[2])
                         claimed_by_sec.setdefault(sec, []).append(day)
 
-                    ordinary_secs: list[Security] = []
-                    for sec, sec_days in claimed_by_sec.items():
-                        if not is_ordinary_stock(sec):
-                            local_stamp = self._local_stamp()
-                            for day in sec_days:
-                                self._cache.store_closing_limit(sec, day, local_stamp)
-                        else:
-                            ordinary_secs.append(sec)
-
-                    if ordinary_secs:
-                        facts_map = self.facts_many(tuple(ordinary_secs), deadline, fields=CLOSING_LIMIT_FACTS_FIELDS)
-                        eligible_by_sec: dict[Security, tuple[date, ...]] = {}
-                        usable_facts: dict[Security, SecurityFacts] = {}
-                        for sec in ordinary_secs:
-                            facts_entry = facts_map.get(sec)
-                            if not isinstance(facts_entry, SecurityFacts) or not facts_usable_for_closing_limits(
-                                facts_entry
-                            ):
-                                continue
-                            eligible, ineligible = split_eligible_days(
-                                sec, tuple(claimed_by_sec[sec]), sessions, facts_entry
-                            )
-                            base_stamp = replace(_retag_stamp(facts_entry.stamp, self._source), limit_basis=())
-                            for day in ineligible:
-                                self._cache.store_closing_limit(sec, day, base_stamp)
-                            if eligible:
-                                eligible_by_sec[sec] = eligible
-                                usable_facts[sec] = facts_entry
-
-                        if eligible_by_sec:
-                            eligible_secs = tuple(eligible_by_sec)
-                            min_prev = min(previous_dates[day] for days in eligible_by_sec.values() for day in days)
-                            max_day = max(day for days in eligible_by_sec.values() for day in days)
-                            bars_map = self.daily_bars_range_many(eligible_secs, min_prev, max_day, deadline)
-                            caps_map = self.capital_changes_many(eligible_secs, deadline)
-                            for sec in eligible_secs:
-                                bars_entry = bars_map.get(sec)
-                                caps_entry = caps_map.get(sec)
-                                if not isinstance(bars_entry, HistoricalDailyBars) or not isinstance(
-                                    caps_entry, CapitalChanges
-                                ):
-                                    continue
-                                facts_entry = usable_facts[sec]
-                                outcomes = derive_closing_limits(
-                                    sec,
-                                    eligible_by_sec[sec],
-                                    sessions,
-                                    facts=facts_entry,
-                                    daily_bars={bar.trading_date: bar for bar in bars_entry.bars},
-                                    capital_changes=caps_entry,
-                                )
-                                latest = max(
-                                    (facts_entry.stamp, bars_entry.stamp, caps_entry.stamp),
-                                    key=lambda item: item.received_at,
-                                )
-                                base_stamp = replace(_retag_stamp(latest, self._source), limit_basis=())
-                                for day, outcome in outcomes.items():
-                                    if outcome.resolvable:
-                                        assert outcome.event is not None and outcome.basis is not None
-                                        self._cache.store_closing_limit(
-                                            sec, day, base_stamp, event=outcome.event, basis=outcome.basis
-                                        )
-                                        supplemented[sec][day] = (outcome.event, outcome.basis, base_stamp)
-                                    else:
-                                        self._cache.store_closing_limit(sec, day, base_stamp)
+                    outcomes = derive_closing_limits(
+                        claimed_by_sec,
+                        previous_dates,
+                        held_days=self.held_days,
+                        read_limits=lambda secs, day: self.historical_price_limits_many(secs, day, deadline),
+                        read_bars=lambda secs, start, end: self.daily_bars_range_many(secs, start, end, deadline),
+                        read_facts=lambda secs: self.facts_many(secs, deadline, fields=("name", "listing_date")),
+                        read_capital=lambda secs, end: self.capital_changes_many(secs, deadline),
+                        stamp=events.stamp,
+                    )
+                    for sec, daily in outcomes.items():
+                        for day, status in daily.items():
+                            supplemented[sec][day] = status
+                            self._cache.store_closing_limit(sec, status)
 
                     for key in claimed_keys:
                         attempted.add((cast(Security, key[1]), cast(date, key[2])))
@@ -341,13 +299,7 @@ class MarketService(XshgCalendar):
                 continue
             native = tuple(native_by_sec.get(ident, ()))
             ordered = [resolved_for_sec[day] for day in unknown_days if day in resolved_for_sec]
-            latest_stamp = max((entry[2] for entry in ordered), key=lambda s: s.received_at)
-            merged_stamp = replace(latest_stamp, limit_basis=tuple(entry[1] for entry in ordered))
-            final_results[ident] = replace(
-                events,
-                stamp=merged_stamp,
-                events=native + tuple(entry[0] for entry in ordered),
-            )
+            final_results[ident] = merge_closing_statuses(events, native, ordered)
         return final_results
 
     def dragon_boards(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> tuple[DragonBoard, ...]:
@@ -1296,6 +1248,54 @@ class MarketService(XshgCalendar):
             optional=True,
         )
 
+    @property
+    def supports_historical_price_limits(self) -> bool:
+        """
+        当前绑定的行情来源是否提供盘前已知的历史交易限制。
+        """
+        return self._reader is not None and self._reader.supports_historical_price_limits
+
+    def historical_price_limits_many(
+        self, securities: tuple[Security, ...], trading_date: date, deadline: datetime
+    ) -> dict[Security, HistoricalPriceLimits | Problem]:
+        """
+        按证券和交易日合并在途请求，批量读取盘前已知的原始交易限制。来源未实现时直接返回空字典。
+        """
+        unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
+        for security in unique:
+            _validate_market_security(security)
+        self._remaining(deadline)
+        if not unique or (self._reader is not None and not self._reader.supports_historical_price_limits):
+            return {}
+
+        def fetch(batch: tuple[Security, ...]) -> dict[Security, HistoricalPriceLimits | Problem]:
+            def read(reader: MarketCapability, stop: StopSignal) -> dict[Security, HistoricalPriceLimits | Problem]:
+                raw_map = reader.historical_price_limits(batch, trading_date, deadline, stop=stop)
+                normalized: dict[Security, HistoricalPriceLimits | Problem] = {}
+                for security in batch:
+                    if security not in raw_map:
+                        continue
+                    entry = raw_map[security]
+                    if isinstance(entry, Problem):
+                        normalized[security] = entry
+                    elif isinstance(entry, HistoricalPriceLimits):
+                        _validate_historical_price_limits(entry, security, trading_date)
+                        if entry.has_price_rule or entry.st is not None:
+                            normalized[security] = replace(entry, stamp=_retag_stamp(entry.stamp, self._source))
+                    else:
+                        raise TypeError("历史交易限制成员类型无效。")
+                return normalized
+
+            return self._call(deadline, read)
+
+        return self._coalesce_batch(
+            unique,
+            lambda sec: ("historical_price_limits", sec, trading_date),
+            deadline,
+            fetch,
+            optional=True,
+        )
+
     def cached_name(self, security: Security) -> str | None:
         """
         只从宿主内存已缓存的当日辅助事实中读取证券名称，不发起外部读取。
@@ -1704,6 +1704,15 @@ class MarketRouter(XshgCalendar):
         """
         with self._current() as service:
             return service.opening_auctions_many(securities, trading_date, deadline)
+
+    def historical_price_limits_many(
+        self, securities: tuple[Security, ...], trading_date: date, deadline: datetime
+    ) -> dict[Security, HistoricalPriceLimits | Problem]:
+        """
+        路由批量历史交易限制读取至当前活跃行情服务。
+        """
+        with self._current() as service:
+            return service.historical_price_limits_many(securities, trading_date, deadline)
 
     def cached_name(self, security: Security) -> str | None:
         """

@@ -31,6 +31,7 @@ export function paginateItems<T>(items: readonly T[], page: number, pageSize: nu
 }
 
 export interface UsePaginationOptions {
+  initialPage?: number;
   initialPageSize?: number;
   resetDeps?: readonly unknown[];
   scopeKey?: string;
@@ -71,7 +72,7 @@ export function usePagination(options?: UsePaginationOptions): UsePaginationResu
   );
   const [pageState, setPageState] = useState<{ scope: string; page: number }>({
     scope,
-    page: 1,
+    page: normalizePositiveInt(options?.initialPage, 1),
   });
 
   // scopeKey 切换时在当次渲染同步回到第 1 页，避免携带旧 offset 触发无效请求闪烁。

@@ -20,6 +20,7 @@ from tradedag_sdk.data import (
     HistoricalMinuteBar,
     HistoricalMinuteKind,
     HistoricalOpeningAuction,
+    HistoricalPriceLimits,
     History,
     InputSpec,
     LimitEvent,
@@ -2945,3 +2946,250 @@ def test_pit_hot_start_single_day_read_on_exhausted_ipo_does_not_poison_history(
     finally:
         svc_hot.close()
         store_hot.close()
+
+
+def test_pre_reform_closing_evidence_and_approximation_isolation(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    real_clock = _MutableClock(datetime(2026, 12, 26, 16, 0, tzinfo=BEIJING))
+    cap = _MemoryMarketCapability(real_clock)
+    at = datetime.combine(D3, time(9, 29, 1), BEIJING)
+    deadline = at + timedelta(minutes=2)
+    rows = (
+        ("16.85", "18.35", "18.09"),
+        ("3.82", "4.20", "4.20"),
+        ("41.47", "44.74", "44.30"),
+        ("67.28", "73.80", "72.74"),
+        ("27.43", "30.10", "29.31"),
+        ("14.21", "15.35", "15.23"),
+        ("32.24", "35.10", "34.24"),
+        ("10.00", "10.75", "10.75"),
+        ("10.00", "10.50", "10.50"),
+    )
+    securities = tuple(Security("SH", f"60000{index}") for index in range(len(rows)))
+    for sec, (previous, high, close) in zip(securities, rows, strict=True):
+        cap.daily[sec] = [
+            HistoricalDailyBar(D1, *[Decimal(previous)] * 4, Decimal(1000), None),
+            HistoricalDailyBar(
+                D2, Decimal(previous), Decimal(high), Decimal(previous), Decimal(close), Decimal(1000), None
+            ),
+        ]
+        cap.static_facts[sec] = SecurityFacts(
+            sec,
+            cap._stamp(),
+            True,
+            sec in (securities[1], securities[-1]),
+            False,
+            finance_stamp=cap._stamp(),
+            listing_date=date(2002, 1, 1),
+        )
+    strict, store, service = _make_pit_market(tmp_path, cap, as_of=at)
+    usage = ApproximationUsageTracker()
+    approximate = PointInTimeMarketData(
+        HistoricalMarketCache(service, store, real_clock),
+        as_of=at,
+        approximations=HistoricalApproximations(static_facts=True),
+        usage=usage,
+    )
+    try:
+        native = strict.limit_events((D2,), at, deadline)
+        for market in (strict, approximate, strict):
+            batch = market.supplement_limit_events_many(securities, native, at, deadline)
+            for index in (0, 2, 3, 4, 5, 6):
+                result = batch[securities[index]]
+                assert result.events == (LimitEvent(securities[index], D2, "unsealed"),)
+                assert result.stamp.limit_basis[0].method == "below_high"
+                assert result.complete_days == frozenset()
+            resolved = batch[securities[1]]
+            assert resolved.events == (LimitEvent(securities[1], D2, "sealed"),)
+            basis = resolved.stamp.limit_basis[0]
+            assert basis.method == "rule" and basis.ratio == Decimal("0.10")
+            assert basis.upper_limit == Decimal("4.20")
+            assert not batch[securities[-2]].closing_problems, batch[securities[-2]].closing_problems[0][1].message
+            assert batch[securities[-2]].stamp.limit_basis[0].method == "excluded"
+            candidate = batch[securities[-1]]
+            if market is strict:
+                assert candidate.events == ()
+                assert "风险警示状态" in candidate.closing_problems[0][1].message
+            else:
+                assert candidate.events == (LimitEvent(securities[-1], D2, "sealed"),)
+                assert candidate.stamp.limit_basis[0].upper_limit == Decimal("10.50")
+                assert candidate.stamp.limit_basis[0].method == "static"
+                assert usage.snapshot().static_facts_count == 1
+    finally:
+        service.close()
+        store.close()
+
+
+@pytest.mark.parametrize(
+    ("previous", "low", "close", "historical_st", "expected"),
+    [
+        ("10", "9.30", "10.50", None, "unsealed"),
+        ("10", "8.99", "10.25", None, None),
+        ("10", "10", "11.01", None, None),
+        ("10", "10", "11", True, None),
+        ("0.10", "0.10", "0.11", None, "sealed"),
+    ],
+)
+def test_pre_reform_closing_range_respects_historical_rules_and_tick_rounding(
+    tmp_path: Path,
+    local_sessions: tuple[date, ...],
+    previous: str,
+    low: str,
+    close: str,
+    historical_st: bool | None,
+    expected: str | None,
+) -> None:
+    class WithHistoricalStatus(_MemoryMarketCapability):
+        def historical_price_limits(
+            self,
+            securities: tuple[Security, ...],
+            trading_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, HistoricalPriceLimits | Problem]:
+            if historical_st is None:
+                return {}
+            return {
+                STOCK_SH: HistoricalPriceLimits(STOCK_SH, trading_date, self._stamp(trading_date), st=historical_st)
+            }
+
+    cap = WithHistoricalStatus(_MutableClock(datetime(2026, 12, 26, 16, tzinfo=BEIJING)))
+    cap.static_facts[STOCK_SH] = SecurityFacts(
+        STOCK_SH, cap._stamp(), True, False, False, finance_stamp=cap._stamp(), listing_date=date(2001, 1, 1)
+    )
+    cap.daily[STOCK_SH] = [
+        HistoricalDailyBar(D1, *[Decimal(previous)] * 4, Decimal(1000), None),
+        HistoricalDailyBar(D2, Decimal(previous), Decimal(close), Decimal(low), Decimal(close), Decimal(1000), None),
+    ]
+    at = datetime.combine(D3, time(9, 29), BEIJING)
+    pit, store, service = _make_pit_market(tmp_path, cap, as_of=at)
+    try:
+        native = LimitEvents(cap._stamp(D2), frozenset(), (), (D2,))
+        result = pit.supplement_limit_events(STOCK_SH, native, at, at + timedelta(minutes=1))
+        if expected is None:
+            assert not result.events and "超出" in result.closing_problems[0][1].message
+        else:
+            assert result.events[0].status == expected
+            basis = result.stamp.limit_basis[0]
+            assert basis.ratio is None
+            assert (basis.low, basis.high) == (Decimal(low), Decimal(close))
+    finally:
+        service.close()
+        store.close()
+
+
+def test_original_historical_limits_shared_between_facts_and_closing(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    calls: list[date] = []
+
+    class WithTradingRules(_MemoryMarketCapability):
+        def historical_price_limits(
+            self,
+            securities: tuple[Security, ...],
+            trading_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, HistoricalPriceLimits | Problem]:
+            calls.append(trading_date)
+            return {
+                STOCK_SH: HistoricalPriceLimits(
+                    STOCK_SH, trading_date, self._stamp(trading_date), Decimal("4.20"), Decimal("3.44"), False
+                ),
+                STOCK_ST: HistoricalPriceLimits(STOCK_ST, trading_date, self._stamp(trading_date), st=True),
+                STOCK_STAR: HistoricalPriceLimits(
+                    STOCK_STAR, trading_date, self._stamp(trading_date), unrestricted=True
+                ),
+            }
+
+    clock = _MutableClock(datetime(2026, 12, 26, 16, 0, tzinfo=BEIJING))
+    cap = WithTradingRules(clock)
+    securities = (STOCK_SH, STOCK_ST, STOCK_STAR)
+    for sec in securities:
+        cap.daily[sec] = [
+            HistoricalDailyBar(day, px, px, px, px, Decimal(1000), None)
+            for day, px in ((D1, Decimal("4.00")), (D2, Decimal("4.20")))
+        ]
+    cap.static_facts[STOCK_ST] = SecurityFacts(
+        STOCK_ST, cap._stamp(), True, False, False, finance_stamp=cap._stamp(), listing_date=date(2001, 1, 1)
+    )
+    at = datetime.combine(D2, time(9, 29), BEIJING)
+    pit, store, service = _make_pit_market(tmp_path, cap, as_of=at)
+    try:
+        prices = pit.facts_many(securities, at + timedelta(minutes=1), fields=("upper_limit", "lower_limit", "st"))
+        for sec in securities:
+            facts = prices[sec]
+            assert isinstance(facts, SecurityFacts)
+            assert facts.upper_limit == (None if sec == STOCK_STAR else Decimal("4.20"))
+            assert facts.st == {STOCK_SH: False, STOCK_ST: True, STOCK_STAR: None}[sec]
+        events = LimitEvents(cap._stamp(D2), frozenset(), (), (D2,))
+        premature = LimitEvents(cap._stamp(D2), frozenset({D2}), (LimitEvent(STOCK_SH, D2, "sealed"),), (D2,))
+        filtered = pit.supplement_limit_events(STOCK_SH, premature, at, at + timedelta(minutes=1))
+        assert not filtered.events and not filtered.complete_days and not filtered.stamp.limit_basis
+        later = datetime.combine(D3, time(9, 29), BEIJING)
+        pit.set_as_of(later)
+        result = pit.supplement_limit_events_many(securities, events, later, later + timedelta(minutes=1))
+        assert result[STOCK_SH].events[0].status == "sealed"
+        assert result[STOCK_SH].stamp.limit_basis[0].method == "historical"
+        assert not result[STOCK_ST].closing_problems, result[STOCK_ST].closing_problems[0][1].message
+        assert result[STOCK_ST].stamp.limit_basis[0].ratio == Decimal("0.05")
+        assert result[STOCK_STAR].events[0].status == "unsealed"
+        assert calls == [D2]
+    finally:
+        service.close()
+        store.close()
+
+
+def test_historical_limit_read_failure_is_retried_and_conflicts_stay_unknown(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    class UnstableRules(_MemoryMarketCapability):
+        calls = 0
+
+        def historical_price_limits(
+            self,
+            securities: tuple[Security, ...],
+            trading_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, HistoricalPriceLimits | Problem]:
+            self.calls += 1
+            if self.calls == 1:
+                return {STOCK_SH: Problem("read_failed", "历史交易限制读取失败", subject=STOCK_SH)}
+            return {
+                STOCK_SH: HistoricalPriceLimits(STOCK_SH, trading_date, self._stamp(trading_date), Decimal("10.50"))
+            }
+
+    clock = _MutableClock(datetime(2026, 12, 26, 16, 0, tzinfo=BEIJING))
+    cap = UnstableRules(clock)
+    cap.static_facts[STOCK_SH] = SecurityFacts(
+        STOCK_SH, cap._stamp(), True, False, False, finance_stamp=cap._stamp(), listing_date=date(2001, 1, 1)
+    )
+    cap.daily[STOCK_SH] = [
+        HistoricalDailyBar(D2, Decimal(10), Decimal(11), Decimal(10), Decimal(10), Decimal(1000), None)
+    ]
+    at = datetime.combine(D2, time(9, 29), BEIJING)
+    pit, store, service = _make_pit_market(
+        tmp_path, cap, as_of=at, approximations=HistoricalApproximations(static_facts=True)
+    )
+    try:
+        fields = ("upper_limit", "lower_limit", "st")
+        failed = pit.facts_many((STOCK_SH,), at + timedelta(minutes=1), fields=fields)[STOCK_SH]
+        assert isinstance(failed, SecurityFacts) and failed.st is None
+        assert {problem.field for problem in failed.problems} == set(fields)
+        recovered = pit.facts_many((STOCK_SH,), at + timedelta(minutes=1), fields=fields)[STOCK_SH]
+        assert isinstance(recovered, SecurityFacts) and recovered.upper_limit == Decimal("10.50")
+        assert recovered.lower_limit is None and not recovered.problems
+        later = datetime.combine(D3, time(9, 29), BEIJING)
+        pit.set_as_of(later)
+        events = LimitEvents(cap._stamp(D2), frozenset(), (), (D2,))
+        result = pit.supplement_limit_events(STOCK_SH, events, later, later + timedelta(minutes=1))
+        assert not result.events and "超出" in result.closing_problems[0][1].message
+        assert cap.calls == 2
+    finally:
+        service.close()
+        store.close()

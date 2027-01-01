@@ -1346,7 +1346,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(within(traceRegion).getByText(/09:20-09:25 集合竞价禁撤窗口顺延/)).toBeInTheDocument();
   }, 15_000);
 
-  it("点开未保存普通逐股明细的无交易轮次（summary_only）时，在锁定只读画布与检查器展示各节点出口计数摘要并明确标出「仅保留摘要与交易轮次依据」", async () => {
+  it("诊断样本跨页定位未保存明细的轮次与源节点，保留根因、覆盖失败说明和各节点出口计数摘要", async () => {
     const user = userEvent.setup();
     mockShellAndCatalog();
 
@@ -1357,12 +1357,60 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
       retain_all_node_traces: false,
     });
     const detail = makePromotedDetail(summary);
+    detail.ledger_totals.runs = 52;
+    detail.assumptions!.data_issues = {
+      root_count: 7,
+      propagation_count: 14,
+      affected_day_count: 2,
+      affected_security_count: 3,
+      blocked_node_count: 1,
+      replace_failure_count: 2,
+      groups: [{
+        workflow_id: "wf-alpha",
+        source_node_id: "n-route",
+        source_node_name: "涨幅分流",
+        code: "missing_input",
+        field: "sealed",
+        formula_id: "builtin-limit-status",
+        output: "收盘涨停",
+        function: "收盘封板",
+        reason: "行情字段缺失",
+        root_count: 7,
+        propagation_count: 14,
+        affected_day_count: 2,
+        affected_security_count: 3,
+        blocked_node_count: 1,
+        replace_failure_count: 2,
+        samples: [...Array.from({ length: 6 }, (_, i) => ({
+          run_id: "run-" + i,
+          sequence: i + 1,
+          trading_date: "2026-11-18",
+          security: { market: "SH" as const, code: i % 2 ? "600519" : "600000" },
+          affected_node_count: 2,
+          impacts: [
+            { node_id: "take", node_name: "截取", status: "partial", reason: "跳过该证券" },
+            { node_id: "sort", node_name: "排序", status: "partial", reason: "跳过该证券" },
+          ],
+        })), {
+          run_id: "run-idle-only",
+          sequence: 52,
+          trading_date: "2026-11-19",
+          security: { market: "SZ", code: "000001", name: "平安银行" },
+          affected_node_count: 3,
+          impacts: [
+            { node_id: "take", node_name: "截取", status: "not_computable", reason: "跳过该证券" },
+            { node_id: "buy", node_name: "买入", status: "blocked", reason: "上游未完整成功" },
+            { node_id: "write", node_name: "更新观察池", status: "failed", reason: "存在 1 只归属未知股票，本次覆盖失败并保留原股票池" },
+          ],
+        }],
+      }],
+    };
     vi.spyOn(api, "getBacktestReport").mockResolvedValue(detail);
     vi.spyOn(api, "listBacktestOrders").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
 
     const idleRound: BacktestRoundSummary = {
       run_id: "run-idle-only",
-      sequence: 1,
+      sequence: 52,
       workflow_id: "wf-alpha",
       workflow_name: "早盘竞价主图",
       revision_id: "rev-locked-1",
@@ -1381,9 +1429,9 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
       trace_detail_state: "summary_only",
       problem: null,
     };
-    vi.spyOn(api, "listBacktestRuns").mockResolvedValue({
-      items: [idleRound],
-      total: 1,
+    const listRuns = vi.spyOn(api, "listBacktestRuns").mockResolvedValue({
+      items: [{ ...idleRound, sequence: 51, run_id: "other", entry_name: "其他入口" }, idleRound],
+      total: 52,
       refreshed_at: NOW,
     });
 
@@ -1497,29 +1545,52 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
       cancels: [],
       watchlist_diffs: [],
     };
-    vi.spyOn(api, "getBacktestRun").mockResolvedValue(summaryOnlyRunDetail);
+    const getRun = vi.spyOn(api, "getBacktestRun").mockResolvedValue(summaryOnlyRunDetail);
     const portMembersSpy = vi.spyOn(api, "backtestRunPortMembers");
+    const stockSpy = vi.spyOn(api, "traceBacktestRunStock");
 
     window.history.replaceState(null, "", "#/backtests/bt-summary-only-1");
     renderApp();
 
-    const ledgersRegion = await screen.findByRole("region", { name: "回测交易账本明细" });
-    await user.click(within(ledgersRegion).getByRole("tab", { name: /运行轮次追溯/ }));
+    const diagnostics = await screen.findByRole("region", { name: "假设与数据质量警示" });
+    expect(diagnostics).toHaveTextContent("根因 7 次");
+    expect(diagnostics).toHaveTextContent("下游传播 14 次");
+    expect(within(diagnostics).getAllByRole("button", { name: /查看第 .+ 轮/ })).toHaveLength(7);
+    expect(diagnostics).toHaveTextContent("节点阻断 1 次");
+    expect(diagnostics).toHaveTextContent("覆盖失败 2 次");
+    expect(diagnostics).toHaveTextContent("涉及 2 个交易日、3 只证券");
+    expect(diagnostics).toHaveTextContent("买入 · 已阻断 · 上游未完整成功");
+    expect(diagnostics).toHaveTextContent("涨幅分流");
+    expect(diagnostics).toHaveTextContent("公式输出 收盘涨停");
+    expect(diagnostics).toHaveTextContent("函数 收盘封板");
+    expect(diagnostics).toHaveTextContent("字段 sealed");
+    expect(diagnostics).toHaveTextContent("平安银行 SZ000001");
+    expect(diagnostics).toHaveTextContent("2026-11-19");
+    expect(diagnostics).toHaveTextContent("更新观察池 · 存在 1 只归属未知股票，本次覆盖失败并保留原股票池");
+    await user.click(within(diagnostics).getByRole("button", { name: "查看第 52 轮" }));
 
     const traceRegion = await screen.findByRole("region", { name: "运行轮次追溯视图" });
     const noticeBanner = await within(traceRegion).findByRole("status");
+    expect(listRuns).toHaveBeenCalledWith(summary.report_id, { order: "asc", offset: 50, limit: 50 }, expect.anything());
+    expect(getRun).toHaveBeenCalledWith(summary.report_id, idleRound.run_id, expect.anything());
+    expect(traceRegion).toHaveTextContent("平安银行 SZ000001");
+    expect(traceRegion).toHaveTextContent("本次覆盖失败并保留原股票池");
     expect(noticeBanner).toHaveTextContent("仅保留摘要与交易轮次依据");
     expect(within(traceRegion).queryByLabelText("按代码或简称追踪股票")).not.toBeInTheDocument();
 
     expect(within(traceRegion).getByText(/入 0 · 出 2 · 跳 0/)).toBeInTheDocument();
     expect(within(traceRegion).getByText(/入 2 · 出 2 · 跳 0/)).toBeInTheDocument();
 
-    await user.click(within(traceRegion).getByRole("button", { name: /涨幅分流.*入 2 · 出 2 · 跳 0/ }));
     expect(await within(traceRegion).findByText("涨幅分流 · 出口计数摘要")).toBeInTheDocument();
     expect(within(traceRegion).getByText("交付 0")).toBeInTheDocument();
     expect(within(traceRegion).getByText("交付 2")).toBeInTheDocument();
     expect(within(traceRegion).getByText("命中 100%")).toBeInTheDocument();
     expect(portMembersSpy).not.toHaveBeenCalled();
+    expect(stockSpy).not.toHaveBeenCalled();
+    await user.click(within(traceRegion).getByRole("button", { name: /历史锁定候选池.*入 0 · 出 2 · 跳 0/ }));
+    expect(await within(traceRegion).findByText("历史锁定候选池 · 出口计数摘要")).toBeInTheDocument();
+    await user.click(within(diagnostics).getByRole("button", { name: "查看第 52 轮" }));
+    expect(await screen.findByText("涨幅分流 · 出口计数摘要")).toBeInTheDocument();
   }, 15_000);
 
   it("历史回测列表支持勾选 2–5 份已完成报告进入并排对比视图：高亮配置差异、绘制对齐日期轴多报告净值与基准叠加 SVG 曲线并展示核心绩效指标对比表", async () => {

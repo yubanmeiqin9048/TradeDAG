@@ -16,21 +16,17 @@ from tradedag_sdk.data import (
     HistoricalDailyMoneyFlows,
     HistoricalIntraday,
     HistoricalOpeningAuction,
+    HistoricalPriceLimits,
     HistoricalTrades,
     LimitEvent,
     LimitEvents,
     SecurityFacts,
     Stamp,
 )
-from tradedag_sdk.types import BEIJING, Clock, Problem, Rejected, Security, is_ordinary_stock
+from tradedag_sdk.types import BEIJING, Clock, Problem, Rejected, Security
 
-from ._closing_limits import (
-    CLOSING_LIMIT_FACTS_FIELDS,
-    derive_closing_limits,
-    facts_usable_for_closing_limits,
-    split_eligible_days,
-)
-from ._sql import MarketHistoryCacheStore, StoredClosingLimit, StoredLimitDay
+from ._closing_limits import derive_closing_limits, merge_closing_statuses
+from ._sql import MarketHistoryCacheStore, StoredLimitDay
 from .cache import LruCache
 from .models import MarketHistoryCacheStatus
 from .service import MarketRouter, MarketService
@@ -38,7 +34,6 @@ from .service import MarketRouter, MarketService
 _CLOSED_DAY_CUTOFF = time(15, 5)
 _STATIC_FACTS_CAPACITY = 16384
 _FETCH_CHUNK_SIZE = 80
-_CLOSING_LIMIT_FACTS_FIELD_SET = frozenset(CLOSING_LIMIT_FACTS_FIELDS)
 
 type _StaticFactsKey = tuple[str, int, date, Security]
 
@@ -729,6 +724,55 @@ class HistoricalMarketCache:
             latest_stamp = max((resolved[day][0] for day in unique_days), key=lambda s: s.received_at)
             return LimitEvents(latest_stamp, complete_days, all_events, days)
 
+    def historical_price_limits_many(
+        self,
+        securities: tuple[Security, ...],
+        trading_date: date,
+        deadline: datetime,
+    ) -> dict[Security, HistoricalPriceLimits | Problem]:
+        """
+        仅长期保存已收盘交易日的原始交易限制。空响应和读取问题允许后续重试。
+        """
+        with self._pin_service() as svc:
+            plugin_id, api_version = self._cache_scope(svc)
+            if not svc.supports_historical_price_limits:
+                return {}
+            closed = bool(plugin_id) and is_closed_trading_day(trading_date, self._clock.now())
+            if not closed:
+                return svc.historical_price_limits_many(securities, trading_date, deadline)
+            result: dict[Security, HistoricalPriceLimits | Problem] = {}
+            result.update(
+                self._store.get_historical_price_limits_many(plugin_id, api_version, securities, trading_date)
+            )
+            missing = tuple(sec for sec in securities if sec not in result)
+            if missing:
+                fetched = svc.historical_price_limits_many(missing, trading_date, deadline)
+                self._store.put_historical_price_limits_many(
+                    plugin_id,
+                    api_version,
+                    (entry for entry in fetched.values() if isinstance(entry, HistoricalPriceLimits)),
+                )
+                result.update(fetched)
+            return result
+
+    def _closing_facts(
+        self, securities: tuple[Security, ...], deadline: datetime, allow_static: bool
+    ) -> dict[Security, SecurityFacts | Problem]:
+        fields = ("listing_date", "st") if allow_static else ("listing_date",)
+        required = frozenset(fields)
+        results: dict[Security, SecurityFacts | Problem] = {}
+        for sec in securities:
+            cached = self.get_static_facts(sec)
+            if cached is not None and cached.covered_fields >= required:
+                results[sec] = cached.facts
+        missing = tuple(sec for sec in securities if sec not in results)
+        if missing:
+            for sec, entry in self.market.facts_many(missing, deadline, fields=fields).items():
+                if isinstance(entry, SecurityFacts) and not entry.problems:
+                    self.merge_static_facts(sec, entry, required)
+                results[sec] = entry
+        return results
+
     def supplement_limit_events(
         self,
         security: Security,
@@ -736,9 +780,6 @@ class HistoricalMarketCache:
         as_of: datetime,
         deadline: datetime,
     ) -> LimitEvents:
-        """
-        对单只证券缺失原始涨停事件的已收盘交易日，优先复用本地正负缓存，未命中时按宿主规则本地补算并落盘。
-        """
         ident = _identity(security)
         return self.supplement_limit_events_many((ident,), events, as_of, deadline)[ident]
 
@@ -748,182 +789,49 @@ class HistoricalMarketCache:
         events: LimitEvents,
         as_of: datetime,
         deadline: datetime,
+        *,
+        allow_static: bool = False,
     ) -> dict[Security, LimitEvents]:
         """
-        批量为多只证券缺失原始涨停事件的已收盘交易日按宿主规则本地补算收盘封板状态，并将正负结果持久化至本地缓存。
+        仅补算截至评估时点已收盘、名单覆盖未知且缺席的证券。每轮依据原始事实和本次近似设置推导。
         """
-        unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
-        if not unique:
-            return {}
-
-        native_by_sec: dict[Security, list[LimitEvent]] = {}
+        cutoff = min(self._clock.now(), as_of).astimezone(BEIJING)
+        native: dict[Security, list[LimitEvent]] = {}
         for event in events.events:
-            native_by_sec.setdefault(_identity(event.security), []).append(event)
-
-        unknown_by_sec: dict[Security, tuple[date, ...]] = {}
-        final_results: dict[Security, LimitEvents] = {}
-        for ident in unique:
-            native = tuple(native_by_sec.get(ident, ()))
-            known = events.complete_days.union(event.trading_date for event in native)
-            unknown_days = tuple(day for day in events.requested_days if day not in known)
-            if not unknown_days:
-                final_results[ident] = events
-            else:
-                unknown_by_sec[ident] = unknown_days
-
-        if not unknown_by_sec:
-            return final_results
-
+            native.setdefault(event.security, []).append(event)
+        results = {_identity(sec): events for sec in securities}
+        requests: dict[Security, tuple[date, ...]] = {}
+        for sec in results:
+            known = events.complete_days.union(e.trading_date for e in native.get(sec, ()))
+            days = tuple(
+                day
+                for day in events.requested_days
+                if day not in known and datetime.combine(day, time(15), BEIJING) <= cutoff
+            )
+            if days:
+                requests[sec] = days
+        if not requests:
+            return results
         with self._pin_service() as svc:
-            plugin_id, api_version = self._cache_scope(svc)
-            sessions = svc.previous_trading_days(events.requested_days[-1], len(events.requested_days) + 5)
-            if sessions[5:] != events.requested_days:
+            sessions = svc.previous_trading_days(events.requested_days[-1], len(events.requested_days) + 1)
+            if sessions[1:] != events.requested_days:
                 raise Rejected(Problem("read_failed", "涨停事件日期与交易日历不一致。"))
-            previous_dates = dict(zip(sessions[1:], sessions[:-1], strict=True))
-            now = self._clock.now()
-            cutoff = min(now, as_of).astimezone(BEIJING)
-
-            all_closed_days = tuple(
-                dict.fromkeys(
-                    day
-                    for days in unknown_by_sec.values()
-                    for day in days
-                    if datetime.combine(day, time(15), BEIJING) <= cutoff and is_closed_trading_day(day, now)
-                )
+            bound = self.bound_to(svc)
+            outcomes = derive_closing_limits(
+                requests,
+                dict(zip(sessions[1:], sessions[:-1], strict=True)),
+                held_days=svc.held_days,
+                read_limits=lambda secs, day: bound.historical_price_limits_many(secs, day, deadline),
+                read_bars=lambda secs, start, end: bound.daily_bars_range_many(secs, start, end, deadline),
+                read_facts=lambda secs: bound._closing_facts(secs, deadline, allow_static),
+                read_capital=lambda secs, end: bound.capital_changes_many(secs, deadline, through_date=end),
+                stamp=events.stamp,
+                allow_static=allow_static,
             )
-            cached = (
-                self._store.get_closing_limits_many(plugin_id, api_version, tuple(unknown_by_sec), all_closed_days)
-                if plugin_id and all_closed_days
-                else {}
-            )
-
-            positive: dict[Security, dict[date, StoredClosingLimit]] = {ident: {} for ident in unknown_by_sec}
-            missing_by_sec: dict[Security, list[date]] = {}
-            for ident, unknown_days in unknown_by_sec.items():
-                for day in unknown_days:
-                    if datetime.combine(day, time(15), BEIJING) > cutoff:
-                        continue
-                    stored = cached.get((ident, day))
-                    if stored is not None:
-                        if stored.resolvable:
-                            positive[ident][day] = stored
-                        continue
-                    missing_by_sec.setdefault(ident, []).append(day)
-
-            to_store: list[tuple[Security, StoredClosingLimit]] = []
-            if missing_by_sec:
-                ordinary_secs: list[Security] = []
-                for ident, sec_days in missing_by_sec.items():
-                    if not is_ordinary_stock(ident):
-                        if plugin_id:
-                            to_store.extend(
-                                (ident, StoredClosingLimit(trading_date=day))
-                                for day in sec_days
-                                if is_closed_trading_day(day, now)
-                            )
-                    else:
-                        ordinary_secs.append(ident)
-
-                if ordinary_secs:
-                    bound = self.bound_to(svc)
-                    usable_facts: dict[Security, SecurityFacts] = {}
-                    facts_missing: list[Security] = []
-                    for ident in ordinary_secs:
-                        cached_sf = bound.get_static_facts(ident)
-                        if (
-                            cached_sf is not None
-                            and cached_sf.covered_fields >= _CLOSING_LIMIT_FACTS_FIELD_SET
-                            and facts_usable_for_closing_limits(cached_sf.facts)
-                        ):
-                            usable_facts[ident] = cached_sf.facts
-                        else:
-                            facts_missing.append(ident)
-
-                    if facts_missing:
-                        fetched_facts = svc.facts_many(
-                            tuple(facts_missing), deadline, fields=CLOSING_LIMIT_FACTS_FIELDS
-                        )
-                        for ident, entry in fetched_facts.items():
-                            if isinstance(entry, SecurityFacts) and facts_usable_for_closing_limits(entry):
-                                bound.merge_static_facts(ident, entry, _CLOSING_LIMIT_FACTS_FIELD_SET)
-                                usable_facts[ident] = entry
-
-                    eligible_by_sec: dict[Security, tuple[date, ...]] = {}
-                    for ident in ordinary_secs:
-                        facts_entry = usable_facts.get(ident)
-                        if facts_entry is None:
-                            continue
-                        eligible, ineligible = split_eligible_days(
-                            ident, tuple(missing_by_sec[ident]), sessions, facts_entry
-                        )
-                        if plugin_id:
-                            to_store.extend(
-                                (ident, StoredClosingLimit(trading_date=day))
-                                for day in ineligible
-                                if is_closed_trading_day(day, now)
-                            )
-                        if eligible:
-                            eligible_by_sec[ident] = eligible
-
-                    if eligible_by_sec:
-                        eligible_secs = tuple(eligible_by_sec)
-                        min_prev = min(previous_dates[day] for days in eligible_by_sec.values() for day in days)
-                        max_day = max(day for days in eligible_by_sec.values() for day in days)
-                        bars_map = bound.daily_bars_range_many(eligible_secs, min_prev, max_day, deadline)
-                        caps_map = bound.capital_changes_many(eligible_secs, deadline, through_date=max_day)
-                        for ident in eligible_secs:
-                            bars_entry = bars_map.get(ident)
-                            caps_entry = caps_map.get(ident)
-                            if not isinstance(bars_entry, HistoricalDailyBars) or not isinstance(
-                                caps_entry, CapitalChanges
-                            ):
-                                continue
-                            facts_entry = usable_facts[ident]
-                            outcomes = derive_closing_limits(
-                                ident,
-                                eligible_by_sec[ident],
-                                sessions,
-                                facts=facts_entry,
-                                daily_bars={bar.trading_date: bar for bar in bars_entry.bars},
-                                capital_changes=caps_entry,
-                            )
-                            latest = max(
-                                (facts_entry.stamp, bars_entry.stamp, caps_entry.stamp),
-                                key=lambda item: item.received_at,
-                            )
-                            base_stamp = replace(latest, limit_basis=())
-                            for day, outcome in outcomes.items():
-                                if outcome.resolvable:
-                                    record = StoredClosingLimit(
-                                        trading_date=day,
-                                        event=outcome.event,
-                                        basis=outcome.basis,
-                                        stamp=base_stamp,
-                                    )
-                                    positive[ident][day] = record
-                                    if plugin_id and is_closed_trading_day(day, now):
-                                        to_store.append((ident, record))
-                                elif plugin_id and is_closed_trading_day(day, now):
-                                    to_store.append((ident, StoredClosingLimit(trading_date=day)))
-
-                if plugin_id and to_store:
-                    self._store.put_closing_limits_many(plugin_id, api_version, to_store)
-
-            for ident, unknown_days in unknown_by_sec.items():
-                resolved_for_sec = positive[ident]
-                if not resolved_for_sec:
-                    final_results[ident] = events
-                    continue
-                native = tuple(native_by_sec.get(ident, ()))
-                ordered = [resolved_for_sec[day] for day in unknown_days if day in resolved_for_sec]
-                stamps = [entry.stamp for entry in ordered if entry.stamp is not None]
-                bases = tuple(entry.basis for entry in ordered if entry.basis is not None)
-                sup_events = tuple(entry.event for entry in ordered if entry.event is not None)
-                latest_stamp = max(stamps, key=lambda s: s.received_at)
-                merged_stamp = replace(latest_stamp, limit_basis=bases)
-                final_results[ident] = replace(events, stamp=merged_stamp, events=native + sup_events)
-
-            return final_results
+            for sec, daily in outcomes.items():
+                ordered = [daily[day] for day in requests[sec] if day in daily]
+                results[sec] = merge_closing_statuses(events, native.get(sec, ()), ordered)
+        return results
 
     def dragon_boards(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> tuple[DragonBoard, ...]:
         """

@@ -591,13 +591,25 @@ def _run_plans(
             dates = tuple(bar.start.astimezone(zone).date() for bar in bars)
             if not dates or events.requested_days[-1:] != dates[-1:]:
                 raise Rejected(replace(where, field="limit_events"))
-            records = {event.trading_date: event for event in events.events if event.security == security}
+            records = {}
+            conflicts = set()
+            for event in events.events:
+                if event.security != security:
+                    continue
+                day = event.trading_date
+                if day in records and records[day] != event:
+                    conflicts.add(day)
+                records[day] = event
             event_column: list[Cell] = []
             missing = replace(where, field=EVENT_FIELDS[node.op])
+            problems = dict(events.closing_problems) if node.op == "收盘封板" else {}
             for day in dates:
                 event = records.get(day)
-                if day not in events.requested_days or (event is None and day not in events.complete_days):
-                    event_column.append(missing)
+                if day in conflicts:
+                    event_column.append(replace(missing, message="同一证券同一交易日的涨停事件记录冲突"))
+                elif day not in events.requested_days or (event is None and day not in events.complete_days):
+                    problem = problems.get(day)
+                    event_column.append(replace(missing, message=problem.message) if problem else missing)
                 elif node.op == "收盘封板":
                     event_column.append(float(event is not None and event.status == "sealed"))
                 elif node.op == "开板次数":

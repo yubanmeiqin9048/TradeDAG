@@ -71,8 +71,10 @@ import {
   buildReplayPathHighlight,
   buildReplayRunOverlay,
 } from "@/features/workflow-editor/replay-panel";
+import { IssueEvidence, issueField, type IssueTarget } from "./diagnostics";
 
 const ALL_FILTER = "__all__";
+const ROUND_PAGE_SIZE = 50;
 const DEFAULT_SUMMARY_ONLY_NOTICE = "仅保留摘要与交易轮次依据";
 
 function normalizeLockedGraph(raw: unknown): Graph {
@@ -95,12 +97,14 @@ interface DiscoveredEntryOption {
 
 export interface BacktestRoundTracePanelProps {
   detail: BacktestReportDetail;
+  target?: IssueTarget | null;
   selectedDate?: string | null;
   onSelectDate?: (next: string | null) => void;
 }
 
 export function BacktestRoundTracePanel({
   detail,
+  target,
   selectedDate,
   onSelectDate,
 }: BacktestRoundTracePanelProps) {
@@ -113,10 +117,14 @@ export function BacktestRoundTracePanel({
   const [entryFilter, setEntryFilter] = useState<string>(ALL_FILTER);
   const [onlyTradeActions, setOnlyTradeActions] = useState(false);
   const [roundsOrder, setRoundsOrder] = useState<SortOrder>("asc");
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(target?.sample.run_id ?? null);
+  const issue = target?.sample.run_id === selectedRunId ? target : null;
+  const panelRef = useRef<HTMLElement>(null);
+  const selectedButton = useRef<HTMLButtonElement>(null);
 
   const roundsPagination = usePagination({
-    initialPageSize: 50,
+    initialPageSize: ROUND_PAGE_SIZE,
+    initialPage: target ? Math.ceil(target.sample.sequence / ROUND_PAGE_SIZE) : 1,
     scopeKey: JSON.stringify([
       reportId,
       dateFilter,
@@ -128,7 +136,7 @@ export function BacktestRoundTracePanel({
   });
 
   const [inspectorTab, setInspectorTab] = useState<"nodes" | "round-actions">("nodes");
-  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(issue?.group.source_node_id ?? null);
   const [focusedPortId, setFocusedPortId] = useState<string | undefined>(undefined);
   const [activePortId, setActivePortId] = useState<string>("");
   const [memberKind, setMemberKind] = useState<"members" | "skipped-members">("members");
@@ -146,20 +154,8 @@ export function BacktestRoundTracePanel({
   }, [selectedDate]);
 
   useEffect(() => {
-    setWorkflowFilter(ALL_FILTER);
-    setEntryFilter(ALL_FILTER);
-    setOnlyTradeActions(false);
-    setRoundsOrder("asc");
-    setMemberOrder("asc");
-    setSelectedRunId(null);
-    setFocusedNodeId(null);
-    setFocusedPortId(undefined);
-    setStockInput("");
-    setStockQuery("");
-    setTracedSubject(undefined);
-    setKnownDates([]);
-    setKnownEntries([]);
-  }, [reportId]);
+    if (target) panelRef.current?.scrollIntoView?.({ block: "start" });
+  }, [target]);
 
   const runsParams = useMemo(
     () => ({
@@ -217,6 +213,7 @@ export function BacktestRoundTracePanel({
   const rounds = runsQuery.data?.items ?? [];
 
   useEffect(() => {
+    if (runsQuery.isPending || runsQuery.isPlaceholderData || runsQuery.isError) return;
     if (rounds.length === 0) {
       setSelectedRunId(null);
       return;
@@ -224,17 +221,23 @@ export function BacktestRoundTracePanel({
     if (!selectedRunId || !rounds.some((r) => r.run_id === selectedRunId)) {
       setSelectedRunId(rounds[0]!.run_id);
     }
-  }, [rounds, selectedRunId]);
+  }, [rounds, selectedRunId, runsQuery.isPending, runsQuery.isPlaceholderData, runsQuery.isError]);
 
   useEffect(() => {
-    setFocusedNodeId(null);
+    if (issue) selectedButton.current?.scrollIntoView?.({ block: "nearest" });
+  }, [issue, rounds]);
+
+  useEffect(() => {
+    setFocusedNodeId(issue?.group.source_node_id ?? null);
     setFocusedPortId(undefined);
     setActivePortId("");
     setMemberKind("members");
-    setStockInput("");
-    setStockQuery("");
+    const security = issue?.sample.security;
+    const query = security ? security.market + security.code : "";
+    setStockInput(query);
+    setStockQuery(query);
     setTracedSubject(undefined);
-  }, [selectedRunId]);
+  }, [selectedRunId, issue]);
 
   const runDetailQuery = useQuery(
     backtestRunDetailQueryOptions(reportId, selectedRunId ?? "", {
@@ -529,7 +532,7 @@ export function BacktestRoundTracePanel({
   const totalRounds = runsQuery.data?.total ?? 0;
 
   return (
-    <section aria-label="运行轮次追溯视图" className="flex flex-col">
+    <section ref={panelRef} aria-label="运行轮次追溯视图" className="flex flex-col scroll-mt-12">
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border-soft bg-inset/25 px-4 py-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <div className="w-36">
@@ -623,6 +626,12 @@ export function BacktestRoundTracePanel({
         </div>
       )}
 
+      {issue && (
+        <Banner tone="fail" variant="strip">
+          <IssueEvidence group={issue.group} sample={issue.sample} />
+        </Banner>
+      )}
+
       <div className="flex flex-col lg:h-[clamp(660px,76vh,800px)] lg:flex-row lg:overflow-hidden">
         <div
           role="region"
@@ -663,6 +672,8 @@ export function BacktestRoundTracePanel({
                 return (
                   <button
                     key={round.run_id}
+                    ref={active ? selectedButton : undefined}
+                    aria-pressed={active}
                     type="button"
                     onClick={() => setSelectedRunId(round.run_id)}
                     className={cn(
@@ -939,6 +950,12 @@ export function BacktestRoundTracePanel({
                           aria-label="节点出口成员明细"
                           className="flex flex-col gap-2 lg:col-span-7"
                         >
+                          {activeNodeResult?.problem && (
+                            <p className="text-2xs text-fail-fg">
+                              {activeNodeResult.problem.message}
+                              {activeNodeResult.problem.field && <> · 字段 {issueField(activeNodeResult.problem.field)}</>}
+                            </p>
+                          )}
                           {activeNodeResult && !isDetailAvailable && (
                             <div className="space-y-2">
                               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1084,12 +1101,6 @@ export function BacktestRoundTracePanel({
                                 </div>
                               </div>
 
-                              {activeNodeResult.problem && (
-                                <Banner tone="fail" variant="inline">
-                                  {activeNodeResult.problem.message}
-                                </Banner>
-                              )}
-
                               {(activeNodeResult.position_limit_actions?.length ?? 0) > 0 && (
                                 <PositionLimitActionsList
                                   title="单元总仓位上限变更"
@@ -1230,6 +1241,7 @@ export function BacktestRoundTracePanel({
                                         {m.problem?.message && (
                                           <p className="text-[10.5px] text-warn-fg">
                                             {m.problem.message}
+                                            {m.problem.field && <> · 字段 {issueField(m.problem.field)}</>}
                                           </p>
                                         )}
                                       </li>

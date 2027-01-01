@@ -42,6 +42,7 @@ import { Tip } from "@/shared/ui/tooltip";
 import {
   CANCEL_OUTCOME_LABEL,
   RULE_EVAL_STATUS_LABEL,
+  STATIC_FACTS_LABEL,
   TRIGGER_KIND_LABEL,
   UNSETTLED_STATUS_LABEL,
   WATCHLIST_OP_LABEL,
@@ -642,7 +643,7 @@ export function ReplaySummaryStrip({
           )}
           {approx.static_facts && (
             <Badge tone="warn" className="font-mono tabular-nums">
-              近似：静态板块/行业与 ETF 属性
+              近似：{STATIC_FACTS_LABEL}
               {assumptions.static_facts_count > 0 ? ` ×${assumptions.static_facts_count}` : ""}
             </Badge>
           )}

@@ -206,6 +206,18 @@ def test_closing_limit_trial_and_exclusive_route_use_same_security_evidence(stat
         assert evidence.stamps["derived"].limit_basis == (basis,)
 
 
+def test_conflicting_limit_events_remain_unknown_in_either_order():
+    snapshot, inputs = prepared("limit-status", "收盘涨停")
+    events = inputs.limit_events
+    assert events is not None
+    sealed = events.events[-1]
+    broken = replace(sealed, status="broken")
+    for pair in ((sealed, broken), (broken, sealed)):
+        with pytest.raises(Rejected, match="涨停事件记录冲突") as error:
+            evaluate(snapshot, replace(inputs, limit_events=replace(events, events=pair)))
+        assert error.value.problem.field == "sealed"
+
+
 def test_price_comparison_does_not_fill_seal_amount_or_break_count():
     for key, output in [("limit-up-events", "炸板次数"), ("limit-status", "封单额")]:
         snapshot, inputs = prepared(key, output)

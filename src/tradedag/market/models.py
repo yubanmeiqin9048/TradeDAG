@@ -23,6 +23,7 @@ from tradedag_sdk.data import (
     HistoricalMinuteBar,
     HistoricalMinuteKind,
     HistoricalOpeningAuction,
+    HistoricalPriceLimits,
     HistoricalTradeKind,
     HistoricalTrades,
     HistoricalTradeSide,
@@ -239,7 +240,7 @@ class ApproximationUsageTracker:
     @property
     def static_facts_used(self) -> bool:
         """
-        返回是否实际使用过静态板块/行业或 ETF 属性近似。
+        返回是否实际使用过静态板块/行业、ST 或场内 ETF 属性近似。
         """
         with self._lock:
             return self._static_facts_count > 0
@@ -405,6 +406,7 @@ __all__ = [
     "HistoricalMinuteBar",
     "HistoricalMinuteKind",
     "HistoricalOpeningAuction",
+    "HistoricalPriceLimits",
     "HistoricalTradeKind",
     "HistoricalTradeSide",
     "HistoricalTradeTick",

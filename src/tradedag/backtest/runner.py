@@ -18,6 +18,7 @@ from uuid import uuid4
 from tradedag_sdk.types import BEIJING, Clock, PositionKey, Problem, Rejected, Security, Side, Subject, price_tick
 
 from tradedag.advice import AdviceResult, AdviceRouter, AdviceService, EphemeralAdviceProgress
+from tradedag.backtest._diagnostics import DataIssueCollector
 from tradedag.backtest.clock import (
     CLOSE_AUCTION_TIME,
     OPEN_AUCTION_TIME,
@@ -910,33 +911,6 @@ class _ActiveBacktestRound:
     watchlist_diffs_sink: deque[tuple[WatchlistDiff, WatchlistWriteOrigin]]
 
 
-def _collect_skipped_member_reasons(
-    nr: NodeResult,
-    port_deliveries: Mapping[tuple[str, str], PortDelivery],
-) -> Counter[str]:
-    counts: Counter[str] = Counter()
-    seen: set[tuple[Subject, str]] = set()
-    port_ids = tuple(p.port_id for p in nr.ports) if nr.ports else ("",)
-    for pid in port_ids:
-        delivery = port_deliveries.get((nr.node_id, pid))
-        if delivery is None:
-            continue
-        for member in delivery.skipped:
-            msg = (
-                member.problem.message.strip()
-                if member.problem is not None and member.problem.message.strip()
-                else (member.stop_reason.strip() if member.stop_reason else "")
-            )
-            if not msg:
-                continue
-            dedup_key = (member.subject, msg)
-            if dedup_key in seen:
-                continue
-            seen.add(dedup_key)
-            counts[msg] += 1
-    return counts
-
-
 class BacktestRunner:
     """
     隔离历史回测运行器：组合纯内存 LedgerState、WatchlistState、WorkflowEngine、BacktestRoundEnv
@@ -1055,7 +1029,10 @@ class BacktestRunner:
         self._fine_downgrades: dict[tuple[tuple[str, str], date], _FineDowngradeState] = {}
         self._minute_precision_trade_days: set[date] = set()
         self._active_rounds: list[_ActiveBacktestRound] = []
-        self._evicted_skip_reasons: dict[tuple[str, str], Counter[str]] = {}
+        self._data_issues = DataIssueCollector(
+            prepared.workflow_steps,
+            {(wf.workflow_id, n.node_id): node_display_name(n) for wf in prepared.workflows for n in wf.graph.nodes},
+        )
 
     def has_active_orders(self) -> bool:
         """
@@ -2217,15 +2194,6 @@ class BacktestRunner:
         round_diffs = tuple(active.env.watchlist_diffs)
         wl_change_count = sum(1 for d in round_diffs if d.joined or d.removed)
         has_trade_action = bool(active.round_plans or active.round_orders or active.round_cancels)
-        has_trace_evidence = has_trade_action or bool(active.round_trace_skips)
-        retain_deliveries = has_trace_evidence or self._retain_all_node_traces
-        if not retain_deliveries:
-            for nr in ordered_results:
-                if nr.skipped_total > 0:
-                    extracted = _collect_skipped_member_reasons(nr, port_deliveries)
-                    if extracted:
-                        self._evicted_skip_reasons[(active.run_id, nr.node_id)] = extracted
-
         seq = len(self._rounds) + 1
         round_summary = ReplayRoundSummary(
             run_id=active.run_id,
@@ -2247,7 +2215,6 @@ class BacktestRunner:
             problem=first_problem,
         )
         unique_snaps = tuple({snap.snapshot_id: snap for snap in active.used_snapshots.values()}.values())
-        retained_deliveries = port_deliveries if retain_deliveries else {}
         trace_record = RecordedRoundTrace(
             summary=round_summary,
             run=run_obj,
@@ -2256,7 +2223,7 @@ class BacktestRunner:
             graph=wf_spec.graph,
             formula_snapshots=unique_snaps,
             node_results=ordered_results,
-            port_deliveries=retained_deliveries,
+            port_deliveries=port_deliveries,
             plans=tuple(active.round_plans),
             skips=tuple(active.round_skips),
             trace_skips=tuple(active.round_trace_skips),
@@ -2264,9 +2231,16 @@ class BacktestRunner:
             cancels=tuple(active.round_cancels),
             watchlist_diffs=round_diffs,
         )
-        self._rounds.append(trace_record)
-        self._rounds_by_day.setdefault(active.trading_date, []).append(round_summary)
-        return trace_record
+        return self._record_round(trace_record)
+
+    def _record_round(self, trace: RecordedRoundTrace) -> RecordedRoundTrace:
+        summary = trace.summary
+        self._data_issues.collect(summary, trace.node_results, trace.port_deliveries)
+        if not (summary.has_trade_action or trace.trace_skips or self._retain_all_node_traces):
+            trace = replace(trace, port_deliveries={})
+        self._rounds.append(trace)
+        self._rounds_by_day.setdefault(summary.trading_date, []).append(summary)
+        return trace
 
     def _record_day_eod_snapshots(self, trading_date: date) -> None:
         unit_views = {u.unit_id: u for u in self.ledger.units()}
@@ -2496,38 +2470,14 @@ class BacktestRunner:
         )
         planning_skip_counter: Counter[str] = Counter()
         planning_skip_count = 0
-        incomputable_node_count = 0
-        data_issue_counter: Counter[str] = Counter()
         for trace in self._rounds:
             for tskip in trace.trace_skips:
                 planning_skip_count += 1
                 planning_skip_counter[tskip.reason.strip() or "未知跳过原因"] += 1
-            for nr in trace.node_results:
-                is_abnormal = nr.status in ("not_computable", "read_failed", "timed_out", "failed")
-                if not is_abnormal and nr.skipped_total <= 0:
-                    continue
-                incomputable_node_count += 1
-                member_reasons: Counter[str] = Counter()
-                if nr.skipped_total > 0:
-                    member_reasons = _collect_skipped_member_reasons(nr, trace.port_deliveries)
-                    if not member_reasons:
-                        member_reasons = self._evicted_skip_reasons.get((trace.run.run_id, nr.node_id), Counter())
-                if member_reasons:
-                    data_issue_counter.update(member_reasons)
-                elif nr.problem is not None and nr.problem.message.strip():
-                    data_issue_counter[nr.problem.message.strip()] += 1
-                elif is_abnormal:
-                    data_issue_counter[f"节点状态：{nr.status}"] += 1
-                else:
-                    data_issue_counter[f"节点存在跳过成员（{nr.node_id}）"] += nr.skipped_total
 
         planning_skip_reasons = tuple(
             BacktestDiagnosticCount(reason=reason, count=count)
             for reason, count in sorted(planning_skip_counter.items(), key=lambda item: (-item[1], item[0]))[:20]
-        )
-        data_issue_reasons = tuple(
-            BacktestDiagnosticCount(reason=reason, count=count)
-            for reason, count in sorted(data_issue_counter.items(), key=lambda item: (-item[1], item[0]))[:20]
         )
         assumptions = BacktestAssumptionsSummary(
             approximations=self.prepared.approximations,
@@ -2544,8 +2494,9 @@ class BacktestRunner:
             unsettled_holdings=all_warnings,
             planning_skip_count=planning_skip_count,
             planning_skip_reasons=planning_skip_reasons,
-            incomputable_node_count=incomputable_node_count,
-            data_issue_reasons=data_issue_reasons,
+            incomputable_node_count=self._data_issues.node_count,
+            data_issue_reasons=self._data_issues.reasons(),
+            data_issues=self._data_issues.snapshot(),
         )
 
         last_day = self.prepared.trading_days[-1]

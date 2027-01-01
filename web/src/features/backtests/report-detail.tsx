@@ -30,6 +30,7 @@ import { Skeleton } from "@/shared/ui/skeleton";
 import { toast } from "@/shared/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 import { HelpTip } from "@/shared/ui/tooltip";
+import { STATIC_FACTS_LABEL } from "@/shared/lib/backtest-trace";
 import { useAction } from "@/shared/hooks/use-command";
 import {
   UNKNOWN,
@@ -44,6 +45,7 @@ import { cn } from "@/shared/lib/utils";
 
 import { formatPositionLimitPct } from "@/features/units-account/shared";
 import { BacktestDrawdownChart, BacktestNavChart } from "./charts";
+import { DataIssueList, type IssueTarget } from "./diagnostics";
 import { EditBacktestDialog } from "./edit-dialog";
 import { BacktestLedgersCard, type BacktestExtraTab } from "./ledgers";
 import { BacktestRoundTracePanel } from "./round-trace";
@@ -118,8 +120,10 @@ function KpiCell({
 
 export function BacktestAssumptionsBanner({
   assumptions,
+  onTrace,
 }: {
   assumptions: BacktestAssumptionsSummary;
+  onTrace?: (target: IssueTarget) => void;
 }) {
   const { approximations: approx } = assumptions;
   const planningSkipCount = assumptions.planning_skip_count ?? 0;
@@ -128,7 +132,8 @@ export function BacktestAssumptionsBanner({
   const dataIssueReasons = assumptions.data_issue_reasons ?? [];
   const minutePrecisionTradeDays = assumptions.minute_precision_trade_days ?? [];
   const hasPlanningSkips = planningSkipCount > 0 || planningSkipReasons.length > 0;
-  const hasDataIssues = incomputableNodeCount > 0 || dataIssueReasons.length > 0;
+  const issues = assumptions.data_issues;
+  const hasDataIssues = (issues?.root_count ?? 0) > 0 || incomputableNodeCount > 0 || dataIssueReasons.length > 0;
   const hasDiagnostics = hasPlanningSkips || hasDataIssues;
 
   return (
@@ -165,7 +170,7 @@ export function BacktestAssumptionsBanner({
         )}
         {approx.static_facts && (
           <Badge tone="warn" className="font-mono tabular-nums">
-            静态板块/行业与 ETF 属性近似
+            {STATIC_FACTS_LABEL}近似
             {assumptions.static_facts_count > 0 ? ` ×${assumptions.static_facts_count}` : ""}
           </Badge>
         )}
@@ -224,7 +229,8 @@ export function BacktestAssumptionsBanner({
                 )}
               </div>
             )}
-            {hasDataIssues && (
+            {issues && issues.root_count > 0 && <DataIssueList issues={issues} onTrace={onTrace} />}
+            {!issues && hasDataIssues && (
               <div className="space-y-1">
                 <div className="font-medium text-fail-fg">
                   不可计算/异常节点原因（共 {incomputableNodeCount} 次）
@@ -543,6 +549,8 @@ export function BacktestReportDetailView({
   const [customEtfInput, setCustomEtfInput] = useState("");
   const [customEtfError, setCustomEtfError] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [ledgerTab, setLedgerTab] = useState("orders");
+  const [traceTarget, setTraceTarget] = useState<(IssueTarget & { request: number }) | null>(null);
   const [editingOpen, setEditingOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
@@ -553,6 +561,8 @@ export function BacktestReportDetailView({
     setCustomEtfInput("");
     setCustomEtfError(null);
     setSelectedDate(null);
+    setLedgerTab("orders");
+    setTraceTarget(null);
   }, [reportId]);
 
   const detailQuery = useQuery({
@@ -641,6 +651,8 @@ export function BacktestReportDetailView({
     count: detail.ledger_totals.runs,
     content: (
       <BacktestRoundTracePanel
+        key={reportId + ":" + (traceTarget?.request ?? 0)}
+        target={traceTarget}
         detail={detail}
         selectedDate={selectedDate}
         onSelectDate={setSelectedDate}
@@ -816,7 +828,16 @@ export function BacktestReportDetailView({
       {cancelAction.error && <ErrorBanner error={cancelAction.error} />}
       {deleteAction.error && <ErrorBanner error={deleteAction.error} />}
 
-      {detail.assumptions && <BacktestAssumptionsBanner assumptions={detail.assumptions} />}
+      {detail.assumptions && (
+        <BacktestAssumptionsBanner
+          assumptions={detail.assumptions}
+          onTrace={renderLedgersSection ? undefined : (target) => {
+            setSelectedDate(null);
+            setLedgerTab("round-trace");
+            setTraceTarget((prev) => ({ ...target, request: (prev?.request ?? 0) + 1 }));
+          }}
+        />
+      )}
 
       {activeScope && (
         <>
@@ -952,6 +973,11 @@ export function BacktestReportDetailView({
       ) : (
         <BacktestLedgersCard
           detail={detail}
+          activeTab={ledgerTab}
+          onTabChange={(tab) => {
+            setTraceTarget(null);
+            setLedgerTab(tab);
+          }}
           activeUnitId={activeUnitId}
           selectedDate={selectedDate}
           onClearDateFilter={() => setSelectedDate(null)}
