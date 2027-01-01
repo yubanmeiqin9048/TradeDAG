@@ -37,28 +37,13 @@ import {
 } from "@/shared/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 
-import { BacktestPositionChart, BacktestRollingChart } from "./charts";
+import { BacktestDrawdownChart, BacktestPositionChart, BacktestRollingChart } from "./charts";
 import type { LedgerFilter } from "./ledgers";
 
 export type AnalysisPeriod = Pick<LedgerFilter, "start_date" | "end_date">;
 
 const link = "cursor-pointer font-medium text-primary hover:underline focus-visible:underline";
 const note = "px-4 py-3 text-xs text-muted-foreground";
-
-function SummaryStrip({ items }: { items: [string, ReactNode][] }) {
-  return (
-    <Card className="flex-none overflow-hidden">
-      <dl className="flex flex-wrap gap-x-7 gap-y-2 px-4 py-2.5 text-xs">
-        {items.map(([label, value]) => (
-          <div key={label}>
-            <dt className="text-2xs text-muted-foreground">{label}</dt>
-            <dd className="mt-0.5 font-mono text-[13px] font-semibold tabular-nums">{value}</dd>
-          </div>
-        ))}
-      </dl>
-    </Card>
-  );
-}
 
 function ScrollTableCard<T>({
   title,
@@ -69,6 +54,7 @@ function ScrollTableCard<T>({
   aside,
   footerNote,
   pageSize = 20,
+  leftColumns = 1,
   className,
 }: {
   title: string;
@@ -79,6 +65,8 @@ function ScrollTableCard<T>({
   aside?: ReactNode;
   footerNote?: string;
   pageSize?: number;
+  /** 左对齐的前导列数（标识、日期），其后按数值右对齐。 */
+  leftColumns?: number;
   className?: string;
 }) {
   const page = usePagination({ initialPageSize: pageSize, scopeKey: title, resetDeps: [data.length] });
@@ -93,7 +81,7 @@ function ScrollTableCard<T>({
             <DataTableHeader>
               <tr>
                 {columns.map((column, i) => (
-                  <DataTableHead key={column} numeric={i > 0}>
+                  <DataTableHead key={column} numeric={i >= leftColumns}>
                     {column}
                   </DataTableHead>
                 ))}
@@ -103,7 +91,11 @@ function ScrollTableCard<T>({
               {paginateItems(data, page.page, page.pageSize).map((row, index) => (
                 <DataTableRow key={index}>
                   {cells(row).map((value, i) => (
-                    <DataTableCell key={columns[i]} numeric={i > 0}>
+                    <DataTableCell
+                      key={columns[i]}
+                      numeric={i >= leftColumns}
+                      className={i > 0 && i < leftColumns ? "font-mono tabular-nums" : undefined}
+                    >
                       {value}
                     </DataTableCell>
                   ))}
@@ -157,10 +149,29 @@ function LinkArrow() {
 function pnlCellTone(pnl: string | null | undefined, maxAbs: number): string {
   const v = Number(pnl);
   if (pnl == null || !Number.isFinite(v)) return "border border-dashed border-border bg-transparent";
-  if (v === 0) return "bg-muted";
+  if (v === 0) return "bg-muted ring-1 ring-inset ring-border";
   const level = maxAbs > 0 ? Math.abs(v) / maxAbs : 0;
-  if (v > 0) return level > 0.6 ? "bg-gain/75" : level > 0.25 ? "bg-gain/45" : "bg-gain/22";
-  return level > 0.6 ? "bg-loss/75" : level > 0.25 ? "bg-loss/45" : "bg-loss/22";
+  if (v > 0) return level > 0.6 ? "bg-gain/85" : level > 0.25 ? "bg-gain/55" : "bg-gain/30";
+  return level > 0.6 ? "bg-loss/85" : level > 0.25 ? "bg-loss/55" : "bg-loss/30";
+}
+
+function CalendarLegend() {
+  const swatch = "size-2.5 rounded-[3px]";
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      亏损
+      <span aria-hidden className="inline-flex gap-[3px]">
+        <i className={cn(swatch, "bg-loss/85")} />
+        <i className={cn(swatch, "bg-loss/55")} />
+        <i className={cn(swatch, "bg-loss/30")} />
+        <i className={cn(swatch, "bg-muted ring-1 ring-inset ring-border")} />
+        <i className={cn(swatch, "bg-gain/30")} />
+        <i className={cn(swatch, "bg-gain/55")} />
+        <i className={cn(swatch, "bg-gain/85")} />
+      </span>
+      盈利
+    </span>
+  );
 }
 
 /** 交易日历：每月一块，列为周一至周五，格子颜色按当日总盈亏。 */
@@ -252,7 +263,7 @@ function DayDetail({
   onOpenDayTrace: (date: string) => void;
 }) {
   return (
-    <Card className="flex flex-col overflow-hidden xl:col-span-4">
+    <Card className="flex flex-col overflow-hidden xl:sticky xl:top-3 xl:col-span-4">
       <CardHeader
         title={point ? `当日详情 · ${point.trading_date}` : "当日详情"}
         aside={<span className="text-2xs text-faint">{selected ? "已选中" : "默认显示最后一个交易日"}</span>}
@@ -295,7 +306,132 @@ function DayDetail({
   );
 }
 
-/** 收益与风险：回撤区间、滚动窗口、交易日历与分期收益放在同一张可滚动报告里。 */
+type RiskMetric = { label: string; value: ReactNode; sub?: ReactNode };
+
+/** 风险指标带：等宽分栏，每栏一个主读数加一行出处，宽屏一行排完。 */
+function RiskMetrics({ items }: { items: RiskMetric[] }) {
+  return (
+    <Card className="flex-none overflow-hidden">
+      <dl className="grid grid-cols-2 gap-y-3 py-3 sm:grid-cols-4 xl:grid-cols-[repeat(5,minmax(0,1fr))_minmax(0,1.3fr)_minmax(0,1.45fr)]">
+        {items.map(({ label, value, sub }, i) => (
+          <div
+            key={label}
+            className={cn("min-w-0 px-4", i > 0 && "xl:border-l xl:border-border-soft")}
+          >
+            <dt className="text-2xs text-muted-foreground">{label}</dt>
+            <dd className="mt-1 font-mono text-[15px] leading-5 font-semibold text-foreground tabular-nums">{value}</dd>
+            {sub && (
+              <dd className="mt-0.5 font-mono text-2xs break-words text-faint tabular-nums">{sub}</dd>
+            )}
+          </div>
+        ))}
+      </dl>
+    </Card>
+  );
+}
+
+type Drawdown = BacktestScopePerformance["risk"]["drawdowns"][number];
+
+/** 回撤区间：上方水下曲线标出各段区间，下方逐段明细；悬停行或曲线互相高亮。 */
+function DrawdownCard({
+  data,
+  drawdowns,
+  selectedDate,
+  onSelectDate,
+  onPeriod,
+}: {
+  data: readonly BacktestEquityPoint[];
+  drawdowns: readonly Drawdown[];
+  selectedDate: string | null;
+  onSelectDate: (date: string) => void;
+  onPeriod: (period: AnalysisPeriod) => void;
+}) {
+  const [rowHover, setRowHover] = useState<number | null>(null);
+  const [hoverDate, setHoverDate] = useState<string | null>(null);
+  const chartHit = hoverDate
+    ? drawdowns.findIndex(
+        (d) => hoverDate >= d.start_date && (d.recovery_date == null || hoverDate < d.recovery_date),
+      )
+    : -1;
+  const active = rowHover ?? (chartHit >= 0 ? chartHit : null);
+  const columns = ["峰值日", "谷底", "修复日", "水下交易日", "深度", "峰谷损失（元）", ""];
+
+  return (
+    <Card className="flex flex-col overflow-hidden xl:col-span-7">
+      <CardHeader title="回撤区间" hint="按深度列出最深五段，并补入最长段与当前未修复段" />
+      <BacktestDrawdownChart
+        data={data}
+        height={150}
+        bands={drawdowns}
+        activeBand={active}
+        hoverDate={hoverDate}
+        onHoverDate={setHoverDate}
+        selectedDate={selectedDate}
+        onSelectDate={onSelectDate}
+      />
+      {drawdowns.length === 0 ? (
+        <p className={cn(note, "border-t border-border-soft")}>区间内没有低于前期峰值的交易日</p>
+      ) : (
+        <div className="min-h-0 overflow-x-auto border-t border-border-soft">
+          <DataTable aria-label="回撤区间">
+            <DataTableHeader>
+              <tr>
+                {columns.map((column, i) => (
+                  <DataTableHead key={i} numeric={i >= 3}>
+                    {column || <span className="sr-only">下钻</span>}
+                  </DataTableHead>
+                ))}
+              </tr>
+            </DataTableHeader>
+            <DataTableBody>
+              {drawdowns.map((d, i) => (
+                <DataTableRow
+                  key={`${d.peak_date}-${d.start_date}`}
+                  className={cn(i === active && "bg-loss/[.07] hover:bg-loss/[.07]")}
+                  onMouseEnter={() => setRowHover(i)}
+                  onMouseLeave={() => setRowHover(null)}
+                  onFocus={() => setRowHover(i)}
+                  onBlur={() => setRowHover(null)}
+                >
+                  <DataTableCell className="font-mono tabular-nums">
+                    {d.initial_peak ? <span className="font-sans">初始本金</span> : d.peak_date}
+                  </DataTableCell>
+                  <DataTableCell className="font-mono tabular-nums">{d.trough_date}</DataTableCell>
+                  <DataTableCell className="font-mono tabular-nums">
+                    {d.recovery_date ?? <span className="font-sans text-warn-fg">未修复</span>}
+                  </DataTableCell>
+                  <DataTableCell numeric>
+                    <span className="inline-flex items-center gap-1.5">
+                      {d.is_longest && <Badge tone="mute">最长</Badge>}
+                      {d.underwater_days}
+                    </span>
+                  </DataTableCell>
+                  <DataTableCell numeric>
+                    <span className="font-semibold text-loss-fg">{maxDrawdownPercent(d.depth)}</span>
+                  </DataTableCell>
+                  <DataTableCell numeric>{yuan(d.loss_amount)}</DataTableCell>
+                  <DataTableCell numeric>
+                    <button
+                      type="button"
+                      className={cn(link, "font-sans")}
+                      aria-label={`查看 ${d.start_date} 至 ${d.trough_date} 的收益归因`}
+                      onClick={() => onPeriod({ start_date: d.start_date, end_date: d.trough_date })}
+                    >
+                      归因
+                      <LinkArrow />
+                    </button>
+                  </DataTableCell>
+                </DataTableRow>
+              ))}
+            </DataTableBody>
+          </DataTable>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/** 收益与风险：风险指标、回撤区间、滚动窗口、交易日历与分期收益放在同一张可滚动报告里。 */
 export function BacktestRiskView({
   detail,
   scope,
@@ -313,58 +449,90 @@ export function BacktestRiskView({
   onOpenDayLedger: (date: string, tab: "fills" | "positions") => void;
   onOpenDayTrace: (date: string) => void;
 }) {
-  const { risk } = scope;
+  const { risk, metrics } = scope;
   const worstMonth = risk.worst_month;
   const [granularity, setGranularity] = useState<"month" | "year">("month");
   const annual = granularity === "year";
   const selectedPoint = selectedDate
     ? scope.equity_curve.find((pt) => pt.trading_date === selectedDate)
     : undefined;
+  const lastPoint = scope.equity_curve.at(-1);
+  const longest = risk.drawdowns.find((d) => d.is_longest);
+  const open = risk.drawdowns.find((d) => d.recovery_date == null);
+  const currentDd = lastPoint ? Number(lastPoint.drawdown) : NaN;
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="flex flex-col gap-3 p-3.5 sm:p-4">
         <IntradayNotice detail={detail} />
-        <SummaryStrip
+        <RiskMetrics
           items={[
-            ["最大回撤", <span className="text-loss-fg">{maxDrawdownPercent(scope.metrics.max_drawdown)}</span>],
-            ["年化波动率", unsignedRatioPercent(risk.annualized_volatility)],
-            [
-              "完整月份胜率",
-              risk.complete_months > 0
-                ? `${unsignedRatioPercent(risk.monthly_win_rate)}（${risk.positive_months}/${risk.complete_months}）`
-                : "暂无完整月份",
-            ],
-            [
-              "最差完整月",
-              worstMonth ? (
+            {
+              label: "最大回撤",
+              value: <span className="text-loss-fg">{maxDrawdownPercent(metrics.max_drawdown)}</span>,
+              sub:
+                metrics.max_drawdown_peak_date && metrics.max_drawdown_trough_date
+                  ? `${metrics.max_drawdown_peak_date.slice(5)} → ${metrics.max_drawdown_trough_date.slice(5)}`
+                  : undefined,
+            },
+            {
+              label: "当前回撤",
+              value: lastPoint ? (
+                <span className={currentDd < 0 ? "text-loss-fg" : undefined}>
+                  {maxDrawdownPercent(lastPoint.drawdown)}
+                </span>
+              ) : (
+                "—"
+              ),
+              sub: !lastPoint
+                ? undefined
+                : open
+                  ? `${open.start_date.slice(5)} 起 ${open.underwater_days} 个交易日`
+                  : currentDd < 0
+                    ? "未修复"
+                    : "处于峰值",
+            },
+            {
+              label: "最长水下",
+              value: longest ? `${longest.underwater_days} 个交易日` : "—",
+              sub: longest
+                ? `${longest.start_date.slice(5)} → ${longest.recovery_date ? longest.recovery_date.slice(5) : "未修复"}`
+                : "未出现回撤",
+            },
+            { label: "年化波动率", value: unsignedRatioPercent(risk.annualized_volatility) },
+            {
+              label: "完整月份胜率",
+              value: risk.complete_months > 0 ? unsignedRatioPercent(risk.monthly_win_rate) : "暂无完整月份",
+              sub: risk.complete_months > 0 ? `${risk.positive_months} / ${risk.complete_months} 个月盈利` : undefined,
+            },
+            {
+              label: "最差完整月",
+              value: worstMonth ? percent(worstMonth.return_rate) : "—",
+              sub: worstMonth ? (
                 <button
                   type="button"
                   className={link}
                   onClick={() => onPeriod({ start_date: worstMonth.start_date, end_date: worstMonth.end_date })}
                 >
-                  {worstMonth.start_date.slice(0, 7)} {percent(worstMonth.return_rate)}
+                  {worstMonth.start_date.slice(0, 7)} · {money(worstMonth.pnl)} 元
                   <LinkArrow />
                 </button>
-              ) : (
-                "—"
-              ),
-            ],
-            [
-              "最差单日",
-              risk.worst_day_date ? (
+              ) : undefined,
+            },
+            {
+              label: "最差单日",
+              value: risk.worst_day_date ? percent(risk.worst_day_return) : "—",
+              sub: risk.worst_day_date ? (
                 <button
                   type="button"
                   className={link}
                   onClick={() => onPeriod({ start_date: risk.worst_day_date!, end_date: risk.worst_day_date! })}
                 >
-                  {risk.worst_day_date} {percent(risk.worst_day_return)} · {money(risk.worst_day_pnl)} 元
+                  {risk.worst_day_date} · {money(risk.worst_day_pnl)} 元
                   <LinkArrow />
                 </button>
-              ) : (
-                "—"
-              ),
-            ],
+              ) : undefined,
+            },
           ]}
         />
 
@@ -375,41 +543,20 @@ export function BacktestRiskView({
           </details>
         )}
 
-        <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-12">
-          <ScrollTableCard
-            className="xl:col-span-7"
-            title="回撤区间"
-            columns={["峰值日", "谷底", "修复日", "水下交易日", "深度", "峰谷损失（元）", "归因"]}
-            data={risk.drawdowns}
-            pageSize={10}
-            empty="区间内没有低于前期峰值的交易日"
-            cells={(d) => [
-              d.initial_peak ? "初始本金" : d.peak_date,
-              d.trough_date,
-              d.recovery_date ?? <span className="text-warn-fg">未修复</span>,
-              <span className="inline-flex items-center gap-1.5">
-                {d.is_longest && <Badge tone="mute">最长</Badge>}
-                {d.underwater_days}
-              </span>,
-              <span className="font-semibold text-loss-fg">{maxDrawdownPercent(d.depth)}</span>,
-              yuan(d.loss_amount),
-              <button
-                type="button"
-                className={link}
-                onClick={() => onPeriod({ start_date: d.start_date, end_date: d.trough_date })}
-              >
-                查看
-                <LinkArrow />
-              </button>,
-            ]}
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-12">
+          <DrawdownCard
+            data={scope.equity_curve}
+            drawdowns={risk.drawdowns}
+            selectedDate={selectedDate}
+            onSelectDate={onSelectDate}
+            onPeriod={onPeriod}
           />
-
-          <Card className="overflow-hidden xl:col-span-5">
-            <CardHeader title="滚动 60 个交易日" />
+          <Card className="flex flex-col overflow-hidden xl:col-span-5">
+            <CardHeader title="滚动 60 个交易日" hint="每个点为截至当日的 60 个交易日窗口" />
             {risk.rolling.length === 0 ? (
               <p className={note}>已收盘交易日不足 60 天，暂无完整窗口</p>
             ) : (
-              <BacktestRollingChart data={risk.rolling} height={232} />
+              <BacktestRollingChart data={risk.rolling} height={220} fill />
             )}
           </Card>
         </div>
@@ -418,23 +565,8 @@ export function BacktestRiskView({
           <Card className="overflow-hidden xl:col-span-8">
             <CardHeader
               title={`交易日历 · ${scope.name}`}
-              aside={
-                <span className="inline-flex items-center gap-2 font-mono">
-                  <span className="inline-flex items-center gap-1">
-                    <i aria-hidden className="size-2.5 rounded-[3px] bg-loss/60" />
-                    亏损
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <i aria-hidden className="size-2.5 rounded-[3px] bg-muted" />
-                    持平
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <i aria-hidden className="size-2.5 rounded-[3px] bg-gain/60" />
-                    盈利
-                  </span>
-                </span>
-              }
-              hint="每格一个交易日，颜色深浅按当日总盈亏。点击格子查看当日详情，再次点击取消。"
+              aside={<CalendarLegend />}
+              hint="颜色深浅按当日总盈亏，点击格子查看当日详情，再次点击取消"
             />
             <PnlCalendar
               data={scope.equity_curve}
@@ -444,7 +576,7 @@ export function BacktestRiskView({
             />
           </Card>
           <DayDetail
-            point={selectedPoint ?? scope.equity_curve.at(-1)}
+            point={selectedPoint ?? lastPoint}
             selected={Boolean(selectedPoint)}
             onOpenDayLedger={onOpenDayLedger}
             onOpenDayTrace={onOpenDayTrace}
@@ -471,12 +603,13 @@ export function BacktestRiskView({
             </ToggleGroup>
           }
           columns={["期间", "实际区间", "交易日", "盈亏（元）", "收益率", "基准", "超额", "费用（元）"]}
+          leftColumns={2}
           data={[...(annual ? risk.yearly_returns : risk.monthly_returns)].reverse()}
           pageSize={24}
           cells={(p) => [
             <button
               type="button"
-              className={link}
+              className={cn(link, "font-mono")}
               onClick={() => onPeriod({ start_date: p.start_date, end_date: p.end_date })}
             >
               {p.start_date.slice(0, annual ? 4 : 7)}
@@ -484,7 +617,7 @@ export function BacktestRiskView({
             </button>,
             <span className="text-muted-foreground">
               {p.start_date} ~ {p.end_date}
-              {p.partial && <span className="ml-1.5 text-warn-fg">部分覆盖</span>}
+              {p.partial && <span className="ml-1.5 font-sans text-warn-fg">部分覆盖</span>}
             </span>,
             p.trading_days,
             money(p.pnl),

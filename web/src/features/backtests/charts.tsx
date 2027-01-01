@@ -7,7 +7,6 @@ import {
   type ChartHoverSync,
   useChartDateAxis,
   useChartSize,
-  useChartWidth,
 } from "@/shared/components/chart-date-axis";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
@@ -363,6 +362,9 @@ export function BacktestNavChart({
   );
 }
 
+/** 水下回撤图上的一段回撤区间：从峰值日铺到修复日，未修复时铺到最后一个交易日。 */
+export type DrawdownBand = { peak_date: string; recovery_date: string | null };
+
 export function BacktestDrawdownChart({
   data,
   selectedDate,
@@ -372,7 +374,14 @@ export function BacktestDrawdownChart({
   height: heightProp = 180,
   fill = false,
   readout = true,
-}: ChartProps) {
+  bands,
+  activeBand = null,
+}: ChartProps & {
+  /** 在曲线背后用浅色底块标出的回撤区间。 */
+  bands?: readonly DrawdownBand[];
+  /** 需要加深强调的区间下标。 */
+  activeBand?: number | null;
+}) {
   const gradId = useId();
   const [ref, size] = useChartSize(FALLBACK_W, heightProp);
   const width = size.width;
@@ -418,6 +427,14 @@ export function BacktestDrawdownChart({
     points.length > 1
       ? `${ddPath} L ${xOf(points.length - 1).toFixed(1)} ${zeroY.toFixed(1)} L ${xOf(0).toFixed(1)} ${zeroY.toFixed(1)} Z`
       : "";
+  const dateIndex = new Map(data.map((pt, i) => [pt.trading_date, i]));
+  const bandRects = (bands ?? []).flatMap((band, i) => {
+    const from = dateIndex.get(band.peak_date);
+    const to = band.recovery_date ? dateIndex.get(band.recovery_date) : data.length - 1;
+    if (from == null || to == null || to < from) return [];
+    const x0 = xOf(from);
+    return [{ i, x: x0, w: Math.max(2, xOf(to) - x0) }];
+  });
 
   return (
     <div className={cn("flex flex-col", fill && "min-h-0 flex-1")}>
@@ -441,6 +458,24 @@ export function BacktestDrawdownChart({
               <stop offset="100%" stopColor="var(--loss)" stopOpacity="0.22" />
             </linearGradient>
           </defs>
+          {bandRects.length > 0 && (
+            <g className="pointer-events-none">
+              {bandRects.map(({ i, x, w }) => (
+                <rect
+                  key={i}
+                  x={x}
+                  y={PAD_T}
+                  width={w}
+                  height={plotH}
+                  fill="var(--loss)"
+                  fillOpacity={i === activeBand ? 0.16 : 0.05}
+                  stroke={i === activeBand ? "var(--loss)" : "none"}
+                  strokeOpacity={0.45}
+                  strokeWidth={1}
+                />
+              ))}
+            </g>
+          )}
           <YGrid ticks={ticks} yOf={yOf} width={width} baseline={0} format={(v) => `${v.toFixed(v === 0 ? 0 : 1)}%`} />
           <g className="pointer-events-none">
             {areaPath && <path d={areaPath} fill={`url(#${gradId})`} />}
@@ -712,13 +747,18 @@ export function BacktestDailyPnlChart({
 
 export function BacktestRollingChart({
   data,
-  height = 220,
+  height: heightProp = 220,
+  fill = false,
 }: {
   data: BacktestScopePerformance["risk"]["rolling"];
   height?: number;
+  /** 高度随父级 flex 容器伸缩，`height` 同时作为最小高度。 */
+  fill?: boolean;
 }) {
   const [mode, setMode] = useState<"return" | "volatility">("return");
-  const [ref, width] = useChartWidth(FALLBACK_W);
+  const [ref, size] = useChartSize(FALLBACK_W, heightProp);
+  const width = size.width;
+  const height = fill ? Math.max(heightProp, size.height) : heightProp;
   const { activeIdx, axis, xOf, onMouseLeave } = useChartDateAxis({
     data,
     left: PAD_L,
@@ -752,7 +792,7 @@ export function BacktestRollingChart({
   const stroke = mode === "return" ? "var(--sim)" : "var(--chart-series-2)";
 
   return (
-    <div className="flex flex-col">
+    <div className={cn("flex flex-col", fill && "min-h-0 flex-1")}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/45 px-4 py-1.5">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-2xs text-muted-foreground tabular-nums">
           <span className="font-semibold text-foreground">{active.trading_date}</span>
@@ -783,11 +823,16 @@ export function BacktestRollingChart({
           </ToggleGroupItem>
         </ToggleGroup>
       </div>
-      <div ref={ref} className="px-1 pt-1">
+      <div
+        ref={ref}
+        className={cn("px-1 pt-1", fill && "relative min-h-0 flex-1 p-0")}
+        style={fill ? { minHeight: heightProp } : undefined}
+      >
         <ChartSvg
           label={mode === "return" ? "滚动 60 日累计收益率曲线" : "滚动 60 日年化波动率曲线"}
           width={width}
           height={height}
+          fill={fill}
           onMouseLeave={onMouseLeave}
         >
           <YGrid
