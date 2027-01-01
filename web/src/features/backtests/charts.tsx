@@ -1,9 +1,10 @@
 import { BarChart3, TrendingDown } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo } from "react";
 
 import type { BacktestEquityPoint } from "@/shared/api/resources";
+import { type ChartDateSelection, useChartDateAxis } from "@/shared/components/chart-date-axis";
 import { EmptyState } from "@/shared/ui/empty-state";
-import { pnlToneClass, shortMonthDay } from "@/shared/lib/backtest-trace";
+import { pnlToneClass } from "@/shared/lib/backtest-trace";
 import { signedYuan } from "@/shared/lib/decimal";
 import { maxDrawdownPercent, roundDecimal, signedRatioPercent, yuan } from "@/shared/lib/format";
 import { cn } from "@/shared/lib/utils";
@@ -17,39 +18,6 @@ const PAD_R = 16;
 const PAD_T = 18;
 const PAD_B = 28;
 
-function chartAxis(
-  points: readonly { raw: BacktestEquityPoint }[],
-  plotW: number,
-  selectedDate: string | null | undefined,
-  hoveredIdx: number | null,
-) {
-  const xOf = (idx: number) =>
-    points.length === 1 ? PAD_L + plotW / 2 : PAD_L + (idx / (points.length - 1)) * plotW;
-  const xLabelIndices =
-    points.length <= 5
-      ? points.map((_, i) => i)
-      : [0, Math.floor((points.length - 1) / 2), points.length - 1];
-
-  const selectedIdx = selectedDate
-    ? points.findIndex((p) => p.raw.trading_date === selectedDate)
-    : -1;
-  const activeIdx =
-    hoveredIdx !== null && hoveredIdx < points.length
-      ? hoveredIdx
-      : selectedIdx >= 0
-        ? selectedIdx
-        : points.length - 1;
-  const active = points[activeIdx]!.raw;
-
-  const hitBounds = (idx: number) => {
-    if (points.length === 1) return { x: PAD_L, width: plotW };
-    const left = idx === 0 ? PAD_L : (xOf(idx - 1) + xOf(idx)) / 2;
-    const right = idx === points.length - 1 ? PAD_L + plotW : (xOf(idx) + xOf(idx + 1)) / 2;
-    return { x: left, width: Math.max(1, right - left) };
-  };
-  return { xOf, activeIdx, active, hitBounds, xLabelIndices };
-}
-
 export function BacktestNavChart({
   data,
   benchmarkLabel,
@@ -58,16 +26,20 @@ export function BacktestNavChart({
 }: {
   data: readonly BacktestEquityPoint[];
   benchmarkLabel: string;
-  selectedDate?: string | null;
-  onSelectDate?: (tradingDate: string) => void;
-}) {
+} & ChartDateSelection) {
   const gradId = useId();
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const { activeIdx, axis, xOf, onMouseLeave } = useChartDateAxis({
+    data,
+    left: PAD_L,
+    width: NAV_W - PAD_L - PAD_R,
+    height: NAV_H,
+    selectedDate,
+    onSelectDate,
+  });
 
   const points = useMemo(
     () =>
       data.map((pt) => ({
-        raw: pt,
         nav: Number(pt.nav),
         bench: pt.benchmark_nav != null ? Number(pt.benchmark_nav) : null,
       })),
@@ -86,7 +58,6 @@ export function BacktestNavChart({
     );
   }
 
-  const plotW = NAV_W - PAD_L - PAD_R;
   const plotH = NAV_H - PAD_T - PAD_B;
 
   const allVals = [1];
@@ -103,9 +74,7 @@ export function BacktestNavChart({
   const ySpan = yMax - yMin || 0.04;
 
   const yOf = (val: number) => PAD_T + ((yMax - val) / ySpan) * plotH;
-  const { xOf, activeIdx, active, hitBounds, xLabelIndices } = chartAxis(
-    points, plotW, selectedDate, hoveredIdx,
-  );
+  const active = data[activeIdx];
 
   const baseY = yOf(1);
   const navPath = points
@@ -178,7 +147,7 @@ export function BacktestNavChart({
           aria-label="策略净值与对比基准曲线"
           viewBox={`0 0 ${NAV_W} ${NAV_H}`}
           className="h-[224px] w-full select-none overflow-visible"
-          onMouseLeave={() => setHoveredIdx(null)}
+          onMouseLeave={onMouseLeave}
         >
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
@@ -269,51 +238,8 @@ export function BacktestNavChart({
               stroke="var(--card)"
               strokeWidth={1.5}
             />
-
-            {xLabelIndices.map((idx) => {
-              const p = points[idx]!;
-              return (
-                <text
-                  key={`x-${p.raw.trading_date}`}
-                  x={xOf(idx)}
-                  y={NAV_H - 6}
-                  textAnchor={
-                    idx === 0 && points.length > 1
-                      ? "start"
-                      : idx === points.length - 1 && points.length > 1
-                        ? "end"
-                        : "middle"
-                  }
-                  fill="var(--faint)"
-                  fontSize="10"
-                  fontFamily="var(--font-mono)"
-                >
-                  {shortMonthDay(p.raw.trading_date)}
-                </text>
-              );
-            })}
           </g>
-
-          {points.map((p, idx) => {
-            const { x, width } = hitBounds(idx);
-            return (
-              <rect
-                key={`hit-nav-${p.raw.trading_date}`}
-                data-hit-date={p.raw.trading_date}
-                x={x}
-                y={0}
-                width={width}
-                height={NAV_H}
-                fill="transparent"
-                className="cursor-pointer"
-                onMouseEnter={() => setHoveredIdx(idx)}
-                onClick={() => {
-                  setHoveredIdx(idx);
-                  onSelectDate?.(p.raw.trading_date);
-                }}
-              />
-            );
-          })}
+          {axis}
         </svg>
       </div>
     </div>
@@ -326,16 +252,20 @@ export function BacktestDrawdownChart({
   onSelectDate,
 }: {
   data: readonly BacktestEquityPoint[];
-  selectedDate?: string | null;
-  onSelectDate?: (tradingDate: string) => void;
-}) {
+} & ChartDateSelection) {
   const gradId = useId();
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const { activeIdx, axis, xOf, onMouseLeave } = useChartDateAxis({
+    data,
+    left: PAD_L,
+    width: DD_W - PAD_L - PAD_R,
+    height: DD_H,
+    selectedDate,
+    onSelectDate,
+  });
 
   const points = useMemo(
     () =>
       data.map((pt) => ({
-        raw: pt,
         ddPct: Math.min(0, (Number(pt.drawdown) || 0) * 100),
       })),
     [data],
@@ -353,7 +283,6 @@ export function BacktestDrawdownChart({
     );
   }
 
-  const plotW = DD_W - PAD_L - PAD_R;
   const plotH = DD_H - PAD_T - PAD_B;
 
   const minDd = Math.min(0, ...points.map((p) => p.ddPct));
@@ -364,9 +293,7 @@ export function BacktestDrawdownChart({
 
   const yOf = (val: number) => PAD_T + ((yMax - val) / ySpan) * plotH;
   const zeroY = yOf(0);
-  const { xOf, activeIdx, active, hitBounds, xLabelIndices } = chartAxis(
-    points, plotW, selectedDate, hoveredIdx,
-  );
+  const active = data[activeIdx];
 
   const ddPath = points
     .map((p, i) => `${i === 0 ? "M" : "L"} ${xOf(i).toFixed(1)} ${yOf(p.ddPct).toFixed(1)}`)
@@ -407,7 +334,7 @@ export function BacktestDrawdownChart({
           aria-label="水下回撤曲线"
           viewBox={`0 0 ${DD_W} ${DD_H}`}
           className="h-[224px] w-full select-none overflow-visible"
-          onMouseLeave={() => setHoveredIdx(null)}
+          onMouseLeave={onMouseLeave}
         >
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
@@ -476,51 +403,8 @@ export function BacktestDrawdownChart({
               stroke="var(--card)"
               strokeWidth={1.5}
             />
-
-            {xLabelIndices.map((idx) => {
-              const p = points[idx]!;
-              return (
-                <text
-                  key={`x-dd-${p.raw.trading_date}`}
-                  x={xOf(idx)}
-                  y={DD_H - 6}
-                  textAnchor={
-                    idx === 0 && points.length > 1
-                      ? "start"
-                      : idx === points.length - 1 && points.length > 1
-                        ? "end"
-                        : "middle"
-                  }
-                  fill="var(--faint)"
-                  fontSize="10"
-                  fontFamily="var(--font-mono)"
-                >
-                  {shortMonthDay(p.raw.trading_date)}
-                </text>
-              );
-            })}
           </g>
-
-          {points.map((p, idx) => {
-            const { x, width } = hitBounds(idx);
-            return (
-              <rect
-                key={`hit-dd-${p.raw.trading_date}`}
-                data-hit-date={p.raw.trading_date}
-                x={x}
-                y={0}
-                width={width}
-                height={DD_H}
-                fill="transparent"
-                className="cursor-pointer"
-                onMouseEnter={() => setHoveredIdx(idx)}
-                onClick={() => {
-                  setHoveredIdx(idx);
-                  onSelectDate?.(p.raw.trading_date);
-                }}
-              />
-            );
-          })}
+          {axis}
         </svg>
       </div>
     </div>

@@ -832,7 +832,7 @@ def test_multi_workflow_async_backtest_preview_immutability_sse_backup_exclusion
 
         detail = _wait_report_terminal(http, report_id)
         assert detail["summary"]["status"] == "completed"
-        assert (harness.path / "backtest.sqlite3").exists()
+        assert (harness.path / "backtest-v5.sqlite3").exists()
         assert any("backtests" in topics for topics in rec_feed.published)
 
         locked_wfs = {w["workflow_id"]: w for w in detail["locked_config"]["workflows"]}
@@ -854,7 +854,7 @@ def test_multi_workflow_async_backtest_preview_immutability_sse_backup_exclusion
         b_resp = http.post("/api/workbench/backups", json={"destination": str(backup_dir)})
         assert b_resp.status_code == 200, b_resp.text
         backed_up_files = {p.name for p in backup_dir.rglob("*") if p.is_file()}
-        assert "backtest.sqlite3" not in backed_up_files
+        assert "backtest-v5.sqlite3" not in backed_up_files
 
         patch_resp = http.patch(
             f"/api/workbench/backtests/{report_id}",
@@ -1507,17 +1507,6 @@ def test_canvas_replay_one_click_save_report_promotion_idempotency_and_restart_p
         assert d2_run_det["source_kind"] == "draft"
         assert any(n["name"] == "草稿选股V1" for n in d2_run_det["graph"]["nodes"])
 
-    with closing(sqlite3.connect(harness.path / "backtest.sqlite3")) as legacy:
-        legacy.execute("DROP TABLE backtest_benchmarks")
-        legacy.execute("PRAGMA user_version=1")
-        legacy.commit()
-
-    with harness.open() as (http3, _):
-        migrated = http3.get(f"/api/workbench/backtests/{report_id}")
-        assert migrated.is_success, migrated.text
-        assert migrated.json()["portfolio"] == detail["portfolio"]
-        assert migrated.json()["units"] == detail["units"]
-
 
 def _daily_bar(day: date, open_px: str, close_px: str) -> HistoricalDailyBar:
     o = Decimal(open_px)
@@ -1879,6 +1868,57 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
             assert "return_pct" not in pos and "weight_pct" not in pos
             assert Decimal(0) <= Decimal(pos["weight"]) <= Decimal(1)
 
+        assert all(Decimal(point["cash_flow"]["difference"]) == 0 for point in port["equity_curve"])
+        assert Decimal(port["equity_curve"][-1]["cash"]) == Decimal("161815.80")
+        assert Decimal(port["equity_curve"][-1]["exposure"]["largest_ratio"]) == Decimal("0.190175")
+        assert Decimal(port["analysis"]["fees"]["fee_turnover_bps"]) == Decimal("12.97")
+        assert Decimal(port["analysis"]["orders"]["realized_pnl"]) == Decimal("1835.80")
+        assert port["analysis"]["orders"]["count"] == 2
+        fees_by_asset = {r["asset"]: r for r in port["analysis"]["asset_fees"]}
+        assert Decimal(fees_by_asset["etf"]["commission"]) == 20
+        assert Decimal(fees_by_asset["stock"]["stamp_tax"]) == 52
+        assert sum(Decimal(r["turnover"]) for r in port["analysis"]["sessions"]) == 142000
+        assert port["analysis"]["execution"]["submitted_order_count"] == port["order_count"]
+        assert sum(row["runs"] for row in det1["assumptions"]["entry_activity"]) == det1["ledger_totals"]["runs"]
+        url = f"/api/workbench/backtests/{rep1_id}"
+        full = http.get(f"{url}/attribution").json()
+        assert Decimal(full["by_asset"]["stock"]["total_pnl"]) == Decimal("1835.80")
+        assert Decimal(full["by_asset"]["etf"]["total_pnl"]) == Decimal("-2020.00")
+        for dimension in ("by_unit", "by_security"):
+            assert sum(Decimal(r["total_pnl"]) for r in full[dimension]) == Decimal("-184.20")
+            assert sum(Decimal(r["fees"]) for r in full[dimension]) == Decimal("184.20")
+        interval = {"start_date": D4.isoformat(), "end_date": D4.isoformat()}
+        last = http.get(f"{url}/attribution", params=interval).json()
+        assert Decimal(last["total_pnl"]) == Decimal("-5039.90")
+        assert {r["unit_id"]: Decimal(r["total_pnl"]) for r in last["by_unit"]} == {
+            uid_stock: Decimal("-3039.90"),
+            uid_etf: Decimal("-2000.00"),
+        }
+        single = http.get(f"{url}/attribution", params={**interval, "unit_id": uid_stock}).json()
+        assert Decimal(single["total_pnl"]) == Decimal("-3039.90")
+        assert len(single["by_security"]) == 1
+        stock_filter = {**interval, "symbol": f"{STOCK_SH.market}.{STOCK_SH.code}"}
+        stock_orders = http.get(f"{url}/orders", params=stock_filter).json()
+        assert stock_orders["total"] == 1
+        run_id = stock_orders["items"][0]["run_id"]
+        runs = http.get(f"{url}/runs", params={"run_id": run_id}).json()
+        assert runs["total"] == 1 and runs["items"][0]["run_id"] == run_id
+        sale = http.get(f"{url}/fills", params=stock_filter).json()["items"][0]
+        assert sale["matches"][0]["buy_date"] == D1.isoformat()
+        assert sale["matches"][0]["held_days"] == 3
+        assert sale["matches"][0]["buy_run_id"] != sale["run_id"]
+        assert Decimal(sale["cost_removed"]) == sum(Decimal(r["cost"]) for r in sale["matches"])
+        assert Decimal(sale["realized_pnl"]) == Decimal(sale["amount"]) - Decimal(sale["fee"]) - Decimal(
+            sale["cost_removed"]
+        )
+        assert http.get(f"{url}/positions", params=stock_filter).json()["total"] == 0
+        assert (
+            http.get(
+                f"{url}/attribution", params={"start_date": D4.isoformat(), "end_date": D1.isoformat()}
+            ).status_code
+            >= 400
+        )
+
         m1 = u1["metrics"]
         assert Decimal(m1["total_return"]) == Decimal("0.018358")
         assert Decimal(m1["cagr"]) == Decimal("2.117310")
@@ -1977,6 +2017,11 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
         ]
         assert cmp_body["aligned_series"][0]["nav_by_report"][rep3_id] is None
         assert cmp_body["aligned_series"][1]["nav_by_report"][rep3_id] is not None
+        (split,) = [row for row in cmp_body["common_period"]["fill_diffs"] if row["unit_id"] == uid_etf]
+        assert split["trading_date"] == D3.isoformat()
+        assert split["split_only"] and split["differences"] == ["fill_count"]
+        assert split["values"][rep2_id]["fill_count"] == 1
+        assert split["values"][rep3_id]["fill_count"] == 2
 
         diffs_by_key = {row["key"]: row for row in cmp_body["config_diffs"]}
         assert diffs_by_key["workflows"]["has_diff"] is False
@@ -2136,12 +2181,11 @@ def test_data_issues_keep_causes_and_downstream_failures_before_detail_eviction(
             assert run["trace_detail_state"] == ("available" if retain else "summary_only")
 
 
-def test_backtest_diagnostics_aggregation_and_legacy_assumptions_json_compat(tmp_path: Path) -> None:
+def test_backtest_diagnostics_aggregation(tmp_path: Path) -> None:
     from typing import cast
 
     from tradedag.backtest.clock import compile_workflow_schedules
     from tradedag.backtest.models import (
-        BacktestAssumptionsSummary,
         BacktestDiagnosticCount,
         BacktestMatchingConfig,
         BacktestUnitConfig,
@@ -2158,7 +2202,6 @@ def test_backtest_diagnostics_aggregation_and_legacy_assumptions_json_compat(tmp
     from tradedag.market import MarketHistoryCacheStore
     from tradedag.market.historical_cache import HistoricalMarketCache
     from tradedag.market.service import MarketService
-    from tradedag.platform.db import load_json
     from tradedag.trading.models import DEFAULT_SIMULATION_FEE
     from tradedag.workflow.graph import analyze, entry_scopes
     from tradedag.workflow.models import (
@@ -2175,18 +2218,6 @@ def test_backtest_diagnostics_aggregation_and_legacy_assumptions_json_compat(tmp
         TriggerNode,
     )
     from tradedag.workflow.nodes import PortDelivery
-
-    legacy_json = (
-        '{"approximations":{"book_pricing":true,"static_facts":false,"non_pit_sources":false},'
-        '"used_approximations":["book_pricing"],"book_pricing_count":3}'
-    )
-    loaded = load_json(BacktestAssumptionsSummary, legacy_json)
-    assert loaded.book_pricing_count == 3
-    assert loaded.planning_skip_count == 0
-    assert loaded.planning_skip_reasons == ()
-    assert loaded.incomputable_node_count == 0
-    assert loaded.data_issue_reasons == ()
-    assert loaded.data_issues is None
 
     graph = Graph(
         nodes=(
@@ -2384,43 +2415,19 @@ def test_backtest_diagnostics_aggregation_and_legacy_assumptions_json_compat(tmp
             locked_config=locked_cfg,
             locked_workflows=(),
         )
-        store.create_task(
-            report_id="rep-legacy",
-            name="旧格式报告",
-            notes="",
-            origin="formal",
-            status="completed",
-            created_at=at_0935,
-            start_date=D1,
-            end_date=D1,
-            total_days=1,
-            initial_capital=Decimal("100000.00"),
-            locked_config=locked_cfg,
-            locked_workflows=(),
-        )
         with closing(sqlite3.connect(store.path)) as conn:
             conn.execute(
                 "UPDATE backtest_reports SET assumptions_json = ? WHERE report_id = ?",
                 (canonical_json(assumptions), "rep-new"),
-            )
-            conn.execute(
-                "UPDATE backtest_reports SET assumptions_json = ? WHERE report_id = ?",
-                (legacy_json, "rep-legacy"),
             )
             conn.commit()
         new_summary = store.get_summary("rep-new")
         assert new_summary is not None
         assert new_summary.planning_skip_count == 27
         assert new_summary.incomputable_node_count == 2
-        legacy_summary = store.get_summary("rep-legacy")
-        assert legacy_summary is not None
-        assert legacy_summary.planning_skip_count == 0
-        assert legacy_summary.incomputable_node_count == 0
         listed = {item.report_id: item for item in store.list_summaries(refreshed_at=at_0935).items}
         assert listed["rep-new"].planning_skip_count == 27
         assert listed["rep-new"].incomputable_node_count == 2
-        assert listed["rep-legacy"].planning_skip_count == 0
-        assert listed["rep-legacy"].incomputable_node_count == 0
     finally:
         store.close()
 
@@ -2586,7 +2593,7 @@ def test_backtest_store_persists_and_reloads_minute_precision_trade_days(tmp_pat
             started_at=at_0935,
             ended_at=at_0935,
             assumptions=assumptions,
-            benchmark=StoredBenchmark(valuation_at=at_0935, nav_by_day={}, available=False),
+            benchmark=StoredBenchmark(valuation_at=at_0935, nav_by_day={}, available=False, carried_days=()),
             ending_equity=Decimal("100000.00"),
             ending_nav=Decimal("1.000000"),
             total_return=Decimal(0),
@@ -2609,9 +2616,7 @@ def test_backtest_store_persists_and_reloads_minute_precision_trade_days(tmp_pat
         assert completed.status == "completed"
         with closing(sqlite3.connect(store.path)) as conn:
             (user_ver,) = conn.execute("PRAGMA user_version").fetchone()
-            assert user_ver == 4
-            conn.execute("PRAGMA user_version = 3")
-            conn.commit()
+            assert user_ver == 5
     finally:
         store.close()
 
@@ -2619,8 +2624,8 @@ def test_backtest_store_persists_and_reloads_minute_precision_trade_days(tmp_pat
     try:
         assert reopened.path is not None
         with closing(sqlite3.connect(reopened.path)) as conn:
-            (upgraded_ver,) = conn.execute("PRAGMA user_version").fetchone()
-            assert upgraded_ver == 4
+            (reopened_ver,) = conn.execute("PRAGMA user_version").fetchone()
+            assert reopened_ver == 5
         core = reopened.load_report_core("rep-min-prec")
         assert core is not None
         assert core.assumptions is not None

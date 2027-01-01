@@ -1,3 +1,4 @@
+import { scopeAnalysis, dailyAnalysis } from "./analysis-fixture";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { computeBacktestDateRange } from "@/shared/lib/backtest-trace";
 import userEvent from "@testing-library/user-event";
@@ -13,7 +14,7 @@ import {
   type BacktestReportSummary,
   type BacktestScopePerformance,
   type FeeRule,
-  type FillRecord,
+  type BacktestFillRecord,
   type Order,
   type PendingOverview,
   type ServiceStatus,
@@ -612,6 +613,7 @@ function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReport
     ? { market: "SZ" as const, code: "399006", name: "创业板指" }
     : { market: "SH" as const, code: "000300", name: "沪深300" };
   const portfolioScope: BacktestScopePerformance = {
+    ...scopeAnalysis,
     scope_id: "portfolio",
     name: "组合汇总",
     initial_capital: "1500000.00",
@@ -664,6 +666,7 @@ function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReport
         order_count: 1,
         fill_count: 1,
         turnover_amount: "100000.00",
+        ...dailyAnalysis,
         fee_amount: "26.00",
       },
       {
@@ -680,6 +683,7 @@ function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReport
         order_count: 2,
         fill_count: 2,
         turnover_amount: "210000.00",
+        ...dailyAnalysis,
         fee_amount: "125.00",
       },
       {
@@ -696,6 +700,7 @@ function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReport
         order_count: 1,
         fill_count: 1,
         turnover_amount: "150000.00",
+        ...dailyAnalysis,
         fee_amount: "88.00",
       },
     ],
@@ -705,6 +710,7 @@ function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReport
   };
 
   const liveUnitScope: BacktestScopePerformance = {
+    ...scopeAnalysis,
     scope_id: "u-live",
     name: "主攻实盘单元",
     initial_capital: "500000.00",
@@ -757,6 +763,7 @@ function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReport
         order_count: 1,
         fill_count: 1,
         turnover_amount: "80000.00",
+        ...dailyAnalysis,
         fee_amount: "20.00",
       },
       {
@@ -773,6 +780,7 @@ function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReport
         order_count: 1,
         fill_count: 1,
         turnover_amount: "90000.00",
+        ...dailyAnalysis,
         fee_amount: "32.00",
       },
     ],
@@ -827,6 +835,8 @@ function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReport
     },
     benchmark_security: benchSec,
     benchmark_available: true,
+    benchmark_carried_days: [],
+    intraday_cutoff: null,
     ledger_totals: {
       orders: 2,
       fills: 2,
@@ -856,6 +866,8 @@ function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReport
           coalesced_seconds: 60,
         },
       ],
+      entry_activity: [],
+      strict_rejections: 0,
       tick_series_days: ["2026-09-01", "2026-09-02"],
       minute_precision_trade_days: ["2026-09-03", "2026-09-04"],
       fine_degraded_order_count: 3,
@@ -979,6 +991,79 @@ it("报告详情页醒目展示锁定修订、假设与降级/停牌警示横幅
   expect(within(kpiSection).getByText(/\+12\.00%/)).toBeInTheDocument();
 });
 
+it("从月度收益下钻至证券账本，并能切换到仓位、平仓和执行分析", async () => {
+  mockBaseShell();
+  const detail = makeReportDetailFixture();
+  const period = { start_date: "2026-09-01", end_date: "2026-09-03" };
+  detail.intraday_cutoff = "2026-09-03T14:59:00+08:00";
+  detail.portfolio!.risk = {
+    ...detail.portfolio!.risk,
+    monthly_returns: [
+      {
+        ...period,
+        trading_days: 3,
+        partial: true,
+        pnl: "276750",
+        return_rate: "0.1845",
+        benchmark_return: "0.12",
+        excess_return: "0.0645",
+        fees: "239.00",
+      },
+    ],
+  };
+  vi.spyOn(api, "getBacktestReport").mockResolvedValue(detail);
+  const orders = vi
+    .spyOn(api, "listBacktestOrders")
+    .mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  const attribution = vi.spyOn(api, "getBacktestAttribution").mockResolvedValue({
+    ...period,
+    opening_equity: "1500000",
+    total_pnl: "276750",
+    by_unit: [],
+    by_asset: {},
+    by_security: [
+      {
+        unit_id: null,
+        security: { market: "SH", code: "600000", name: "浦发银行" },
+        realized_pnl: "276750",
+        unrealized_change: "0",
+        dividends: "0",
+        fees: "239",
+        turnover: "2000000",
+        total_pnl: "276750",
+        contribution: "0.1845",
+        ending_value: "0",
+      },
+    ],
+  });
+  window.history.replaceState(null, "", "#/backtests/bt-detail-1");
+  renderApp();
+  await waitFor(() => expect(api.getBacktestReport).toHaveBeenCalled(), { timeout: 3000 });
+  const monthly = await screen.findByRole("table", { name: "月度收益" });
+  expect(screen.getByText(/末日估值截至北京时间.*14:59:00/)).toBeInTheDocument();
+  expect(screen.getByText("暂无完整月份")).toBeInTheDocument();
+  fireEvent.click(within(monthly).getByRole("button"));
+  const securities = await screen.findByRole("table", { name: "证券贡献" });
+  expect(attribution).toHaveBeenCalledWith("bt-detail-1", expect.objectContaining(period), expect.anything());
+  fireEvent.click(within(securities).getByRole("button"));
+  await waitFor(() =>
+    expect(orders).toHaveBeenCalledWith(
+      "bt-detail-1",
+      expect.objectContaining({ ...period, symbol: "SH.600000", offset: 0 }),
+      expect.anything(),
+    ),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "清除区间和证券筛选" }));
+  const tabs = screen.getByRole("tablist", { name: "回测分析维度" });
+  fireEvent.click(within(tabs).getByRole("tab", { name: "仓位与现金" }));
+  fireEvent.click(await screen.findByText("每日现金核对"));
+  expect(await screen.findByText("实际减复算")).toBeInTheDocument();
+  fireEvent.click(within(tabs).getByRole("tab", { name: "平仓与费用" }));
+  expect(await screen.findByText(/FIFO 匹配批次 ·/)).toBeInTheDocument();
+  fireEvent.click(within(tabs).getByRole("tab", { name: "执行与精度" }));
+  expect(await screen.findByText("降级原单 / 委托")).toBeInTheDocument();
+});
+
 function makeStubOrder(overrides: Partial<Order> & Pick<Order, "order_id">): Order {
   return {
     plan_id: "plan-1",
@@ -1065,9 +1150,12 @@ it("报告分栏账本支持委托、成交、除权派息与每日持仓切换�
     },
   ];
 
-  const allFills: FillRecord[] = [
+  const allFills: BacktestFillRecord[] = [
     {
       fill_id: "fill-etf-1",
+      matches: [],
+      cost_removed: "0.00",
+      realized_pnl: null,
       broker_fill_id: "",
       order_id: "ord-etf-1",
       plan_id: "plan-etf-1",
@@ -1088,6 +1176,9 @@ it("报告分栏账本支持委托、成交、除权派息与每日持仓切换�
     },
     {
       fill_id: "fill-stk-1",
+      matches: [],
+      cost_removed: "0.00",
+      realized_pnl: null,
       broker_fill_id: "",
       order_id: "ord-stk-1",
       plan_id: "plan-stk-1",
@@ -1278,24 +1369,10 @@ it("报告详情页在存在规划跳过或不可计算节点时醒目展示汇�
   expect(within(issueList).getByText("×3")).toBeInTheDocument();
 });
 
-it("报告详情页在诊断计数为 0 或旧报告缺省字段时安全渲染且不误报", async () => {
+it("报告详情页在诊断计数为 0 时不误报", async () => {
   mockBaseShell();
   const base = makeReportDetailFixture();
-  const {
-    minute_precision_trade_days: _mptd,
-    planning_skip_count: _psc,
-    planning_skip_reasons: _psr,
-    incomputable_node_count: _inc,
-    data_issue_reasons: _dir,
-    ...legacyAssumptions
-  } = base.assumptions!;
-  vi.spyOn(api, "getBacktestReport")
-    .mockResolvedValueOnce(base)
-    .mockResolvedValueOnce({
-      ...base,
-      summary: { ...base.summary, report_id: "bt-detail-legacy", name: "旧格式历史报告" },
-      assumptions: legacyAssumptions as unknown as NonNullable<BacktestReportDetail["assumptions"]>,
-    });
+  vi.spyOn(api, "getBacktestReport").mockResolvedValue(base);
   vi.spyOn(api, "listBacktestOrders").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
   vi.spyOn(api, "listBacktestFills").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
   vi.spyOn(api, "listBacktestDividends").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
@@ -1309,19 +1386,9 @@ it("报告详情页在诊断计数为 0 或旧报告缺省字段时安全渲染�
   expect(within(zeroBanner).queryByText(/不可计算\/异常节点/)).not.toBeInTheDocument();
   expect(within(zeroBanner).queryByRole("alert")).not.toBeInTheDocument();
 
-  cleanup();
-  window.history.replaceState(null, "", "#/backtests/bt-detail-legacy");
-  renderApp();
-
-  expect(await screen.findByText("旧格式历史报告")).toBeInTheDocument();
-  const legacyBanner = screen.getByRole("region", { name: "假设与数据质量警示" });
-  expect(within(legacyBanner).queryByText(/规划跳过/)).not.toBeInTheDocument();
-  expect(within(legacyBanner).queryByText(/不可计算\/异常节点/)).not.toBeInTheDocument();
-  expect(within(legacyBanner).queryByText(/分钟级分笔序号插值/)).not.toBeInTheDocument();
-  expect(within(legacyBanner).queryByRole("alert")).not.toBeInTheDocument();
 });
 
-it("报告列表页仅对存在跳过或不可计算节点的报告展示轻量警示徽标，为 0 或缺省字段时不误报", async () => {
+it("报告列表页仅对存在跳过或不可计算节点的报告展示轻量警示徽标，为 0 时不误报", async () => {
   mockBaseShell();
   const flaggedReport = makeReportSummary({
     report_id: "bt-flag-1",
@@ -1339,21 +1406,9 @@ it("报告列表页仅对存在跳过或不可计算节点的报告展示轻量�
     planning_skip_count: 0,
     incomputable_node_count: 0,
   });
-  const {
-    planning_skip_count: _psc,
-    incomputable_node_count: _inc,
-    ...legacyFields
-  } = makeReportSummary({
-    report_id: "bt-legacy-1",
-    name: "旧版无诊断字段回测",
-    status: "completed",
-    ended_at: NOW,
-  });
-  const legacyReport = legacyFields as unknown as BacktestReportSummary;
-
   vi.spyOn(api, "listBacktests").mockResolvedValue({
-    items: [flaggedReport, cleanReport, legacyReport],
-    total: 3,
+    items: [flaggedReport, cleanReport],
+    total: 2,
     refreshed_at: NOW,
   });
 
@@ -1369,9 +1424,6 @@ it("报告列表页仅对存在跳过或不可计算节点的报告展示轻量�
   expect(within(cleanRow).queryByText(/规划跳过/)).not.toBeInTheDocument();
   expect(within(cleanRow).queryByText(/异常节点/)).not.toBeInTheDocument();
 
-  const legacyRow = screen.getByRole("link", { name: "旧版无诊断字段回测" }).closest("tr")!;
-  expect(within(legacyRow).queryByText(/规划跳过/)).not.toBeInTheDocument();
-  expect(within(legacyRow).queryByText(/异常节点/)).not.toBeInTheDocument();
 });
 
 it("报告列表服务端多状态筛选与分页支持运行中/异常多状态参数、每页条数切换、页码直跳及翻页保持运行中横幅", async () => {
@@ -1554,8 +1606,11 @@ it("报告分栏账本四标签页支持统一分页、每页条数切换、页�
     estimated_fee: "5.00",
     order: makeStubOrder({ order_id: `ord-${i + 1}` }),
   }));
-  const fills: FillRecord[] = Array.from({ length: 60 }, (_, i) => ({
+  const fills: BacktestFillRecord[] = Array.from({ length: 60 }, (_, i) => ({
     fill_id: `fill-${i + 1}`,
+    matches: [],
+    cost_removed: "0.00",
+    realized_pnl: null,
     broker_fill_id: "",
     order_id: `ord-${i + 1}`,
     plan_id: `plan-${i + 1}`,

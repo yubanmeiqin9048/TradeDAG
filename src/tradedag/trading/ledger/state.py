@@ -135,7 +135,18 @@ def plan_lot_consumptions(
         left = lot.remaining_shares - take
         amount = proportional_lot_cost(lot.remaining_amount, take, lot.remaining_shares, left)
         fee = proportional_lot_cost(lot.remaining_fee, take, lot.remaining_shares, left)
-        updates.append(LotConsumption(lot.lot_id, left, lot.remaining_amount - amount, lot.remaining_fee - fee))
+        updates.append(
+            LotConsumption(
+                lot_id=lot.lot_id,
+                remaining_shares=left,
+                remaining_amount=lot.remaining_amount - amount,
+                remaining_fee=lot.remaining_fee - fee,
+                source_fill_id=lot.fill_id,
+                buy_date=lot.trading_date,
+                shares_removed=take,
+                cost_removed=amount + fee,
+            )
+        )
         needed -= take
         removed += amount + fee
     return removed, tuple(updates)

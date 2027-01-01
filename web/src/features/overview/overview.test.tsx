@@ -71,6 +71,20 @@ const ANALYTICS_OVERVIEW: WorkbenchOverview = {
     loss_count: 1,
     flat_count: 0,
     trade_win_rate: "0.5000",
+    order_stats: {
+      count: 1,
+      win_count: 1,
+      loss_count: 0,
+      flat_count: 0,
+      win_rate: "1.0000",
+      profit_loss_ratio: null,
+      profit_factor: null,
+      avg_pnl: "640.50",
+      realized_pnl: "640.50",
+      max_win_streak: 1,
+      max_loss_streak: 0,
+      current_streak: 1,
+    },
     avg_trade_pnl: "320.25",
     avg_trade_return: "0.0315",
     profit_factor: "3.56",
@@ -171,18 +185,24 @@ const ANALYTICS_OVERVIEW: WorkbenchOverview = {
     replaced_plan_count: 0,
     other_invalid_plan_count: 0,
     submitted_order_count: 5,
-    filled_order_count: 5,
+    any_filled_order_count: 4,
+    fully_filled_count: 3,
+    partial_count: 1,
+    unfilled_count: 1,
+    filled_order_count: 3,
     partial_cancelled_order_count: 0,
-    rejected_order_count: 0,
-    open_order_count: 0,
-    fill_rate: "1.0000",
+    rejected_order_count: 1,
+    open_order_count: 1,
+    fill_rate: "0.6250",
+    order_fill_rate: "0.8000",
+    mean_completion_rate: "0.7000",
     avg_slippage_bps: "-2.50",
     buy_slippage_bps: "-4.00",
     sell_slippage_bps: "0.00",
-    slippage_sample_count: 5,
+    slippage_sample_count: 4,
     top_skip_reasons: [{ reason: "持股名额已满", count: 1, share_ratio: "1.0000" }],
     confirmation_stats: [
-      { mode: "manual", plan_count: 5, submitted_count: 5, filled_order_count: 5, closed_trade_count: 2, win_rate: "0.5000", realized_pnl: "640.50" },
+      { mode: "manual", plan_count: 5, submitted_count: 5, filled_order_count: 4, closed_trade_count: 2, win_rate: "0.5000", realized_pnl: "640.50" },
     ],
   },
   filters: {
@@ -450,6 +470,20 @@ const EMPTY_OVERVIEW: WorkbenchOverview = {
     loss_count: 0,
     flat_count: 0,
     trade_win_rate: null,
+    order_stats: {
+      count: 0,
+      win_count: 0,
+      loss_count: 0,
+      flat_count: 0,
+      win_rate: null,
+      profit_loss_ratio: null,
+      profit_factor: null,
+      avg_pnl: null,
+      realized_pnl: "0.00",
+      max_win_streak: 0,
+      max_loss_streak: 0,
+      current_streak: 0,
+    },
     avg_trade_pnl: null,
     avg_trade_return: null,
     profit_factor: null,
@@ -495,6 +529,12 @@ const EMPTY_OVERVIEW: WorkbenchOverview = {
     replaced_plan_count: 0,
     other_invalid_plan_count: 0,
     submitted_order_count: 0,
+    any_filled_order_count: 0,
+    fully_filled_count: 0,
+    partial_count: 0,
+    unfilled_count: 0,
+    order_fill_rate: null,
+    mean_completion_rate: null,
     filled_order_count: 0,
     partial_cancelled_order_count: 0,
     rejected_order_count: 0,
@@ -533,7 +573,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("展示一/二阶段绩效 KPI、五模式图表、服务端分页明细、多维归因与执行漏斗", async () => {
+function renderAnalyticsOverview() {
   window.location.hash = "";
   vi.spyOn(api, "status").mockResolvedValue(HEALTHY_STATUS);
   vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 1, refreshed_at: NOW });
@@ -563,14 +603,27 @@ it("展示一/二阶段绩效 KPI、五模式图表、服务端分页明细、�
   }));
 
   renderApp();
+  return { overviewSpy, buysSpy, attrSpy };
+}
 
+it("展示逐笔与原单绩效、五种图表并按交易日筛选", async () => {
+  const { overviewSpy } = renderAnalyticsOverview();
   expect(await screen.findByRole("heading", { name: "总览" })).toBeInTheDocument();
 
   const kpiSection = await screen.findByRole("region", { name: "核心交易绩效" });
   expect(await within(kpiSection).findByText("+885.50")).toBeInTheDocument();
   expect(within(kpiSection).getByText("-5.00")).toBeInTheDocument();
   expect(within(kpiSection).getByText("8.71%")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("逐笔平仓胜率")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("2 笔平仓")).toBeInTheDocument();
   expect(within(kpiSection).getByText("50.00%")).toBeInTheDocument();
+  const orderStats = within(kpiSection).getByRole("region", { name: "卖出原单统计" });
+  expect(orderStats).toHaveTextContent("原单胜率100.00%");
+  expect(orderStats).toHaveTextContent("有成交的卖出原单 1 单");
+  expect(orderStats).toHaveTextContent("盈 1 · 亏 0 · 平 0");
+  expect(orderStats).toHaveTextContent("已实现净收益 +640.50 元");
+  expect(orderStats).toHaveTextContent("单均已实现盈亏 +640.50 元");
+  expect(orderStats).toHaveTextContent("最长连盈 / 连亏 1 / 0 单");
   expect(within(kpiSection).getByText("+320.25")).toBeInTheDocument();
   expect(within(kpiSection).getByText("3.56")).toBeInTheDocument();
   expect(within(kpiSection).getByText("已实现")).toBeInTheDocument();
@@ -602,15 +655,36 @@ it("展示一/二阶段绩效 KPI、五模式图表、服务端分页明细、�
   expect(within(chartSection).getByRole("img", { name: "累计收益水下回撤曲线" })).toBeInTheDocument();
   fireEvent.click(within(chartSection).getByRole("button", { name: "行为分布" }));
   expect(await within(chartSection).findByText(">+7%")).toBeInTheDocument();
+  expect(within(chartSection).getByText("逐笔平仓 · 已实现盈亏（元）")).toBeInTheDocument();
+  expect(within(chartSection).getByText("逐笔胜率 100%")).toBeInTheDocument();
+  fireEvent.click(within(chartSection).getByRole("button", { name: "月度汇总" }));
+  expect(within(chartSection).getByRole("cell", { name: "2026-11" })).toBeInTheDocument();
   fireEvent.click(within(chartSection).getByRole("button", { name: "盈亏日历" }));
   expect(await within(chartSection).findByText("2026-11")).toBeInTheDocument();
+  expect(within(chartSection).getByText("买 1 笔")).toBeInTheDocument();
+  const day = within(chartSection).getByRole("button", { name: /2026-11-24 · 当日已实现盈亏 -250.00 元/ });
+  fireEvent.click(day);
+  await waitFor(() =>
+    expect(overviewSpy).toHaveBeenCalledWith(
+      { range: "all", trading_date: "2026-11-24" },
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(day).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(day);
+  expect(day).toHaveAttribute("aria-pressed", "false");
+});
+
+it("按时间范围和页签展示服务端分页明细、多维归因与执行漏斗", async () => {
+  const { overviewSpy, buysSpy, attrSpy } = renderAnalyticsOverview();
+  const detailSection = await screen.findByRole("region", { name: "交易收益明细分析" });
+  expect(await within(detailSection).findByText("SZ000002")).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "近 30 天" }));
   await waitFor(() =>
     expect(overviewSpy).toHaveBeenCalledWith({ range: "30d" }, expect.any(AbortSignal)),
   );
 
-  const detailSection = screen.getByRole("region", { name: "交易收益明细分析" });
   expect(await within(detailSection).findByText("SZ000002")).toBeInTheDocument();
   const buyWorkflowLink = within(detailSection).getAllByRole("link", { name: "开盘选股" })[0]!;
   expect(buyWorkflowLink.getAttribute("href")).toContain("/workflows/wf-1");
@@ -646,6 +720,14 @@ it("展示一/二阶段绩效 KPI、五模式图表、服务端分页明细、�
   fireEvent.click(within(detailSection).getByRole("tab", { name: /执行漏斗/ }));
   expect(await within(detailSection).findByText("持股名额已满")).toBeInTheDocument();
   expect(within(detailSection).getByText("人工确认")).toBeInTheDocument();
+  const execution = within(detailSection).getByRole("region", { name: "原单执行统计" });
+  expect(execution).toHaveTextContent("数量成交率62.50%");
+  expect(execution).toHaveTextContent("原单有成交率80.00%");
+  expect(execution).toHaveTextContent("有成交 4 单 / 已提交 5 单");
+  expect(execution).toHaveTextContent("原单平均完成度70.00%");
+  expect(execution).toHaveTextContent("全成 3 单");
+  expect(execution).toHaveTextContent("部分成交 1 单");
+  expect(execution).toHaveTextContent("零成交 1 单");
 });
 
 it("明细表格支持服务端分页翻页、页码直跳与每页条数切换并透传 offset 与 limit", async () => {
@@ -935,8 +1017,10 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
   fireEvent.keyDown(document, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-  fireEvent.click(screen.getByRole("link", { name: /待确认/ }));
-  expect(await screen.findByRole("button", { name: /待确认.*1/, pressed: true })).toBeInTheDocument();
+  const pulse = screen.getByRole("navigation", { name: "运行脉搏快捷入口" });
+  fireEvent.click(within(pulse).getByRole("link", { name: /待确认/ }));
+  const queue = await screen.findByRole("region", { name: "交易计划队列" }, { timeout: 5000 });
+  expect(await within(queue).findByRole("button", { name: /待确认.*1/, pressed: true })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: /返回 总览/ })).toBeInTheDocument();
 });
 

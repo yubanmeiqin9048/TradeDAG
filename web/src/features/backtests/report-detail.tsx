@@ -47,7 +47,8 @@ import { formatPositionLimitPct } from "@/features/units-account/shared";
 import { BacktestDrawdownChart, BacktestNavChart } from "./charts";
 import { DataIssueList, type IssueTarget } from "./diagnostics";
 import { EditBacktestDialog } from "./edit-dialog";
-import { BacktestLedgersCard, type BacktestExtraTab } from "./ledgers";
+import { BacktestAnalysis } from "./analysis";
+import { BacktestLedgersCard, type LedgerFilter, type BacktestExtraTab } from "./ledgers";
 import { BacktestRoundTracePanel } from "./round-trace";
 import {
   CUSTOM_ETF_OPTION,
@@ -126,11 +127,11 @@ export function BacktestAssumptionsBanner({
   onTrace?: (target: IssueTarget) => void;
 }) {
   const { approximations: approx } = assumptions;
-  const planningSkipCount = assumptions.planning_skip_count ?? 0;
-  const planningSkipReasons = assumptions.planning_skip_reasons ?? [];
-  const incomputableNodeCount = assumptions.incomputable_node_count ?? 0;
-  const dataIssueReasons = assumptions.data_issue_reasons ?? [];
-  const minutePrecisionTradeDays = assumptions.minute_precision_trade_days ?? [];
+  const planningSkipCount = assumptions.planning_skip_count;
+  const planningSkipReasons = assumptions.planning_skip_reasons;
+  const incomputableNodeCount = assumptions.incomputable_node_count;
+  const dataIssueReasons = assumptions.data_issue_reasons;
+  const minutePrecisionTradeDays = assumptions.minute_precision_trade_days;
   const hasPlanningSkips = planningSkipCount > 0 || planningSkipReasons.length > 0;
   const issues = assumptions.data_issues;
   const hasDataIssues = (issues?.root_count ?? 0) > 0 || incomputableNodeCount > 0 || dataIssueReasons.length > 0;
@@ -473,12 +474,12 @@ export function BacktestKpiGrid({
           />
 
           <KpiCell
-            title="FIFO 平仓胜率"
-            tip="按先进先出（FIFO）配对平仓后，扣费盈利笔数占总平仓笔数的比例。"
+            title="卖出原单胜率"
+            tip="按先进先出（FIFO）分摊买入成本和费用。同一卖出原单的成交合并后，盈利单数占有成交卖单数的比例。"
             aside={
               closedCount > 0 ? (
                 <span className="font-mono text-2xs text-faint tabular-nums">
-                  {closedCount} 笔平仓
+                  {closedCount} 张卖单
                 </span>
               ) : undefined
             }
@@ -491,7 +492,7 @@ export function BacktestKpiGrid({
             }
             rows={[
               {
-                label: "盈 / 亏笔数",
+                label: "盈 / 亏单数",
                 value:
                   closedCount > 0 ? `盈 ${m.win_trade_count} / 亏 ${m.loss_trade_count}` : "—",
               },
@@ -549,6 +550,8 @@ export function BacktestReportDetailView({
   const [customEtfInput, setCustomEtfInput] = useState("");
   const [customEtfError, setCustomEtfError] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [ledgerFilter, setLedgerFilter] = useState<LedgerFilter>();
+  const [sourceRun, setSourceRun] = useState<string>();
   const [ledgerTab, setLedgerTab] = useState("orders");
   const [traceTarget, setTraceTarget] = useState<(IssueTarget & { request: number }) | null>(null);
   const [editingOpen, setEditingOpen] = useState(false);
@@ -561,6 +564,8 @@ export function BacktestReportDetailView({
     setCustomEtfInput("");
     setCustomEtfError(null);
     setSelectedDate(null);
+    setLedgerFilter(undefined);
+    setSourceRun(undefined);
     setLedgerTab("orders");
     setTraceTarget(null);
   }, [reportId]);
@@ -645,17 +650,25 @@ export function BacktestReportDetailView({
   const activeUnitId =
     activeScope && activeScope.scope_id !== "portfolio" ? activeScope.scope_id : undefined;
 
+  const selectDate = (next: string | null) => {
+    setSelectedDate(next);
+    setLedgerFilter(undefined);
+    setSourceRun(undefined);
+    setTraceTarget(null);
+  };
+  const toggleDay = (day: string) => selectDate(day === selectedDate ? null : day);
   const roundTraceTab: BacktestExtraTab = {
     value: "round-trace",
     label: "运行轮次追溯",
     count: detail.ledger_totals.runs,
     content: (
       <BacktestRoundTracePanel
-        key={reportId + ":" + (traceTarget?.request ?? 0)}
+        key={reportId + ":" + (sourceRun ?? traceTarget?.request ?? 0)}
+        sourceRun={sourceRun}
         target={traceTarget}
         detail={detail}
         selectedDate={selectedDate}
-        onSelectDate={setSelectedDate}
+        onSelectDate={selectDate}
       />
     ),
   };
@@ -833,6 +846,8 @@ export function BacktestReportDetailView({
           assumptions={detail.assumptions}
           onTrace={renderLedgersSection ? undefined : (target) => {
             setSelectedDate(null);
+            setSourceRun(undefined);
+            setLedgerFilter(undefined);
             setLedgerTab("round-trace");
             setTraceTarget((prev) => ({ ...target, request: (prev?.request ?? 0) + 1 }));
           }}
@@ -936,9 +951,7 @@ export function BacktestReportDetailView({
                 data={activeScope.equity_curve}
                 benchmarkLabel={benchmarkLabel}
                 selectedDate={selectedDate}
-                onSelectDate={(d) =>
-                  setSelectedDate((prev) => (prev === d ? null : d))
-                }
+                onSelectDate={toggleDay}
               />
             </Card>
 
@@ -954,12 +967,26 @@ export function BacktestReportDetailView({
               <BacktestDrawdownChart
                 data={activeScope.equity_curve}
                 selectedDate={selectedDate}
-                onSelectDate={(d) =>
-                  setSelectedDate((prev) => (prev === d ? null : d))
-                }
+                onSelectDate={toggleDay}
               />
             </Card>
           </div>
+          <BacktestAnalysis
+            key={reportId}
+            scope={activeScope}
+            detail={detail}
+            selectedDate={selectedDate}
+            onSelectDay={(date, tab) => {
+              selectDate(date);
+              setLedgerTab(tab ?? "fills");
+            }}
+            onLedger={(filter, unit) => {
+              selectDate(null);
+              if (unit) setScopeId(unit);
+              setLedgerFilter(filter);
+              setLedgerTab("orders");
+            }}
+          />
         </>
       )}
 
@@ -976,11 +1003,19 @@ export function BacktestReportDetailView({
           activeTab={ledgerTab}
           onTabChange={(tab) => {
             setTraceTarget(null);
+            setSourceRun(undefined);
+            if (tab === "round-trace") setLedgerFilter(undefined);
             setLedgerTab(tab);
           }}
           activeUnitId={activeUnitId}
           selectedDate={selectedDate}
-          onClearDateFilter={() => setSelectedDate(null)}
+          filter={ledgerFilter}
+          onOpenRun={(id) => {
+            selectDate(null);
+            setSourceRun(id);
+            setLedgerTab("round-trace");
+          }}
+          onClearDateFilter={() => selectDate(null)}
           extraTabs={mergedExtraTabs}
         />
       )}

@@ -9,11 +9,13 @@ import {
   type BacktestDailyPosition,
   type BacktestDividendRecord,
   type BacktestOrderRecord,
+  type BacktestFillRecord,
+  type BacktestAttribution,
+  type BacktestAttributionQuery,
   type BacktestReportDetail,
   type BacktestReportSummary,
   type Definition,
   type EntryOverview,
-  type FillRecord,
   type FormulaSnapshot,
   type ListBacktestDividendsQuery,
   type ListBacktestFillsQuery,
@@ -217,6 +219,8 @@ export const queryKeys = {
     preview: (workflowIds: readonly string[]) => ["backtests", "preview", workflowIds] as const,
     detail: (reportId: string, benchmark?: string | null) =>
       ["backtests", "detail", reportId, benchmark ?? "default"] as const,
+    attribution: (reportId: string, params: BacktestAttributionQuery) =>
+      ["backtests", "detail", reportId, "attribution", params] as const,
     orders: (reportId: string, params: ListBacktestOrdersQuery = {}) =>
       ["backtests", "detail", reportId, "orders", params] as const,
     fills: (reportId: string, params: ListBacktestFillsQuery = {}) =>
@@ -520,6 +524,14 @@ export function backtestReportQueryOptions(
   });
 }
 
+export function backtestAttributionQueryOptions(reportId: string, params: BacktestAttributionQuery) {
+  return workbenchQueryOptions<BacktestAttribution>({
+    queryKey: queryKeys.backtests.attribution(reportId, params),
+    queryFn: (signal) => api.getBacktestAttribution(reportId, params, signal),
+    topics: BACKTEST_TOPICS,
+  });
+}
+
 export function backtestOrdersQueryOptions(
   reportId: string,
   params: ListBacktestOrdersQuery = { limit: 50 },
@@ -538,7 +550,7 @@ export function backtestFillsQueryOptions(
   params: ListBacktestFillsQuery = { limit: 50 },
   options?: { enabled?: boolean },
 ) {
-  return workbenchQueryOptions<Page<FillRecord>>({
+  return workbenchQueryOptions<Page<BacktestFillRecord>>({
     queryKey: queryKeys.backtests.fills(reportId, params),
     queryFn: (signal) => api.listBacktestFills(reportId, params, signal),
     topics: BACKTEST_TOPICS,

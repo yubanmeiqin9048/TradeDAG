@@ -376,21 +376,30 @@ def fill_amount_in_yuan(price: Decimal, shares: int) -> Decimal:
 
 def cumulative_fee(rule: FeeRuleLike, side: Side, amount: Decimal, security: SecurityIdentity) -> Decimal:
     """
-    零成交不收费；按原单累计成交金额计算，佣金取最低值，各费用项分别四舍五入到分。
+    返回单张原单按累计成交金额计算的费用合计。
+    """
+    return sum(fee_components(rule, side, amount, security), ZERO)
+
+
+def fee_components(
+    rule: FeeRuleLike, side: Side, amount: Decimal, security: SecurityIdentity
+) -> tuple[Decimal, Decimal, Decimal]:
+    """
+    依次返回佣金、过户费和印花税。零成交不收费；按原单累计成交金额计算，佣金取最低值，各费用项分别四舍五入到分。
     场内 ETF 固定免征印花税与过户费并采用独立 ETF 佣金费率与最低佣金；普通股票维持四项计费。
     """
     if not amount:
-        return ZERO
+        return ZERO, ZERO, ZERO
     if is_etf_security(security):
         commission = max(rule.etf_minimum_commission, amount * rule.etf_commission_rate)
-        return commission.quantize(CENT, rounding=ROUND_HALF_UP)
+        return commission.quantize(CENT, rounding=ROUND_HALF_UP), ZERO, ZERO
     commission = max(rule.minimum_commission, amount * rule.commission_rate)
     transfer_fee = amount * rule.transfer_fee_rate
     stamp_tax = amount * rule.stamp_tax_rate if side == "sell" else ZERO
     return (
-        commission.quantize(CENT, rounding=ROUND_HALF_UP)
-        + transfer_fee.quantize(CENT, rounding=ROUND_HALF_UP)
-        + stamp_tax.quantize(CENT, rounding=ROUND_HALF_UP)
+        commission.quantize(CENT, rounding=ROUND_HALF_UP),
+        transfer_fee.quantize(CENT, rounding=ROUND_HALF_UP),
+        stamp_tax.quantize(CENT, rounding=ROUND_HALF_UP),
     )
 
 
@@ -436,6 +445,7 @@ __all__ = [
     "clamp_known_limits",
     "continuous_session_start",
     "cumulative_fee",
+    "fee_components",
     "fill_amount_in_yuan",
     "initial_waiting_reason",
     "is_continuous_trading",

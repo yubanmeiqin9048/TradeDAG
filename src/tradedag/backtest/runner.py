@@ -42,7 +42,10 @@ from tradedag.backtest.models import (
     BacktestDailySnapshot,
     BacktestDiagnosticCount,
     BacktestDividendRecord,
+    BacktestExposure,
+    BacktestFillRecord,
     BacktestHoldingSummary,
+    BacktestLotMatch,
     BacktestMatchingConfig,
     BacktestOrderRecord,
     BacktestUnitConfig,
@@ -79,6 +82,7 @@ from tradedag.market.models import (
 )
 from tradedag.market.point_in_time import PointInTimeMarketData, PointInTimeSourceBackend, PointInTimeSources
 from tradedag.sources.models import EphemeralPublications, SourceResult, Sources, Strategy, StrategyGroup
+from tradedag.trading.analytics.positions import ranked_values
 from tradedag.trading.ledger.state import LedgerState
 from tradedag.trading.models import (
     DEFAULT_SIMULATION_FEE,
@@ -86,7 +90,6 @@ from tradedag.trading.models import (
     BookedFill,
     FeeRule,
     Fill,
-    FillRecord,
     Intent,
     Ledger,
     OpenOrderSnapshot,
@@ -161,6 +164,24 @@ DEFAULT_VIRTUAL_UNIT_INITIAL_CAPITAL = Decimal("1000000.00")
 _NAV_QUANT = Decimal("0.000001")
 _RATE_QUANT = Decimal("0.0001")
 _DEFAULT_MAX_CHAIN_DEPTH = 12
+
+
+def _exposure(positions: Sequence[BacktestDailyPosition], equity: Decimal, limit: Decimal | None) -> BacktestExposure:
+    values = ranked_values((position.security, position.market_value) for position in positions)
+    restricted = sum(
+        (fill_amount_in_yuan(p.valuation_price, p.shares - p.sellable_shares) for p in positions), Decimal(0)
+    )
+
+    def weight(value: Decimal) -> Decimal | None:
+        return (value / equity).quantize(_NAV_QUANT, rounding=ROUND_HALF_UP) if equity > 0 else None
+
+    return BacktestExposure(
+        position_ratio=weight(sum(values, Decimal(0))),
+        largest_ratio=weight(max(values, default=Decimal(0))),
+        top_three_ratio=weight(sum(values[:3], Decimal(0))),
+        restricted_value=restricted,
+        position_limit=limit,
+    )
 
 
 class BacktestStoppedError(Exception):
@@ -283,7 +304,7 @@ class BacktestRunArtifact:
     orders: tuple[Order, ...]
     order_records: tuple[BacktestOrderRecord, ...]
     plans: tuple[Plan, ...]
-    fills: tuple[FillRecord, ...]
+    fills: tuple[BacktestFillRecord, ...]
     booked_fills_by_order: Mapping[str, tuple[BookedFill, ...]]
     cancels: tuple[ReplayCancelRecord, ...]
     dividends: tuple[BacktestDividendRecord, ...]
@@ -1009,8 +1030,8 @@ class BacktestRunner:
         self._condition_history: BacktestConditionHistory = {}
         self._pending_cancel_after_auction: set[str] = set()
         self._booked_fills_by_order: dict[str, list[BookedFill]] = defaultdict(list)
-        self._fill_prices_by_id: dict[str, Decimal] = {}
-        self._fill_records: list[FillRecord] = []
+        self._fills_by_id: dict[str, BacktestFillRecord] = {}
+        self._fill_records: list[BacktestFillRecord] = []
         self._cancels: list[ReplayCancelRecord] = []
         self._dividends: list[BacktestDividendRecord] = []
         self._valuation = BacktestValuationTracker()
@@ -1026,6 +1047,7 @@ class BacktestRunner:
         self._day_fills_count: dict[tuple[date, str], int] = Counter()
         self._day_turnover: defaultdict[tuple[date, str], Decimal] = defaultdict(lambda: Decimal(0))
         self._day_fees: defaultdict[tuple[date, str], Decimal] = defaultdict(lambda: Decimal(0))
+        self._strict_rejections = 0
         self._fine_downgrades: dict[tuple[tuple[str, str], date], _FineDowngradeState] = {}
         self._minute_precision_trade_days: set[date] = set()
         self._active_rounds: list[_ActiveBacktestRound] = []
@@ -1152,29 +1174,47 @@ class BacktestRunner:
             occurred_at=filled_at,
         )
         self._booked_fills_by_order[order_id].append(booked)
-        self._fill_prices_by_id[fill_id] = execution_price
-        self._fill_records.append(
-            FillRecord(
-                fill_id=fill_id,
-                broker_fill_id="",
-                order_id=order_id,
-                plan_id=plan.plan_id,
-                batch_id=batch.batch_id,
-                workflow_id=batch.workflow_id,
-                run_id=batch.run_id,
-                main_node_id=plan.main_node_id,
-                cycle_id=plan.cycle_id,
-                environment="simulated",
-                position=plan.position,
-                side=plan.side,
-                trading_date=trading_date,
-                filled_at=filled_at,
-                shares=shares,
-                price=execution_price,
-                amount=amount,
-                fee=fee_delta,
+        matches: list[BacktestLotMatch] = []
+        for item in settlement.lot_consumptions:
+            buy = self._fills_by_id.get(item.source_fill_id) if item.source_fill_id else None
+            matches.append(
+                BacktestLotMatch(
+                    buy_fill_id=item.source_fill_id,
+                    buy_workflow_id=buy.workflow_id if buy else None,
+                    buy_run_id=buy.run_id if buy else None,
+                    buy_node_id=buy.main_node_id if buy else None,
+                    buy_date=item.buy_date,
+                    buy_at=buy.filled_at if buy else None,
+                    held_days=self.pit_market.held_days(item.buy_date, trading_date),
+                    shares=item.shares_removed,
+                    cost=item.cost_removed,
+                )
             )
+        record = BacktestFillRecord(
+            fill_id=fill_id,
+            broker_fill_id="",
+            realized_pnl=amount - fee_delta - settlement.cost_removed if plan.side == "sell" else None,
+            cost_removed=settlement.cost_removed,
+            matches=tuple(matches),
+            order_id=order_id,
+            plan_id=plan.plan_id,
+            batch_id=batch.batch_id,
+            workflow_id=batch.workflow_id,
+            run_id=batch.run_id,
+            main_node_id=plan.main_node_id,
+            cycle_id=plan.cycle_id,
+            environment="simulated",
+            position=plan.position,
+            side=plan.side,
+            trading_date=trading_date,
+            filled_at=filled_at,
+            shares=shares,
+            price=execution_price,
+            amount=amount,
+            fee=fee_delta,
         )
+        self._fill_records.append(record)
+        self._fills_by_id[fill_id] = record
         uid = plan.position.unit_id
         self._day_fills_count[(trading_date, uid)] += 1
         self._day_turnover[(trading_date, uid)] += amount
@@ -1214,6 +1254,7 @@ class BacktestRunner:
             return
 
         self._pending_cancel_after_auction.discard(order_id)
+        self._strict_rejections += 1
         next_cancel_state = "rejected" if order.cancel_state == "requested" else order.cancel_state
         self.ledger.release_remainder(order_id)
         with self._uow.write() as tx:
@@ -1475,7 +1516,7 @@ class BacktestRunner:
             )
         return tuple(out)
 
-    def _fills_for_unit(self, unit: Unit) -> tuple[FillRecord, ...]:
+    def _fills_for_unit(self, unit: Unit) -> tuple[BacktestFillRecord, ...]:
         return tuple(rec for rec in reversed(self._fill_records) if rec.position.unit_id == unit.unit_id)
 
     def _request_order_cancel(
@@ -1604,7 +1645,7 @@ class BacktestRunner:
             side = plan.side
 
             if isinstance(note, OrderFillNotification):
-                fill_px = self._fill_prices_by_id.get(note.fill.fill_id, note.fill.amount / Decimal(note.fill.shares))
+                fill_px = self._fills_by_id[note.fill.fill_id].price
                 avg_px = (
                     note.cumulative_filled_amount / Decimal(note.cumulative_filled_shares)
                     if note.cumulative_filled_shares > 0
@@ -2253,7 +2294,7 @@ class BacktestRunner:
         port_cash = Decimal(0)
         port_reserved = Decimal(0)
         port_mv = Decimal(0)
-        port_holdings = 0
+        day_start = len(self._daily_positions)
         port_orders = 0
         port_fills = 0
         port_turnover = Decimal(0)
@@ -2303,6 +2344,7 @@ class BacktestRunner:
                 pending_pos_entries.append((pos, display_sec, px, pos_mv, unrealized, ret_rate, earliest_buy, held_cnt))
 
             equity = (u_view.cash + mv).quantize(CENT, rounding=ROUND_HALF_UP)
+            unit_start = len(self._daily_positions)
             for pos, display_sec, px, pos_mv, unrealized, ret_rate, earliest_buy, held_cnt in pending_pos_entries:
                 weight = (
                     (pos_mv / equity).quantize(_RATE_QUANT, rounding=ROUND_HALF_UP)
@@ -2356,6 +2398,9 @@ class BacktestRunner:
                     daily_pnl=daily_pnl,
                     daily_return=daily_ret,
                     holding_count=len(u_positions),
+                    exposure=_exposure(
+                        self._daily_positions[unit_start:], equity, u_view.effective_position_limit_pct(trading_date)
+                    ),
                     order_count=day_ord,
                     fill_count=day_fill,
                     turnover_amount=day_turn,
@@ -2365,7 +2410,6 @@ class BacktestRunner:
             port_cash += u_view.cash
             port_reserved += u_view.reserved_cash
             port_mv += mv
-            port_holdings += len(u_positions)
             port_orders += day_ord
             port_fills += day_fill
             port_turnover += day_turn
@@ -2396,7 +2440,8 @@ class BacktestRunner:
                 nav=port_nav,
                 daily_pnl=port_pnl,
                 daily_return=port_ret,
-                holding_count=port_holdings,
+                holding_count=len({pos.position.security for pos in all_positions}),
+                exposure=_exposure(self._daily_positions[day_start:], port_equity, None),
                 order_count=port_orders,
                 fill_count=port_fills,
                 turnover_amount=port_turnover.quantize(CENT, rounding=ROUND_HALF_UP),
@@ -2489,6 +2534,7 @@ class BacktestRunner:
             coalesced_triggers=self.prepared.schedule_plan.coalesced_triggers,
             tick_series_days=snap.tick_series_days,
             minute_precision_trade_days=tuple(sorted(self._minute_precision_trade_days)),
+            strict_rejections=self._strict_rejections,
             fine_degraded_order_count=sum(item.order_count for item in degradations),
             fine_degradations=degradations,
             unsettled_holdings=all_warnings,

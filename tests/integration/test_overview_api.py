@@ -367,10 +367,16 @@ def test_overview_empty_returns_zero_counts_and_null_trade_ratios(tmp_path: Path
         assert summary["fee_drag_ratio"] is None
         assert summary["max_win_streak"] == 0
         assert summary["max_loss_streak"] == 0
+        assert summary["order_stats"]["count"] == 0
+        assert summary["order_stats"]["win_rate"] is None
+        assert summary["min_commission_ratio"] is None
         assert summary["open_holding_count"] == 0
         assert overview["equity_curve"] == []
         assert overview["distributions"]["monthly_pnl"] == []
         assert overview["execution_funnel"]["plan_count"] == 0
+        assert overview["execution_funnel"]["any_filled_order_count"] == 0
+        assert overview["execution_funnel"]["fill_rate"] is None
+        assert overview["execution_funnel"]["order_fill_rate"] is None
         assert overview["detail_totals"] == {
             "open_positions": 0,
             "buy_records": 0,
@@ -620,11 +626,78 @@ def test_overview_phase1_phase2_analytics_attributions_funnel_and_pagination(tmp
         s.call("POST", f"units/{uid}/reset", {"cycle_id": unit_now["cycle_id"], "initial_cash": "10000.00"})
         reset_ov = s.call("GET", "overview")
         assert reset_ov["summary"]["trade_count"] == 0
+        assert reset_ov["summary"]["order_stats"]["count"] == 0
+        assert reset_ov["summary"]["min_commission_ratio"] is None
+        assert reset_ov["execution_funnel"]["order_fill_rate"] is None
         assert _d(reset_ov["summary"]["realized_pnl"]) == Decimal(0)
         assert reset_ov["detail_totals"]["closed_trades"] == 0
         assert reset_ov["detail_totals"]["buy_records"] == 0
         assert s.call("GET", "overview/closed-trades")["total"] == 0
         assert s.call("GET", "overview/buys")["total"] == 0
+
+
+def test_overview_keeps_partial_fills_and_aggregates_order_pnl_fees_and_execution(tmp_path: Path) -> None:
+    scene = _MatchingScene(tmp_path / "overview_partial_fills")
+    with scene.open_sim() as s:
+        unit = _create_sim_unit(s, "分笔成交", initial_cash="30010")
+        buy = _make_buy_workflow(s, "买入", [unit["unit_id"]], price="10.00")
+        sell = _make_sell_workflow(s, "分笔卖出", [unit["unit_id"]], price="9.20")
+
+        def submit(workflow: tuple[str, str]) -> str:
+            _authorize(s, workflow[0], "simulated", True)
+            run_id = s.run(*workflow)
+            (batch,) = s.call("GET", f"batches?run_id={run_id}")["items"]
+            (plan,) = s.call("GET", f"plans?batch_id={batch['batch_id']}")["items"]
+            assert plan["shares"] == 3000
+            return s.call("POST", f"plans/{plan['plan_id']}/confirm")["order_id"]
+
+        buy_id = submit(buy)
+        _match_sim_order(s, STOCK, asks=(BookLevel(1, Decimal("10.00"), Decimal(3000)),))
+        assert s.call("GET", f"orders/{buy_id}")["filled_shares"] == 3000
+
+        s.clock.at = datetime(2026, 11, 23, 10, 0, tzinfo=BEIJING)
+        s.bids[STOCK] = (BookLevel(1, Decimal("9.00"), Decimal(3000)),)
+        sell_id = submit(sell)
+        unfilled = s.call("GET", "overview")["execution_funnel"]
+        assert unfilled["submitted_order_count"] == 2
+        assert unfilled["any_filled_order_count"] == 1
+        assert unfilled["unfilled_count"] == 1
+        assert _d(unfilled["order_fill_rate"]) == Decimal("0.5000")
+
+        _match_sim_order(s, STOCK, bids=(BookLevel(1, Decimal("11.00"), Decimal(1000)),))
+        assert s.call("GET", f"orders/{sell_id}")["filled_shares"] == 1000
+        partial = s.call("GET", "overview")
+        funnel = partial["execution_funnel"]
+        assert funnel["filled_order_count"] == 1
+        assert funnel["any_filled_order_count"] == 2
+        assert funnel["partial_count"] == funnel["fully_filled_count"] == 1
+        assert funnel["unfilled_count"] == 0
+        assert _d(funnel["mean_completion_rate"]) == Decimal("0.6667")
+        assert _d(funnel["fill_rate"]) == Decimal("0.6667")
+        assert _d(funnel["order_fill_rate"]) == Decimal("1.0000")
+        assert _d(partial["summary"]["min_commission_ratio"]) == Decimal("0.5000")
+
+        _match_sim_order(s, STOCK, bids=(BookLevel(1, Decimal("9.20"), Decimal(2000)),))
+        assert s.call("GET", f"orders/{sell_id}")["filled_shares"] == 3000
+        overview = s.call("GET", "overview")
+        summary = overview["summary"]
+        assert summary["sell_count"] == 2
+        assert summary["win_count"] == summary["loss_count"] == 1
+        assert _d(summary["trade_win_rate"]) == Decimal("0.5000")
+        assert _d(summary["min_commission_ratio"]) == Decimal("0.0000")
+        assert _d(summary["total_turnover"]) == Decimal("59400.00")
+        orders = summary["order_stats"]
+        assert orders["count"] == orders["loss_count"] == orders["max_loss_streak"] == 1
+        assert orders["win_count"] == orders["max_win_streak"] == 0
+        assert _d(orders["win_rate"]) == Decimal("0.0000")
+        assert _d(orders["realized_pnl"]) == _d(summary["realized_pnl"]) == _d(orders["avg_pnl"]) < 0
+        assert sum(bucket["count"] for bucket in overview["distributions"]["return_buckets"]) == 2
+        (month,) = overview["distributions"]["monthly_pnl"]
+        assert month["sell_count"] == 2
+        assert _d(month["realized_pnl"]) == _d(summary["realized_pnl"])
+        trades = s.call("GET", "overview/closed-trades")["items"]
+        assert [trade["order_id"] for trade in trades] == [sell_id, sell_id]
+        assert sum(_d(trade["cost"]) for trade in trades) == Decimal("30007.80")
 
 
 def test_overview_range_environment_filters_and_missing_quotes_honest_unknown(tmp_path: Path) -> None:

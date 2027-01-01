@@ -381,6 +381,10 @@ class LotConsumption:
     remaining_shares: int
     remaining_amount: Decimal
     remaining_fee: Decimal
+    source_fill_id: str | None
+    buy_date: date
+    shares_removed: int
+    cost_removed: Decimal
 
 
 @dataclass(frozen=True)
@@ -1486,7 +1490,72 @@ class BacktestMatchingConfig:
             )
 
 
-class OverviewPerformanceSummary(Form):
+class TradeStats(Form):
+    """
+    逐笔卖出成交或按卖出原单合并后的平仓绩效。持平样本计入胜率分母并中断连续盈亏。
+    """
+
+    count: int = Field(description="平仓样本数")
+    win_count: int = Field(description="净收益大于零的样本数")
+    loss_count: int = Field(description="净收益小于零的样本数")
+    flat_count: int = Field(default=0, description="净收益等于零的样本数")
+    win_rate: Decimal | None = Field(default=None, description="盈利样本占全部样本的比例；无样本时为空")
+    realized_pnl: Decimal = Field(description="扣除买卖费用的已实现净收益合计（元）")
+    avg_pnl: Decimal | None = Field(default=None, description="样本平均净收益（元）；无样本时为空")
+    avg_return: Decimal | None = Field(default=None, description="平均收益率比例；剔除成本非正的样本")
+    profit_loss_ratio: Decimal | None = Field(
+        default=None, description="平均盈利额除以平均亏损额绝对值；缺少盈利或亏损样本时为空"
+    )
+    profit_factor: Decimal | None = Field(default=None, description="盈利额合计除以亏损额合计绝对值；无亏损样本时为空")
+    avg_win: Decimal | None = Field(default=None, description="盈利样本平均净收益（元）")
+    avg_loss: Decimal | None = Field(default=None, description="亏损样本平均净收益（元，负数）")
+    avg_win_return: Decimal | None = Field(default=None, description="盈利样本中可计算的平均收益率比例")
+    avg_loss_return: Decimal | None = Field(default=None, description="亏损样本中可计算的平均收益率比例")
+    best_pnl: Decimal | None = Field(default=None, description="最大样本净收益（元）；无样本时为空")
+    worst_pnl: Decimal | None = Field(default=None, description="最小样本净收益（元）；无样本时为空")
+    max_win_streak: int = Field(description="最大连续盈利样本数")
+    max_loss_streak: int = Field(description="最大连续亏损样本数")
+    current_streak: int = Field(default=0, description="当前连续盈亏数，正数为连盈，负数为连亏，持平或无样本为零")
+
+
+class FeeStats(Form):
+    """
+    统计范围内买卖成交的费用与费用效率，最低佣金按有成交的原单判断。
+    """
+
+    total_fees: Decimal = Field(description="累计交易费用（元）")
+    total_turnover: Decimal = Field(default=_ZERO, description="买卖总成交金额（元）")
+    fee_drag_ratio: Decimal | None = Field(
+        default=None, description="累计费用除以逐笔盈利平仓净收益合计；无盈利平仓时为空"
+    )
+    fee_turnover_bps: Decimal | None = Field(
+        default=None, description="累计费用占总成交额的基点数（bps）；零成交额时为空"
+    )
+    min_commission_ratio: Decimal | None = Field(
+        default=None, description="按原单累计成交额计算的佣金低于最低佣金的原单占有成交原单的比例；无成交时为空"
+    )
+
+
+class ExecutionStats(Form):
+    """
+    按已提交原单统计数量成交率和原单成交率，部分成交也计入有成交原单数。
+    """
+
+    submitted_order_count: int = Field(description="已提交形成原单总数")
+    any_filled_order_count: int = Field(default=0, description="已有部分或全部成交的原单数，含仍在途的原单")
+    fully_filled_count: int = Field(default=0, description="累计成交数量达到委托数量的原单数")
+    partial_count: int = Field(default=0, description="已有成交且累计成交数量小于委托数量的原单数，含在途和已撤余量")
+    unfilled_count: int = Field(default=0, description="累计成交数量为零的原单数")
+    mean_completion_rate: Decimal | None = Field(
+        default=None, description="各原单成交数量占其委托数量比例的等权平均值；无有效委托数量时为空"
+    )
+    fill_rate: Decimal | None = Field(
+        default=None, description="累计成交数量占已提交原单总委托数量的比例；无委托数量时为空"
+    )
+    order_fill_rate: Decimal | None = Field(default=None, description="有成交原单占已提交原单的比例；无原单时为空")
+
+
+class OverviewPerformanceSummary(FeeStats):
     """
     总览交易数据分析核心绩效汇总；涵盖综合收益、今日盈亏、资金仓位结构、胜率、赔率与盈亏比、回撤、连胜连亏与费用效率。
     全部比例类字段统一采用 0..1 比例口径（如 0.15 表示 15%）。
@@ -1527,8 +1596,7 @@ class OverviewPerformanceSummary(Form):
     total_return: Decimal | None = Field(
         default=None, description="累计收益率比例（0..1 口径，仅在筛选范围具备明确周期本金基准时计算）"
     )
-    total_fees: Decimal = Field(description="选定范围内累计交易费用（元）")
-    total_turnover: Decimal = Field(default=_ZERO, description="选定范围内买卖总成交金额（元）")
+    order_stats: TradeStats = Field(description="同一卖出原单的成交合并后，按最后一笔成交顺序统计的平仓绩效")
     buy_count: int = Field(description="选定范围内历史买入笔数")
     sell_count: int = Field(description="选定范围内卖出平仓笔数")
     trade_count: int = Field(description="选定范围内交易总笔数（买入加卖出）")
@@ -1573,15 +1641,6 @@ class OverviewPerformanceSummary(Form):
     avg_holding_days: Decimal | None = Field(default=None, description="已平仓平均持有自然日天数；无可用记录时为空")
     avg_holding_trading_days: Decimal | None = Field(
         default=None, description="已平仓平均持有交易日数（按 XSHG 交易日历）；无可用记录时为空"
-    )
-    fee_drag_ratio: Decimal | None = Field(
-        default=None, description="费用侵蚀率比例（累计费用除以毛盈利额，0..1 口径）；无正向毛盈利时为空"
-    )
-    fee_turnover_bps: Decimal | None = Field(
-        default=None, description="综合成交摩擦费率（累计费用除以总成交额的万分比 bps）；零成交额时为空"
-    )
-    min_commission_ratio: Decimal | None = Field(
-        default=None, description="触及最低佣金门槛的成交笔数占比比例（0..1）；无成交时为空"
     )
     open_holding_count: int = Field(description="当前活跃持仓只数（按单元与证券去重）")
     open_cost: Decimal = Field(description="当前活跃持仓含费总成本（元）")
@@ -1684,7 +1743,7 @@ class OverviewConfirmationStat(Form):
     realized_pnl: Decimal = Field(description="归属已实现净收益（元）")
 
 
-class OverviewExecutionFunnel(Form):
+class OverviewExecutionFunnel(ExecutionStats):
     """
     信号意图到固定计划、原单提交与最终成交的执行转化漏斗及滑点质量统计。
     """
@@ -1697,12 +1756,10 @@ class OverviewExecutionFunnel(Form):
     cancelled_plan_count: int = Field(description="人工取消计划数")
     replaced_plan_count: int = Field(description="被同来源新目标替换的旧计划数")
     other_invalid_plan_count: int = Field(description="其他原因失效计划数")
-    submitted_order_count: int = Field(description="已提交形成原单总数")
-    filled_order_count: int = Field(description="全部成交原单数")
+    filled_order_count: int = Field(description="终结状态为全部成交的原单数")
     partial_cancelled_order_count: int = Field(description="部分成交且余量已撤原单数")
     rejected_order_count: int = Field(description="废单、拒单或确认未发原单数")
     open_order_count: int = Field(description="仍在途或尚未核清原单数")
-    fill_rate: Decimal | None = Field(default=None, description="已提交原单总股数成交率比例（0..1）")
     avg_slippage_bps: Decimal | None = Field(
         default=None, description="平均成交滑点（bps，正数表示不利滑点，负数表示优于限价改善）"
     )
@@ -2113,11 +2170,13 @@ __all__ = [
     "DryRunPreviewSkip",
     "Execution",
     "ExecutionFunnelRaw",
+    "ExecutionStats",
     "ExternalAllocation",
     "ExternalFill",
     "ExternalOrderRef",
     "ExternalTrade",
     "FeeRule",
+    "FeeStats",
     "Fill",
     "FillRecord",
     "Form",
@@ -2197,6 +2256,7 @@ __all__ = [
     "TradeRule",
     "TradeSizing",
     "TradeSizingMode",
+    "TradeStats",
     "TradeUnitScope",
     "TradingEnvironment",
     "TradingTerminal",

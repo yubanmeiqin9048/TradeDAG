@@ -102,4 +102,19 @@ describe("PnlChart", () => {
     fireEvent.click(hit!);
     expect(onSelect).toHaveBeenCalledWith("2026-12-21");
   });
+
+  it("移出图表返回已选交易日，单点数据在绘图区居中并可整段命中", () => {
+    const { container, rerender } = render(
+      <PnlChart data={SAMPLE_CURVE} mode="daily" selectedDate="2026-12-18" />,
+    );
+    fireEvent.mouseEnter(container.querySelector('rect[data-hit-date="2026-12-21"]')!);
+    expect(screen.getByText("2026-12-21")).toBeInTheDocument();
+    fireEvent.mouseLeave(screen.getByRole("img"));
+    expect(screen.getByText("2026-12-18")).toBeInTheDocument();
+
+    rerender(<PnlChart data={SAMPLE_CURVE.slice(-1)} mode="drawdown" selectedDate="2026-12-18" />);
+    expect(screen.getByText("2026-12-22")).toBeInTheDocument();
+    expect(screen.getByText("12-22")).toHaveAttribute("x", "361");
+    expect(container.querySelector("rect[data-hit-date]")).toHaveAttribute("width", "606");
+  });
 });

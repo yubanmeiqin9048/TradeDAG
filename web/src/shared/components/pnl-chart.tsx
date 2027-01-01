@@ -1,7 +1,8 @@
 import { BarChart3 } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo } from "react";
 
 import type { OverviewDailyPnl } from "@/shared/api/resources";
+import { type ChartDateSelection, useChartDateAxis } from "@/shared/components/chart-date-axis";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/shared/lib/decimal";
 import { maxDrawdownPercent, signedRatioPercent, yuan } from "@/shared/lib/format";
@@ -17,10 +18,6 @@ const PAD_T = 14;
 const PAD_B = 24;
 const PLOT_W = VIEW_W - PAD_L - PAD_R;
 const PLOT_H = VIEW_H - PAD_T - PAD_B;
-
-function shortDate(iso: string): string {
-  return iso.length >= 10 ? iso.slice(5) : iso;
-}
 
 function compactAxisYuan(value: number): string {
   if (Math.abs(value) >= 10000) {
@@ -49,11 +46,17 @@ export function PnlChart({
 }: {
   data: readonly OverviewDailyPnl[];
   mode: PnlChartMode;
-  selectedDate?: string | null;
-  onSelectDate?: (tradingDate: string) => void;
-}) {
+} & ChartDateSelection) {
   const gradId = useId();
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const { activeIdx, axis, xOf, step, onMouseLeave } = useChartDateAxis({
+    data,
+    left: PAD_L,
+    width: PLOT_W,
+    height: VIEW_H,
+    bars: mode === "daily",
+    selectedDate,
+    onSelectDate,
+  });
 
   const points = useMemo(
     () =>
@@ -89,8 +92,6 @@ export function PnlChart({
 
   const yOf = (val: number) => PAD_T + ((yMax - val) / ySpan) * PLOT_H;
   const zeroY = yOf(0);
-  const xOf = (idx: number) =>
-    points.length === 1 ? PAD_L + PLOT_W / 2 : PAD_L + (idx / (points.length - 1)) * PLOT_W;
 
   const lastCum = points[points.length - 1]!.cum;
   const lineColor =
@@ -112,29 +113,8 @@ export function PnlChart({
   const yTicks = [yMax, 0, yMin].filter(
     (val, idx, arr) => arr.findIndex((x) => Math.abs(x - val) < ySpan * 0.12) === idx,
   );
-  const xLabelIndices =
-    points.length <= 5 ? points.map((_, i) => i) : [0, Math.floor((points.length - 1) / 2), points.length - 1];
-
-  const selectedIdx = selectedDate ? points.findIndex((p) => p.raw.trading_date === selectedDate) : -1;
-  const activeIdx =
-    hoveredIdx !== null && hoveredIdx < points.length
-      ? hoveredIdx
-      : selectedIdx >= 0
-        ? selectedIdx
-        : points.length - 1;
-  const active = points[activeIdx]!.raw;
-
-  const barStep = PLOT_W / Math.max(points.length, 1);
-  const barWidth = Math.max(4, Math.min(28, barStep * 0.56));
-  const hitBounds = (idx: number): { x: number; width: number } => {
-    if (points.length === 1) return { x: PAD_L, width: PLOT_W };
-    if (mode === "daily") {
-      return { x: PAD_L + barStep * idx, width: barStep };
-    }
-    const left = idx === 0 ? PAD_L : (xOf(idx - 1) + xOf(idx)) / 2;
-    const right = idx === points.length - 1 ? PAD_L + PLOT_W : (xOf(idx) + xOf(idx + 1)) / 2;
-    return { x: left, width: Math.max(1, right - left) };
-  };
+  const active = data[activeIdx];
+  const barWidth = Math.min(28, step * 0.56);
 
   const ariaLabel =
     mode === "cumulative" ? "累计已实现收益曲线" : mode === "daily" ? "每日已实现盈亏柱状图" : "累计收益水下回撤曲线";
@@ -186,7 +166,7 @@ export function PnlChart({
           aria-label={ariaLabel}
           viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
           className="h-[168px] w-full select-none overflow-visible"
-          onMouseLeave={() => setHoveredIdx(null)}
+          onMouseLeave={onMouseLeave}
         >
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
@@ -264,7 +244,6 @@ export function PnlChart({
               </>
             ) : (
               points.map((p, idx) => {
-                const cx = points.length === 1 ? PAD_L + PLOT_W / 2 : PAD_L + barStep * idx + barStep / 2;
                 const y = yOf(p.day);
                 const barH = Math.max(Math.abs(y - zeroY), p.day === 0 ? 1.5 : 2.5);
                 const barY = p.day >= 0 ? Math.min(y, zeroY - barH) : zeroY;
@@ -273,7 +252,7 @@ export function PnlChart({
                 return (
                   <rect
                     key={p.raw.trading_date}
-                    x={cx - barWidth / 2}
+                    x={xOf(idx) - barWidth / 2}
                     y={barY}
                     width={barWidth}
                     height={barH}
@@ -284,57 +263,8 @@ export function PnlChart({
                 );
               })
             )}
-
-            {xLabelIndices.map((idx) => {
-              const p = points[idx]!;
-              const cx =
-                mode === "daily"
-                  ? points.length === 1
-                    ? PAD_L + PLOT_W / 2
-                    : PAD_L + barStep * idx + barStep / 2
-                  : xOf(idx);
-              return (
-                <text
-                  key={`x-${p.raw.trading_date}`}
-                  x={cx}
-                  y={VIEW_H - 6}
-                  textAnchor={
-                    idx === 0 && points.length > 1
-                      ? "start"
-                      : idx === points.length - 1 && points.length > 1
-                        ? "end"
-                        : "middle"
-                  }
-                  fill="var(--faint)"
-                  fontSize="10"
-                  fontFamily="var(--font-mono)"
-                >
-                  {shortDate(p.raw.trading_date)}
-                </text>
-              );
-            })}
           </g>
-
-          {points.map((p, idx) => {
-            const { x, width } = hitBounds(idx);
-            return (
-              <rect
-                key={`hit-${p.raw.trading_date}`}
-                data-hit-date={p.raw.trading_date}
-                x={x}
-                y={0}
-                width={width}
-                height={VIEW_H}
-                fill="transparent"
-                className="cursor-pointer"
-                onMouseEnter={() => setHoveredIdx(idx)}
-                onClick={() => {
-                  setHoveredIdx(idx);
-                  onSelectDate?.(p.raw.trading_date);
-                }}
-              />
-            );
-          })}
+          {axis}
         </svg>
       </div>
     </div>

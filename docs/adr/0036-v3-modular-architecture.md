@@ -34,7 +34,7 @@ TradeDAG v3 以零历史包袱方式一次性重塑前后端与插件 SDK 边界
 
 - 每个需要持久化的业务域（`formula`、`market`、`sources`、`watchlist`、`trading/{ledger,execution,account}`、`workflow`、`backtest`）拥有私有 `_sql.py` 并导出显式 `SchemaComponent`（表、索引、资源版本触发器与变更主题触发器），由 `tradedag.runtime.schemas` 统一汇聚登记，初始化与格式校验共用同一声明。
 - 继续严格保留 [ADR-0004](0004-atomic-trading-state.md) 的显式受限短事务语义（`ReadTx`/`WriteTx`）、触发器推进资源版本与提交后发布变更主题的机制。
-- `tradedag.platform.db.StorageCluster` 统一管理同一数据目录下三座独立物理 SQLite 数据库与本机配置的生命周期及逆序关闭：主业务库 `workbench.sqlite3`（与 `workbench.json` 以 `store_id` 配对）、历史行情缓存库 `market_history_cache.sqlite3`、历史回测库 `backtest.sqlite3`。
+- `tradedag.platform.db.StorageCluster` 统一管理同一数据目录下三座独立物理 SQLite 数据库与本机配置的生命周期及逆序关闭：主业务库 `workbench.sqlite3`（与 `workbench.json` 以 `store_id` 配对）、历史行情缓存库 `market_history_cache.sqlite3`、历史回测库 `backtest-v5.sqlite3`。
 
 ## 4. 统一交易域（`tradedag.trading`）
 

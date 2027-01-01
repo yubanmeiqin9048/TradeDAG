@@ -9,7 +9,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 from uuid import uuid4
 
@@ -33,15 +33,19 @@ from tradedag_sdk.types import (
     price_tick,
 )
 
+from tradedag.backtest.analysis import cash_flows, trading_analysis
 from tradedag.backtest.clock import CLOSE_AUCTION_TIME, OPEN_AUCTION_TIME, PRE_OPEN_SETTLEMENT_TIME
+from tradedag.backtest.comparison import compare_fills
 from tradedag.backtest.models import (
     BacktestAlignedComparisonPoint,
     BacktestAssumptionsSummary,
+    BacktestCommonPeriod,
     BacktestComparisonResponse,
     BacktestConfigDiffRow,
     BacktestDailySnapshot,
     BacktestDividendRecord,
     BacktestEquityPoint,
+    BacktestFillRecord,
     BacktestHoldingSummary,
     BacktestMetricComparisonRow,
     BacktestMetrics,
@@ -55,11 +59,13 @@ from tradedag.backtest.models import (
     UnsettledHoldingStatus,
     UnsettledHoldingWarning,
 )
+from tradedag.backtest.risk import compute_drawdown_episodes, compute_risk
+from tradedag.kernel.calendar import closed_session_cutoff
 from tradedag.kernel.types import REFERENCE_INDICES, deadline_after
 from tradedag.market.historical_cache import HistoricalMarketCache
 from tradedag.market.point_in_time import PointInTimeMarketData
 from tradedag.trading.ledger.state import LedgerState
-from tradedag.trading.models import FeeRule, FillRecord, Lot, Plan, Position
+from tradedag.trading.models import FeeRule, Lot, Plan, Position
 
 _CENT = Decimal("0.01")
 _COST_QUANT = Decimal("0.0001")
@@ -138,13 +144,13 @@ def load_benchmark_nav_series(
     benchmark: Security,
     trading_days: Sequence[date],
     now: datetime,
-) -> tuple[dict[date, Decimal], bool]:
+) -> tuple[dict[date, Decimal], bool, tuple[date, ...]]:
     """
     通过本地历史行情缓存读取对比基准日线序列，并以回测首日有效昨收（缺失时取首日开盘价或收盘价）归一为 `1.0`。
     若末个交易日为当前自然日且真实时刻尚未达 `15:00` 收盘，当日基准点位仅按 `<= now` 已完成分时/竞价合成，不偷看当日收盘日线。
     """
     if market_cache is None or not trading_days:
-        return {}, False
+        return {}, False, ()
 
     first_day = trading_days[0]
     last_day = trading_days[-1]
@@ -162,7 +168,7 @@ def load_benchmark_nav_series(
             raw_bars = tuple(b for b in daily.bars if b.trading_date <= daily_end)
         except Rejected:
             if not intraday_live_last_day:
-                return {}, False
+                return {}, False, ()
 
     valid_bars = sorted((b for b in raw_bars if b.close > Decimal(0)), key=lambda b: b.trading_date)
     intraday_live_mark: Decimal | None = None
@@ -191,7 +197,7 @@ def load_benchmark_nav_series(
 
     in_range_bars = [b for b in valid_bars if first_day <= b.trading_date <= daily_end]
     if not in_range_bars and intraday_live_mark is None:
-        return {}, False
+        return {}, False, ()
 
     prior_bars = [b for b in valid_bars if b.trading_date < first_day]
     base_price: Decimal | None = prior_bars[-1].close if prior_bars else None
@@ -205,219 +211,26 @@ def load_benchmark_nav_series(
             base_price = intraday_live_mark
 
     if base_price is None or base_price <= Decimal(0):
-        return {}, False
+        return {}, False, ()
 
     bars_by_day = {b.trading_date: b for b in in_range_bars}
     nav_by_day: dict[date, Decimal] = {}
+    carried_days: list[date] = []
     carried_close = base_price
     for day in trading_days:
         if intraday_live_last_day and day == last_day:
             if intraday_live_mark is not None and intraday_live_mark > Decimal(0):
                 carried_close = intraday_live_mark
+            else:
+                carried_days.append(day)
         else:
             bar = bars_by_day.get(day)
             if bar is not None and bar.close > Decimal(0):
                 carried_close = bar.close
+            else:
+                carried_days.append(day)
         nav_by_day[day] = (carried_close / base_price).quantize(_NAV_QUANT, rounding=ROUND_HALF_UP)
-    return nav_by_day, True
-
-
-@dataclass
-class _FifoLotSlice:
-    seq: int
-    bought_date: date
-    remaining_shares: int
-    remaining_amount: Decimal
-    remaining_fee: Decimal
-
-
-def _proportional_part(total: Decimal, take: int, shares: int, remaining: int) -> Decimal:
-    if remaining == 0:
-        return total
-    return (total * Decimal(take) / Decimal(shares)).quantize(_CENT, rounding=ROUND_HALF_UP)
-
-
-def _compute_fifo_closed_pnls(
-    fills: Sequence[FillRecord],
-    dividends: Sequence[BacktestDividendRecord],
-) -> list[Decimal]:
-    if not fills:
-        return []
-    fills_by_day: dict[date, list[FillRecord]] = defaultdict(list)
-    for fill in fills:
-        fills_by_day[fill.trading_date].append(fill)
-
-    divs_by_day: dict[date, list[BacktestDividendRecord]] = defaultdict(list)
-    for div in dividends:
-        if div.bonus_shares_per_10 > Decimal(0):
-            divs_by_day[div.ex_date].append(div)
-
-    all_days = sorted(set(fills_by_day) | set(divs_by_day))
-    open_lots: dict[tuple[str, str, str], list[_FifoLotSlice]] = defaultdict(list)
-    closed_pnls: list[Decimal] = []
-    lot_seq = 0
-
-    for day in all_days:
-        for div in divs_by_day.get(day, ()):
-            key = (div.unit_id, div.security.market, div.security.code)
-            overnight = [lot for lot in open_lots.get(key, ()) if lot.remaining_shares > 0 and lot.bought_date < day]
-            if not overnight:
-                continue
-            overnight.sort(key=lambda item: (item.bought_date, item.seq))
-            base_shares = sum(item.remaining_shares for item in overnight)
-            if base_shares <= 0:
-                continue
-            ratio = div.bonus_shares_per_10 / _TEN
-            total_added = int((Decimal(base_shares) * ratio).to_integral_value(rounding=ROUND_FLOOR))
-            if total_added > 0:
-                adds = [
-                    int((Decimal(item.remaining_shares) * ratio).to_integral_value(rounding=ROUND_FLOOR))
-                    for item in overnight
-                ]
-                adds[0] += total_added - sum(adds)
-                for item, add_qty in zip(overnight, adds, strict=True):
-                    item.remaining_shares += add_qty
-
-        for fill in fills_by_day.get(day, ()):
-            key = (fill.position.unit_id, fill.position.security.market, fill.position.security.code)
-            if fill.side == "buy":
-                lot_seq += 1
-                open_lots[key].append(
-                    _FifoLotSlice(
-                        seq=lot_seq,
-                        bought_date=fill.trading_date,
-                        remaining_shares=fill.shares,
-                        remaining_amount=fill.amount,
-                        remaining_fee=fill.fee,
-                    )
-                )
-                continue
-
-            candidates = [lot for lot in open_lots.get(key, ()) if lot.remaining_shares > 0]
-            candidates.sort(key=lambda item: (item.bought_date, item.seq))
-            needed = fill.shares
-            cost_taken = Decimal(0)
-            for lot in candidates:
-                if needed <= 0:
-                    break
-                take = min(needed, lot.remaining_shares)
-                left = lot.remaining_shares - take
-                amt_part = _proportional_part(lot.remaining_amount, take, lot.remaining_shares, left)
-                fee_part = _proportional_part(lot.remaining_fee, take, lot.remaining_shares, left)
-                lot.remaining_shares = left
-                lot.remaining_amount -= amt_part
-                lot.remaining_fee -= fee_part
-                cost_taken += amt_part + fee_part
-                needed -= take
-            open_lots[key] = [lot for lot in candidates if lot.remaining_shares > 0]
-            net_proceeds = fill.amount - fill.fee
-            closed_pnls.append((net_proceeds - cost_taken).quantize(_CENT, rounding=ROUND_HALF_UP))
-
-    return closed_pnls
-
-
-def _split_order_fees(
-    orders: Sequence[BacktestOrderRecord],
-    fee_rules_by_unit: Mapping[str, FeeRule],
-) -> tuple[Decimal, Decimal, Decimal, Decimal]:
-    total_commission = Decimal("0.00")
-    total_stamp_tax = Decimal("0.00")
-    total_transfer = Decimal("0.00")
-
-    for rec in orders:
-        filled_amt = rec.order.filled_amount
-        if filled_amt <= Decimal(0):
-            continue
-        rule = fee_rules_by_unit.get(rec.unit_id)
-        if rule is None:
-            total_commission += rec.order.calculated_fee.quantize(_CENT, rounding=ROUND_HALF_UP)
-            continue
-        if is_etf_security(rec.security):
-            comm = max(rule.etf_minimum_commission, filled_amt * rule.etf_commission_rate).quantize(
-                _CENT, rounding=ROUND_HALF_UP
-            )
-            total_commission += comm
-        else:
-            comm = max(rule.minimum_commission, filled_amt * rule.commission_rate).quantize(
-                _CENT, rounding=ROUND_HALF_UP
-            )
-            transfer = (filled_amt * rule.transfer_fee_rate).quantize(_CENT, rounding=ROUND_HALF_UP)
-            stamp = (
-                (filled_amt * rule.stamp_tax_rate).quantize(_CENT, rounding=ROUND_HALF_UP)
-                if rec.side == "sell"
-                else Decimal("0.00")
-            )
-            total_commission += comm
-            total_transfer += transfer
-            total_stamp_tax += stamp
-
-    total_fees = (total_commission + total_stamp_tax + total_transfer).quantize(_CENT, rounding=ROUND_HALF_UP)
-    return total_fees, total_commission, total_stamp_tax, total_transfer
-
-
-def _compute_drawdown_episodes(
-    daily_snapshots: Sequence[BacktestDailySnapshot],
-    initial_capital: Decimal,
-) -> tuple[list[Decimal], Decimal, date | None, date | None, date | None]:
-    if not daily_snapshots or initial_capital <= Decimal(0):
-        return [Decimal(0) for _ in daily_snapshots], Decimal(0), None, None, None
-
-    point_drawdowns: list[Decimal] = []
-    cur_peak_nav = Decimal(1)
-    cur_peak_date = daily_snapshots[0].trading_date
-    in_drawdown = False
-    ep_peak_nav = Decimal(1)
-    ep_peak_date = cur_peak_date
-    ep_trough_date = cur_peak_date
-    ep_max_dd = Decimal(0)
-    episodes: list[tuple[Decimal, date, date, date | None]] = []
-
-    running_peak_nav = Decimal(1)
-    for snap in daily_snapshots:
-        raw_nav = snap.total_equity / initial_capital
-        running_peak_nav = max(running_peak_nav, raw_nav)
-        dd_neg = raw_nav / running_peak_nav - Decimal(1) if running_peak_nav > Decimal(0) else Decimal(0)
-        dd_neg = min(dd_neg, Decimal(0))
-        point_drawdowns.append(dd_neg.quantize(_RATIO_QUANT, rounding=ROUND_HALF_UP))
-
-        if not in_drawdown:
-            if raw_nav >= cur_peak_nav:
-                cur_peak_nav = raw_nav
-                cur_peak_date = snap.trading_date
-            else:
-                in_drawdown = True
-                ep_peak_nav = cur_peak_nav
-                ep_peak_date = cur_peak_date
-                ep_trough_date = snap.trading_date
-                ep_max_dd = Decimal(1) - raw_nav / ep_peak_nav
-        else:
-            if raw_nav >= ep_peak_nav:
-                episodes.append((ep_max_dd, ep_peak_date, ep_trough_date, snap.trading_date))
-                in_drawdown = False
-                cur_peak_nav = raw_nav
-                cur_peak_date = snap.trading_date
-            else:
-                dd_pos = Decimal(1) - raw_nav / ep_peak_nav
-                if dd_pos > ep_max_dd:
-                    ep_max_dd = dd_pos
-                    ep_trough_date = snap.trading_date
-
-    if in_drawdown:
-        episodes.append((ep_max_dd, ep_peak_date, ep_trough_date, None))
-
-    if not episodes:
-        return point_drawdowns, Decimal(0), None, None, None
-
-    best_dd = Decimal(0)
-    best_ep: tuple[Decimal, date, date, date | None] | None = None
-    for ep in episodes:
-        if ep[0] > best_dd:
-            best_dd = ep[0]
-            best_ep = ep
-
-    if best_ep is None or best_dd <= Decimal(0):
-        return point_drawdowns, Decimal(0), None, None, None
-    return point_drawdowns, best_dd, best_ep[1], best_ep[2], best_ep[3]
+    return nav_by_day, True, tuple(carried_days)
 
 
 def compute_scope_performance(
@@ -426,12 +239,14 @@ def compute_scope_performance(
     name: str,
     initial_capital: Decimal,
     daily_snapshots: Sequence[BacktestDailySnapshot],
+    complete_through: date,
     benchmark_nav_by_day: Mapping[date, Decimal],
     benchmark_available: bool,
     orders: Sequence[BacktestOrderRecord],
-    fills: Sequence[FillRecord],
+    fills: Sequence[BacktestFillRecord],
     dividends: Sequence[BacktestDividendRecord],
     fee_rules_by_unit: Mapping[str, FeeRule],
+    opening_cash: Decimal | None = None,
     unit_config: BacktestUnitConfig | None = None,
     holdings: Sequence[BacktestHoldingSummary] = (),
     unsettled_holdings: Sequence[UnsettledHoldingWarning] = (),
@@ -440,10 +255,11 @@ def compute_scope_performance(
     统一核算组合汇总（`scope_id = "portfolio"`）或单个回测单元的日度净值、基准曲线、水下回撤与全套绩效指标。
     """
     n_days = len(daily_snapshots)
-    point_drawdowns, raw_max_dd, dd_peak_date, dd_trough_date, dd_recovery_date = _compute_drawdown_episodes(
-        daily_snapshots, initial_capital
-    )
+    point_drawdowns, raw_max_dd, drawdowns = compute_drawdown_episodes(daily_snapshots, initial_capital)
+    deepest = drawdowns[0] if drawdowns else None
 
+    prior_cash = opening_cash if opening_cash is not None else initial_capital
+    cash_by_day = cash_flows(daily_snapshots, fills, dividends, prior_cash)
     curve: list[BacktestEquityPoint] = []
     daily_returns: list[float] = []
     prev_eq = initial_capital
@@ -469,6 +285,8 @@ def compute_scope_performance(
                 nav=raw_nav,
                 benchmark_nav=bench_nav,
                 drawdown=dd_ratio,
+                cash_flow=cash_by_day[snap.trading_date],
+                exposure=snap.exposure,
                 daily_pnl=snap.daily_pnl,
                 daily_return=snap.daily_return,
                 holding_count=snap.holding_count,
@@ -543,23 +361,8 @@ def compute_scope_performance(
         else None
     )
 
-    closed_pnls = _compute_fifo_closed_pnls(fills, dividends)
-    closed_cnt = len(closed_pnls)
-    win_cnt = sum(1 for p in closed_pnls if p > Decimal(0))
-    loss_cnt = sum(1 for p in closed_pnls if p < Decimal(0))
-    trade_win_rate = (
-        (Decimal(win_cnt) / Decimal(closed_cnt)).quantize(_RATIO_QUANT, rounding=ROUND_HALF_UP)
-        if closed_cnt > 0
-        else None
-    )
-    profit_loss_ratio: Decimal | None = None
-    if win_cnt > 0 and loss_cnt > 0:
-        avg_win = sum((p for p in closed_pnls if p > Decimal(0)), Decimal(0)) / Decimal(win_cnt)
-        avg_loss_abs = abs(sum((p for p in closed_pnls if p < Decimal(0)), Decimal(0))) / Decimal(loss_cnt)
-        if avg_loss_abs > Decimal(0):
-            profit_loss_ratio = (avg_win / avg_loss_abs).quantize(_SCORE_QUANT, rounding=ROUND_HALF_UP)
-
-    total_turnover = sum((f.amount for f in fills), Decimal(0))
+    analysis = trading_analysis(daily_snapshots, orders, fills, fee_rules_by_unit, unsettled_holdings)
+    total_turnover = analysis.fees.total_turnover
     annualized_turnover = Decimal(0)
     if n_days >= 1 and equity_sum > Decimal(0):
         avg_equity = equity_sum / Decimal(n_days)
@@ -568,7 +371,6 @@ def compute_scope_performance(
                 ((total_turnover / Decimal(2)) / avg_equity) * (Decimal(_TRADING_DAYS_PER_YEAR) / Decimal(n_days))
             ).quantize(_RATIO_QUANT, rounding=ROUND_HALF_UP)
 
-    total_fees, commission_fees, stamp_tax_fees, transfer_fees = _split_order_fees(orders, fee_rules_by_unit)
     total_cash_div = sum((d.cash_payout for d in dividends), Decimal("0.00")).quantize(_CENT, rounding=ROUND_HALF_UP)
     cancelled_cnt = sum(1 for rec in orders if rec.order.termination == "remainder_cancelled")
 
@@ -578,27 +380,35 @@ def compute_scope_performance(
         benchmark_total_return=benchmark_total_return,
         excess_return=excess_return,
         max_drawdown=max_drawdown,
-        max_drawdown_peak_date=dd_peak_date,
-        max_drawdown_trough_date=dd_trough_date,
-        max_drawdown_recovery_date=dd_recovery_date,
+        max_drawdown_peak_date=deepest.peak_date if deepest else None,
+        max_drawdown_trough_date=deepest.trough_date if deepest else None,
+        max_drawdown_recovery_date=deepest.recovery_date if deepest else None,
         sharpe_ratio=sharpe_ratio,
         calmar_ratio=calmar_ratio,
         daily_win_rate=daily_win_rate,
         active_trading_days=active_days,
         positive_trading_days=positive_days,
-        trade_win_rate=trade_win_rate,
-        profit_loss_ratio=profit_loss_ratio,
-        closed_trade_count=closed_cnt,
-        win_trade_count=win_cnt,
-        loss_trade_count=loss_cnt,
+        trade_win_rate=analysis.orders.win_rate,
+        profit_loss_ratio=analysis.orders.profit_loss_ratio,
+        closed_trade_count=analysis.orders.count,
+        win_trade_count=analysis.orders.win_count,
+        loss_trade_count=analysis.orders.loss_count,
         annualized_turnover=annualized_turnover,
-        total_fees=total_fees,
-        commission_fees=commission_fees,
-        stamp_tax_fees=stamp_tax_fees,
-        transfer_fees=transfer_fees,
+        total_fees=analysis.fees.total_fees,
+        commission_fees=sum((r.commission for r in analysis.asset_fees), Decimal(0)),
+        stamp_tax_fees=sum((r.stamp_tax for r in analysis.asset_fees), Decimal(0)),
+        transfer_fees=sum((r.transfer for r in analysis.asset_fees), Decimal(0)),
         total_cash_dividend=total_cash_div,
     )
 
+    risk = compute_risk(
+        curve=curve,
+        complete_through=complete_through,
+        initial_capital=initial_capital,
+        daily_returns=daily_returns,
+        drawdowns=drawdowns,
+        trading_days_per_year=_TRADING_DAYS_PER_YEAR,
+    )
     return BacktestScopePerformance(
         scope_id=scope_id,
         name=name,
@@ -613,6 +423,8 @@ def compute_scope_performance(
         cancelled_order_count=cancelled_cnt,
         dividend_count=len(dividends),
         metrics=metrics,
+        analysis=analysis,
+        risk=risk,
         equity_curve=tuple(curve),
         holdings=tuple(holdings),
         unsettled_holdings=tuple(unsettled_holdings),
@@ -703,8 +515,8 @@ _COMPARISON_METRIC_FIELDS: tuple[tuple[str, str], ...] = (
     ("sharpe_ratio", "夏普比率"),
     ("calmar_ratio", "卡玛比率"),
     ("daily_win_rate", "日胜率"),
-    ("trade_win_rate", "交易胜率（FIFO）"),
-    ("profit_loss_ratio", "盈亏比（FIFO）"),
+    ("trade_win_rate", "卖出原单胜率"),
+    ("profit_loss_ratio", "卖出原单盈亏比"),
     ("annualized_turnover", "年化换手率"),
     ("total_fees", "累计总费用"),
     ("commission_fees", "累计佣金"),
@@ -713,11 +525,153 @@ _COMPARISON_METRIC_FIELDS: tuple[tuple[str, str], ...] = (
 )
 
 
+type _ComparisonLedger = tuple[
+    Sequence[BacktestDailySnapshot],
+    Sequence[BacktestOrderRecord],
+    Sequence[BacktestFillRecord],
+    Sequence[BacktestDividendRecord],
+]
+
+
+def _comparison_rows(
+    performances: Mapping[str, BacktestScopePerformance],
+    *,
+    opening_label: str,
+) -> tuple[BacktestMetricComparisonRow, ...]:
+    return (
+        BacktestMetricComparisonRow(
+            key="initial_capital",
+            label=opening_label,
+            values={rid: perf.initial_capital for rid, perf in performances.items()},
+        ),
+        BacktestMetricComparisonRow(
+            key="ending_equity",
+            label="期末总资产",
+            values={rid: perf.ending_equity for rid, perf in performances.items()},
+        ),
+        BacktestMetricComparisonRow(
+            key="average_position",
+            label="日终平均仓位",
+            values={rid: perf.analysis.average_position for rid, perf in performances.items()},
+        ),
+        BacktestMetricComparisonRow(
+            key="maximum_position",
+            label="日终最高仓位",
+            values={rid: perf.analysis.maximum_position for rid, perf in performances.items()},
+        ),
+        *(
+            BacktestMetricComparisonRow(
+                key=field_key,
+                label=label,
+                values={rid: getattr(perf.metrics, field_key) for rid, perf in performances.items()},
+            )
+            for field_key, label in _COMPARISON_METRIC_FIELDS
+        ),
+    )
+
+
+def _comparison_series(
+    performances: Mapping[str, BacktestScopePerformance],
+    days: Sequence[date],
+    benchmark_nav: Mapping[date, Decimal],
+) -> tuple[BacktestAlignedComparisonPoint, ...]:
+    curves = {rid: {p.trading_date: p for p in perf.equity_curve} for rid, perf in performances.items()}
+    return tuple(
+        BacktestAlignedComparisonPoint(
+            trading_date=day,
+            benchmark_nav=benchmark_nav.get(day),
+            nav_by_report={rid: curve[day].nav if day in curve else None for rid, curve in curves.items()},
+            drawdown_by_report={rid: curve[day].drawdown if day in curve else None for rid, curve in curves.items()},
+        )
+        for day in days
+    )
+
+
+def _common_benchmark(
+    days: Sequence[date],
+    aligned_dates: Sequence[date],
+    aligned_benchmark_nav: Mapping[date, Decimal],
+    performances: Mapping[str, BacktestScopePerformance],
+) -> dict[date, Decimal]:
+    start_index = aligned_dates.index(days[0])
+    base = aligned_benchmark_nav.get(aligned_dates[start_index - 1]) if start_index else Decimal(1)
+    if base and base > 0 and all(day in aligned_benchmark_nav for day in days):
+        return {day: (aligned_benchmark_nav[day] / base).quantize(_NAV_QUANT, rounding=ROUND_HALF_UP) for day in days}
+
+    for perf in performances.values():
+        base = Decimal(1)
+        series: dict[date, Decimal] = {}
+        for point in perf.equity_curve:
+            if point.trading_date < days[0]:
+                base = point.benchmark_nav
+            elif point.trading_date <= days[-1] and point.benchmark_nav is not None and base and base > 0:
+                series[point.trading_date] = (point.benchmark_nav / base).quantize(_NAV_QUANT, rounding=ROUND_HALF_UP)
+        if len(series) == len(days):
+            return series
+    return {}
+
+
+def _common_period(
+    reports: Sequence[ComparedBacktestReport],
+    performances: Mapping[str, BacktestScopePerformance],
+    ledgers: Mapping[str, _ComparisonLedger],
+    aligned_dates: Sequence[date],
+    aligned_benchmark_nav: Mapping[date, Decimal],
+    valuation_at: datetime,
+) -> BacktestCommonPeriod | None:
+    cutoff = closed_session_cutoff(valuation_at)
+    common_days = {day for day in aligned_dates if day <= cutoff}
+    unit_ids = {unit.unit_id for unit in reports[0].locked_config.units}
+    for report in reports:
+        snapshots, _, _, _ = ledgers[report.summary.report_id]
+        common_days.intersection_update(snap.trading_date for snap in snapshots)
+        unit_ids.intersection_update(unit.unit_id for unit in report.locked_config.units)
+    if not common_days:
+        return None
+
+    days = sorted(common_days)
+    if any(day not in common_days for day in aligned_dates if days[0] < day < days[-1]):
+        return None
+
+    benchmark_nav = _common_benchmark(days, aligned_dates, aligned_benchmark_nav, performances)
+    period_performances: dict[str, BacktestScopePerformance] = {}
+    fills_by_report: dict[str, Sequence[BacktestFillRecord]] = {}
+    for report in reports:
+        rid = report.summary.report_id
+        snapshots, orders, fills, dividends = ledgers[rid]
+        opening = next((snap for snap in reversed(snapshots) if snap.trading_date < days[0]), None)
+        fills_by_report[rid] = fills
+        period_performances[rid] = compute_scope_performance(
+            scope_id="portfolio",
+            name="组合汇总",
+            initial_capital=opening.total_equity if opening else performances[rid].initial_capital,
+            daily_snapshots=tuple(snap for snap in snapshots if snap.trading_date in common_days),
+            complete_through=cutoff,
+            benchmark_nav_by_day=benchmark_nav,
+            benchmark_available=bool(benchmark_nav),
+            orders=tuple(order for order in orders if order.trading_date in common_days),
+            fills=tuple(fill for fill in fills if fill.trading_date in common_days),
+            dividends=tuple(div for div in dividends if div.ex_date in common_days),
+            opening_cash=opening.cash if opening else None,
+            fee_rules_by_unit={unit.unit_id: unit.fee_rule for unit in report.locked_config.units},
+        )
+
+    return BacktestCommonPeriod(
+        benchmark_available=bool(benchmark_nav),
+        aligned_series=_comparison_series(period_performances, days, benchmark_nav),
+        metric_rows=_comparison_rows(period_performances, opening_label="期初总资产"),
+        comparable_unit_ids=tuple(sorted(unit_ids)),
+        fill_diffs=compare_fills(fills_by_report, common_days, unit_ids),
+    )
+
+
 def build_comparison_response(
     *,
     benchmark_security: Security,
     aligned_benchmark_nav: Mapping[date, Decimal],
     aligned_benchmark_available: bool,
+    valuation_at: datetime,
+    report_ledgers: Mapping[str, _ComparisonLedger],
     report_bundles: Sequence[
         tuple[
             BacktestReportSummary,
@@ -728,7 +682,7 @@ def build_comparison_response(
     ],
 ) -> BacktestComparisonResponse:
     """
-    组装 2 至 5 份已完成回测报告的配置差异高亮、对齐交易日净值基准序列与并排绩效指标对比结果。
+    组装 2 至 5 份已完成回测报告的原区间比较，并按最早的估值截止时刻重算共同完整区间。
     """
     compared_reports = tuple(
         ComparedBacktestReport(
@@ -742,38 +696,9 @@ def build_comparison_response(
 
     config_diffs = _build_config_diffs(tuple((s, cfg) for s, cfg, _, _ in report_bundles))
 
-    all_dates_set: set[date] = set()
-    points_by_report: dict[str, dict[date, BacktestEquityPoint]] = {}
-    for summary, _, _, perf in report_bundles:
-        pt_map = {pt.trading_date: pt for pt in perf.equity_curve}
-        points_by_report[summary.report_id] = pt_map
-        all_dates_set.update(pt_map)
-
-    aligned_dates = tuple(sorted(all_dates_set))
-    report_ids = tuple(s.report_id for s, _, _, _ in report_bundles)
-    aligned_series = tuple(
-        BacktestAlignedComparisonPoint(
-            trading_date=day,
-            benchmark_nav=aligned_benchmark_nav.get(day) if aligned_benchmark_available else None,
-            nav_by_report={
-                rid: (points_by_report[rid][day].nav if day in points_by_report[rid] else None) for rid in report_ids
-            },
-            drawdown_by_report={
-                rid: (points_by_report[rid][day].drawdown if day in points_by_report[rid] else None)
-                for rid in report_ids
-            },
-        )
-        for day in aligned_dates
-    )
-
-    metric_rows = tuple(
-        BacktestMetricComparisonRow(
-            key=field_key,
-            label=label,
-            values={summary.report_id: getattr(perf.metrics, field_key) for summary, _, _, perf in report_bundles},
-        )
-        for field_key, label in _COMPARISON_METRIC_FIELDS
-    )
+    performances = {summary.report_id: perf for summary, _, _, perf in report_bundles}
+    aligned_dates = tuple(sorted({p.trading_date for perf in performances.values() for p in perf.equity_curve}))
+    benchmark_nav = aligned_benchmark_nav if aligned_benchmark_available else {}
 
     return BacktestComparisonResponse(
         benchmark_security=benchmark_security,
@@ -781,8 +706,11 @@ def build_comparison_response(
         reports=compared_reports,
         config_diffs=config_diffs,
         aligned_dates=aligned_dates,
-        aligned_series=aligned_series,
-        metric_rows=metric_rows,
+        aligned_series=_comparison_series(performances, aligned_dates, benchmark_nav),
+        metric_rows=_comparison_rows(performances, opening_label="起始总本金"),
+        common_period=_common_period(
+            compared_reports, performances, report_ledgers, aligned_dates, benchmark_nav, valuation_at
+        ),
     )
 
 

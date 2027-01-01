@@ -11,11 +11,13 @@ from fastapi import APIRouter, Body, Depends, Query, Request
 from tradedag_sdk.types import BEIJING, PositionKey, Security, Side
 
 from tradedag.backtest.models import (
+    BacktestAttribution,
     BacktestComparisonResponse,
     BacktestConfigPreview,
     BacktestDailyPosition,
     BacktestDeleteResult,
     BacktestDividendRecord,
+    BacktestFillRecord,
     BacktestOrderRecord,
     BacktestReportDetail,
     BacktestReportSortKey,
@@ -42,7 +44,6 @@ from tradedag.http.forms import (
     UpdateBacktestReportRequest,
 )
 from tradedag.kernel.types import Page, SortOrder
-from tradedag.trading.models import FillRecord
 from tradedag.workflow.models import Member, MemberTrace, PortResult, RunStockTrace
 
 type Offset = Annotated[int, Query(ge=0)]
@@ -193,12 +194,29 @@ def delete_backtest_report(
     return service.delete_report(report_id)
 
 
+@router.get("/backtests/{report_id}/attribution", operation_id="get_backtest_attribution")
+def get_backtest_attribution(
+    service: BacktestsDep,
+    report_id: str,
+    unit_id: str | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> BacktestAttribution:
+    """
+    查询含首尾日期的报告区间收益归因，按单元和跨单元合并的证券汇总。
+    """
+    return service.get_attribution(report_id, unit_id=unit_id, start_date=start_date, end_date=end_date)
+
+
 @router.get("/backtests/{report_id}/orders", operation_id="list_backtest_orders")
 def list_backtest_orders(
     service: BacktestsDep,
     report_id: str,
     unit_id: str | None = None,
     trading_date: date | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    symbol: str | None = None,
     side: Side | None = None,
     order: SortOrder = "asc",
     offset: Offset = 0,
@@ -211,6 +229,9 @@ def list_backtest_orders(
         report_id,
         unit_id=unit_id,
         trading_date=trading_date,
+        start_date=start_date,
+        end_date=end_date,
+        symbol=symbol,
         side=side,
         order=order,
         offset=offset,
@@ -224,11 +245,14 @@ def list_backtest_fills(
     report_id: str,
     unit_id: str | None = None,
     trading_date: date | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    symbol: str | None = None,
     side: Side | None = None,
     order: SortOrder = "asc",
     offset: Offset = 0,
     limit: Limit = 50,
-) -> Page[FillRecord]:
+) -> Page[BacktestFillRecord]:
     """
     分页查询回测报告成交账本。
     """
@@ -236,6 +260,9 @@ def list_backtest_fills(
         report_id,
         unit_id=unit_id,
         trading_date=trading_date,
+        start_date=start_date,
+        end_date=end_date,
+        symbol=symbol,
         side=side,
         order=order,
         offset=offset,
@@ -249,6 +276,9 @@ def list_backtest_cancels(
     report_id: str,
     unit_id: str | None = None,
     trading_date: date | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    symbol: str | None = None,
     order: SortOrder = "asc",
     offset: Offset = 0,
     limit: Limit = 50,
@@ -260,6 +290,9 @@ def list_backtest_cancels(
         report_id,
         unit_id=unit_id,
         trading_date=trading_date,
+        start_date=start_date,
+        end_date=end_date,
+        symbol=symbol,
         order=order,
         offset=offset,
         limit=limit,
@@ -272,6 +305,9 @@ def list_backtest_dividends(
     report_id: str,
     unit_id: str | None = None,
     trading_date: date | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    symbol: str | None = None,
     order: SortOrder = "asc",
     offset: Offset = 0,
     limit: Limit = 50,
@@ -283,6 +319,9 @@ def list_backtest_dividends(
         report_id,
         unit_id=unit_id,
         trading_date=trading_date,
+        start_date=start_date,
+        end_date=end_date,
+        symbol=symbol,
         order=order,
         offset=offset,
         limit=limit,
@@ -295,6 +334,9 @@ def list_backtest_positions(
     report_id: str,
     unit_id: str | None = None,
     trading_date: date | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    symbol: str | None = None,
     order: SortOrder = "asc",
     offset: Offset = 0,
     limit: Limit = 50,
@@ -306,6 +348,9 @@ def list_backtest_positions(
         report_id,
         unit_id=unit_id,
         trading_date=trading_date,
+        start_date=start_date,
+        end_date=end_date,
+        symbol=symbol,
         order=order,
         offset=offset,
         limit=limit,
@@ -317,6 +362,7 @@ def list_backtest_runs(
     service: BacktestsDep,
     report_id: str,
     trading_date: date | None = None,
+    run_id: str | None = None,
     workflow_id: str | None = None,
     entry_id: str | None = None,
     has_trade_action: bool | None = None,
@@ -330,6 +376,7 @@ def list_backtest_runs(
     return service.list_rounds(
         report_id,
         trading_date=trading_date,
+        run_id=run_id,
         workflow_id=workflow_id,
         entry_id=entry_id,
         has_trade_action=has_trade_action,

@@ -7,13 +7,14 @@ import type {
   OverviewDistributions,
   OverviewExecutionFunnel,
   OverviewMonthlyPnl,
+  OverviewPerformanceSummary,
 } from "@/shared/api/resources";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { DataTable, DataTableBody, DataTableHead, DataTableHeader } from "@/shared/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
-import { Tip } from "@/shared/ui/tooltip";
+import { HelpTip, Tip } from "@/shared/ui/tooltip";
 import { isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/shared/lib/decimal";
-import { decimal, signedRatioPercent, unsignedRatioPercent, yuan } from "@/shared/lib/format";
+import { decimal, roundDecimal, signedRatioPercent, unsignedRatioPercent, yuan } from "@/shared/lib/format";
 import { cn } from "@/shared/lib/utils";
 
 type DistKind = "return" | "holding" | "session" | "weekday" | "monthly";
@@ -34,29 +35,72 @@ function signedBps(value: string): string {
   return trimmed.startsWith("-") ? `${formatted} bps` : `+${formatted} bps`;
 }
 
-export function DistributionPanel({ distributions }: { distributions: OverviewDistributions }) {
-  const [kind, setKind] = useState<DistKind>("return");
+export function OrderStatsPanel({ stats }: { stats: OverviewPerformanceSummary["order_stats"] }) {
+  return (
+    <section
+      aria-label="卖出原单统计"
+      className="flex flex-wrap items-center gap-x-5 gap-y-2 bg-inset/45 px-4 py-2 text-2xs text-muted-foreground [&_b]:font-mono [&_b]:font-semibold [&_b]:tabular-nums"
+    >
+      <div className="flex items-center gap-1.5">
+        <span className="font-medium text-foreground">原单胜率</span>
+        <HelpTip
+          label="原单统计口径"
+          content="同一卖出原单的多笔成交合并计算扣费后的已实现盈亏，按末笔成交排序。原单胜率 = 盈利原单数 ÷ 有成交的卖出原单数，持平计入分母。"
+        />
+        <b className="text-sm text-foreground">{stats.win_rate == null ? "—" : unsignedRatioPercent(stats.win_rate)}</b>
+      </div>
+      <span>
+        有成交的卖出原单 <b className="text-foreground">{stats.count} 单</b>
+        <span className="ml-2 font-mono tabular-nums">盈 {stats.win_count} · 亏 {stats.loss_count} · 平 {stats.flat_count}</span>
+      </span>
+      <span>
+        已实现净收益 <b className={pnlToneClass(stats.realized_pnl)}>{signedYuan(stats.realized_pnl)} 元</b>
+      </span>
+      <span>
+        单均已实现盈亏{" "}
+        <b className={pnlToneClass(stats.avg_pnl)}>{stats.avg_pnl == null ? "—" : `${signedYuan(stats.avg_pnl)} 元`}</b>
+      </span>
+      <span>
+        盈亏比 <b className="text-foreground">{stats.profit_loss_ratio == null ? "—" : roundDecimal(stats.profit_loss_ratio)}</b>
+      </span>
+      <span>
+        利润因子 <b className="text-foreground">{stats.profit_factor == null ? "—" : roundDecimal(stats.profit_factor)}</b>
+      </span>
+      <span>
+        最长连盈 / 连亏 <b className="text-foreground">{stats.max_win_streak} / {stats.max_loss_streak} 单</b>
+      </span>
+    </section>
+  );
+}
 
-  const buckets: readonly OverviewBucketStat[] = useMemo(() => {
-    if (kind === "return") return distributions.return_buckets;
-    if (kind === "holding") return distributions.holding_days_buckets;
-    if (kind === "session") return distributions.session_buckets;
-    if (kind === "weekday") return distributions.weekday_buckets;
-    return [];
-  }, [distributions, kind]);
-
-  const hasSamples =
-    kind === "monthly" ? distributions.monthly_pnl.length > 0 : buckets.some((b) => b.count > 0);
+export function DistributionPanel({
+  distributions,
+  batching = false,
+}: {
+  distributions: OverviewDistributions;
+  batching?: boolean;
+}) {
+  const [selectedKind, setKind] = useState<DistKind>("return");
+  const showMonthly = !batching && distributions.monthly_pnl.length > 0;
+  const kind = selectedKind === "monthly" && !showMonthly ? "return" : selectedKind;
+  const buckets: readonly OverviewBucketStat[] = {
+    return: distributions.return_buckets,
+    holding: distributions.holding_days_buckets,
+    session: distributions.session_buckets,
+    weekday: distributions.weekday_buckets,
+    monthly: [],
+  }[kind];
+  const hasSamples = kind === "monthly" || buckets.some((b) => b.count > 0);
   const maxCount = Math.max(1, ...buckets.map((b) => b.count));
 
   return (
-    <div className="flex flex-col">
+    <div className="@container flex flex-col">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/45 px-4 py-1.5">
-        <ToggleGroup
+        <ToggleGroup<DistKind>
+          className="flex-wrap"
           value={[kind]}
           onValueChange={(next) => {
-            const picked = next[0] as DistKind | undefined;
-            if (picked) setKind(picked);
+            if (next[0]) setKind(next[0]);
           }}
           aria-label="分布维度切换"
         >
@@ -72,19 +116,29 @@ export function DistributionPanel({ distributions }: { distributions: OverviewDi
           <ToggleGroupItem value="weekday" className="h-6 px-2 text-2xs">
             星期分布
           </ToggleGroupItem>
-          <ToggleGroupItem value="monthly" className="h-6 px-2 text-2xs">
-            月度汇总
-          </ToggleGroupItem>
+          {showMonthly && (
+            <ToggleGroupItem value="monthly" className="h-6 px-2 text-2xs">
+              月度汇总
+            </ToggleGroupItem>
+          )}
         </ToggleGroup>
-        <span className="text-2xs text-faint">按平仓成交精确统计各分桶胜率与盈亏</span>
+        <span className="inline-flex items-center gap-1 text-2xs text-faint">
+          {batching ? "FIFO 匹配批次 · 已实现盈亏（元）" : "逐笔平仓 · 已实现盈亏（元）"}
+          {batching && (
+            <HelpTip
+              label="FIFO 匹配批次口径"
+              content="每次卖出按先进先出顺序匹配买入批次。一次卖出匹配多个买入批次时，每个匹配批次单独计入胜率分母。"
+            />
+          )}
+        </span>
       </div>
 
       {!hasSamples ? (
         <EmptyState
           compact
           icon={Filter}
-          title="选定范围内尚无平仓分布样本"
-          description="产生卖出平仓成交后，将按收益率区间、持有交易日、买入时段、星期与月份自动汇总分布"
+          title={batching ? "选定范围内尚无 FIFO 匹配批次" : "选定范围内尚无平仓分布样本"}
+          description="产生卖出平仓成交后，可按收益率区间、持有交易日、买入时段或星期查看分布"
           className="min-h-[172px]"
         />
       ) : kind === "monthly" ? (
@@ -93,38 +147,34 @@ export function DistributionPanel({ distributions }: { distributions: OverviewDi
         <div className="max-h-[192px] divide-y divide-border-soft overflow-y-auto px-4 py-0.5">
           {buckets.map((b) => {
             const widthPct = b.count > 0 ? Math.max(4, Math.round((b.count / maxCount) * 100)) : 0;
-            const winPct = b.count > 0 ? Math.round((b.win_count / b.count) * 100) : 0;
-            const lossPct = b.count > 0 ? Math.round((b.loss_count / b.count) * 100) : 0;
             return (
               <div
                 key={b.key}
-                className="grid grid-cols-12 items-center gap-2 py-1.5 text-xs"
+                className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-3 gap-y-1 py-1.5 text-xs @[440px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
               >
-                <div className="col-span-4 truncate font-medium text-foreground sm:col-span-3">
+                <div className="truncate font-medium text-foreground" title={b.label}>
                   {b.label}
                 </div>
-                <div className="col-span-4 flex items-center gap-2 sm:col-span-4">
+                <div className="flex items-center gap-2">
                   <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
                     {b.count > 0 && (
                       <div className="flex h-full overflow-hidden rounded-full" style={{ width: `${widthPct}%` }}>
-                        {winPct > 0 && <span className="bg-gain" style={{ width: `${winPct}%` }} />}
-                        {lossPct > 0 && <span className="bg-loss" style={{ width: `${lossPct}%` }} />}
-                        {winPct + lossPct < 100 && (
-                          <span className="bg-border" style={{ width: `${100 - winPct - lossPct}%` }} />
-                        )}
+                        <span className="bg-gain" style={{ flexGrow: b.win_count }} />
+                        <span className="bg-loss" style={{ flexGrow: b.loss_count }} />
+                        <span className="bg-border" style={{ flexGrow: b.count - b.win_count - b.loss_count }} />
                       </div>
                     )}
                   </div>
-                  <span className="w-10 text-right font-mono text-2xs text-muted-foreground tabular-nums">
-                    {b.count} 笔
+                  <span className="min-w-10 text-right font-mono text-2xs text-muted-foreground tabular-nums">
+                    {b.count} {batching ? "批" : "笔"}
                   </span>
                 </div>
-                <div className="col-span-4 flex items-center justify-end gap-3 font-mono text-2xs tabular-nums sm:col-span-5">
+                <div className="col-span-2 flex items-center justify-between gap-3 font-mono text-2xs tabular-nums @[440px]:col-span-1 @[440px]:justify-end">
                   <span className="text-muted-foreground">
-                    胜率 {b.win_rate != null ? unsignedRatioPercent(b.win_rate, 0) : "—"}
+                    {batching ? "批次胜率" : "逐笔胜率"} {b.win_rate != null ? unsignedRatioPercent(b.win_rate, 0) : "—"}
                   </span>
-                  <span className={cn("hidden sm:inline", pnlToneClass(b.avg_return))}>
-                    均 {b.avg_return != null ? signedPct(b.avg_return) : "—"}
+                  <span className={cn("@[440px]:hidden @[560px]:inline", pnlToneClass(b.avg_return))}>
+                    {batching ? "批均" : "笔均"} {b.avg_return != null ? signedPct(b.avg_return) : "—"}
                   </span>
                   <span className={cn("min-w-[72px] text-right font-semibold", pnlToneClass(b.total_pnl))}>
                     {b.count > 0 ? signedYuan(b.total_pnl) : "—"}
@@ -146,7 +196,7 @@ function MonthlyBreakdownTable({ rows }: { rows: readonly OverviewMonthlyPnl[] }
         <tr>
           <DataTableHead>月份</DataTableHead>
           <DataTableHead numeric>买/平</DataTableHead>
-          <DataTableHead numeric>胜率</DataTableHead>
+          <DataTableHead numeric>逐笔胜率</DataTableHead>
           <DataTableHead numeric>成交额</DataTableHead>
           <DataTableHead numeric>费用</DataTableHead>
           <DataTableHead numeric>已实现净收益</DataTableHead>
@@ -177,30 +227,50 @@ function MonthlyBreakdownTable({ rows }: { rows: readonly OverviewMonthlyPnl[] }
   );
 }
 
+type CalendarSeries =
+  | { mode: "realized"; data: readonly OverviewDailyPnl[] }
+  | { mode: "total"; data: readonly { trading_date: string; daily_pnl: string | null }[] };
+
+function heatmapTone(pnl: string | null, maxAbs: number): string {
+  if (pnl == null) return "border-dashed border-border text-faint";
+  const value = Number(pnl);
+  const strong = Math.abs(value) > maxAbs * 0.6;
+  if (value > 0) {
+    return strong ? "bg-gain/30 text-gain-fg border-gain/40" : "bg-gain/15 text-gain-fg border-gain/25";
+  }
+  if (value < 0) {
+    return strong ? "bg-loss/30 text-loss-fg border-loss/40" : "bg-loss/15 text-loss-fg border-loss/25";
+  }
+  return "bg-muted text-muted-foreground border-border-soft";
+}
+
 export function CalendarHeatmapPanel({
+  mode,
   data,
   selectedDate,
   onSelectDate,
-}: {
-  data: readonly OverviewDailyPnl[];
+}: CalendarSeries & {
   selectedDate?: string | null;
   onSelectDate: (tradingDate: string) => void;
 }) {
-  const { groups, maxAbs } = useMemo(() => {
-    const byMonth = new Map<string, OverviewDailyPnl[]>();
-    let maxVal = 0;
-    for (const day of data) {
-      const m = day.trading_date.slice(0, 7);
-      const list = byMonth.get(m);
-      if (list) list.push(day);
-      else byMonth.set(m, [day]);
-      maxVal = Math.max(maxVal, Math.abs(Number(day.realized_pnl)));
+  const metric = mode === "total" ? "每日总盈亏" : "当日已实现盈亏";
+  const { groups, maxAbs, hasMissing } = useMemo(() => {
+    const rows = mode === "total"
+      ? data.map((d) => ({ date: d.trading_date, pnl: d.daily_pnl, overview: null }))
+      : data.map((d) => ({ date: d.trading_date, pnl: d.realized_pnl, overview: d }));
+    const byMonth = new Map<string, (typeof rows)[number][]>();
+    let maxAbs = 0;
+    let hasMissing = false;
+    for (const row of rows) {
+      const month = row.date.slice(0, 7);
+      const list = byMonth.get(month);
+      if (list) list.push(row);
+      else byMonth.set(month, [row]);
+      if (row.pnl == null) hasMissing = true;
+      else maxAbs = Math.max(maxAbs, Math.abs(Number(row.pnl)));
     }
-    return {
-      groups: [...byMonth.entries()].reverse(),
-      maxAbs: maxVal || 1,
-    };
-  }, [data]);
+    return { groups: [...byMonth.entries()].reverse(), maxAbs, hasMissing };
+  }, [data, mode]);
 
   if (!data.length) {
     return (
@@ -208,7 +278,7 @@ export function CalendarHeatmapPanel({
         compact
         icon={CalendarDays}
         title="暂无交易日历盈亏记录"
-        description="产生交易后，这里按交易日呈现实盘/模拟盈亏热力格，点击任意日期可下钻筛选当日明细"
+        description={mode === "total" ? "回测生成日终资产记录后，可按交易日查看总盈亏" : "产生成交后，可按交易日查看已实现盈亏"}
         className="min-h-[200px]"
       />
     );
@@ -217,17 +287,22 @@ export function CalendarHeatmapPanel({
   return (
     <div className="flex flex-col">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/45 px-4 py-1.5 text-2xs text-faint">
-        <span>点击任意交易日格可按单日下钻筛选，再次点击取消</span>
+        <span>{metric}（元） · 点击日期筛选明细，再次点击取消</span>
         <div className="flex items-center gap-2 font-mono">
           <span className="inline-flex items-center gap-1">
             <span className="size-2.5 rounded-xs bg-loss/70" /> 亏损
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="size-2.5 rounded-xs bg-muted" /> 持平/仅买
+            <span className="size-2.5 rounded-xs bg-muted" /> {mode === "total" ? "持平" : "持平/仅买"}
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="size-2.5 rounded-xs bg-gain/70" /> 盈利
           </span>
+          {hasMissing && (
+            <span className="inline-flex items-center gap-1">
+              <span className="size-2.5 rounded-xs border border-dashed border-border" /> 缺失
+            </span>
+          )}
         </div>
       </div>
 
@@ -239,37 +314,30 @@ export function CalendarHeatmapPanel({
               <span className="font-mono text-faint">{days.length} 个交易日</span>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {days.map((d) => {
-                const val = Number(d.realized_pnl);
-                const intensity = Math.min(1, Math.abs(val) / maxAbs);
-                const isSelected = selectedDate === d.trading_date;
-                const levelClass =
-                  val > 0
-                    ? intensity > 0.6
-                      ? "bg-gain/30 text-gain-fg border-gain/40"
-                      : "bg-gain/15 text-gain-fg border-gain/25"
-                    : val < 0
-                      ? intensity > 0.6
-                        ? "bg-loss/30 text-loss-fg border-loss/40"
-                        : "bg-loss/15 text-loss-fg border-loss/25"
-                      : "bg-muted text-muted-foreground border-border-soft";
+              {days.map(({ date, pnl, overview }) => {
+                const amount = pnl == null ? "缺失" : signedYuan(pnl);
+                const label = `${date} · ${metric} ${amount}${pnl == null ? "" : " 元"}`;
+                const details = overview
+                  ? `${label} · 买 ${overview.buy_count} / 平 ${overview.sell_count} · 费 ${yuan(overview.fees)} 元`
+                  : label;
+                const onlyBought = overview && overview.sell_count === 0 && overview.buy_count > 0;
+                const isSelected = selectedDate === date;
                 return (
-                  <Tip
-                    key={d.trading_date}
-                    content={`${d.trading_date} · 已实现 ${signedYuan(d.realized_pnl)} 元 · 买 ${d.buy_count} / 平 ${d.sell_count} · 费 ${yuan(d.fees)} 元`}
-                  >
+                  <Tip key={date} content={details}>
                     <button
                       type="button"
-                      onClick={() => onSelectDate(d.trading_date)}
+                      aria-label={details}
+                      aria-pressed={isSelected}
+                      onClick={() => onSelectDate(date)}
                       className={cn(
                         "flex min-w-[68px] cursor-pointer flex-col items-start rounded-md border px-2 py-1 text-left font-mono text-2xs transition-all hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        levelClass,
+                        heatmapTone(pnl, maxAbs),
                         isSelected && "ring-2 ring-ring ring-offset-1 ring-offset-card",
                       )}
                     >
-                      <span className="text-[10px] opacity-80">{d.trading_date.slice(5)}</span>
+                      <span className="text-[10px] opacity-80">{date.slice(5)}</span>
                       <span className="font-semibold tabular-nums">
-                        {isNonZeroDecimal(d.realized_pnl) ? signedYuan(d.realized_pnl) : `买${d.buy_count}`}
+                        {onlyBought ? `买 ${overview.buy_count} 笔` : amount}
                       </span>
                     </button>
                   </Tip>
@@ -283,7 +351,72 @@ export function CalendarHeatmapPanel({
   );
 }
 
-export function ExecutionFunnelPanel({ funnel }: { funnel: OverviewExecutionFunnel }) {
+type ExecutionStats = Pick<
+  OverviewExecutionFunnel,
+  | "submitted_order_count"
+  | "any_filled_order_count"
+  | "fully_filled_count"
+  | "partial_count"
+  | "unfilled_count"
+  | "fill_rate"
+  | "order_fill_rate"
+  | "mean_completion_rate"
+>;
+
+function OrderExecutionStats({ execution }: { execution: ExecutionStats }) {
+  const rates = [
+    { label: "数量成交率", value: execution.fill_rate, hint: "总成交数量 ÷ 总委托数量" },
+    {
+      label: "原单有成交率",
+      value: execution.order_fill_rate,
+      hint: `有成交 ${execution.any_filled_order_count} 单 / 已提交 ${execution.submitted_order_count} 单`,
+    },
+    { label: "原单平均完成度", value: execution.mean_completion_rate, hint: "逐单计算成交比例，等权平均" },
+  ];
+  const breakdown = [
+    { label: "全成", count: execution.fully_filled_count, color: "bg-info" },
+    { label: "部分成交", count: execution.partial_count, color: "bg-info/45" },
+    { label: "零成交", count: execution.unfilled_count, color: "bg-border" },
+  ];
+
+  return (
+    <section aria-label="原单执行统计" className="@container px-4 py-3 sm:px-5">
+      <div className="grid items-center gap-3 @[760px]:grid-cols-[3fr_2fr]">
+        <dl className="grid grid-cols-3 gap-2">
+          {rates.map(({ label, value, hint }) => (
+            <div key={label} className="space-y-1">
+              <dt className="text-2xs text-muted-foreground">{label}</dt>
+              <dd className="font-mono text-base leading-none font-semibold text-foreground tabular-nums">
+                {value == null ? "—" : unsignedRatioPercent(value)}
+              </dd>
+              <dd className="text-2xs text-faint tabular-nums">{hint}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="space-y-2">
+          <div className="flex flex-wrap justify-between gap-1 text-2xs text-muted-foreground">
+            {breakdown.map(({ label, count, color }) => (
+              <span key={label} className="inline-flex items-center gap-1.5">
+                <i aria-hidden className={cn("size-2 rounded-xs", color)} />
+                {label} <b className="font-mono font-semibold text-foreground tabular-nums">{count} 单</b>
+              </span>
+            ))}
+          </div>
+          <div aria-hidden className="flex h-1.5 overflow-hidden rounded-full bg-muted">
+            {breakdown.map(({ label, count, color }) => (
+              <span key={label} className={color} style={{ flexGrow: count }} />
+            ))}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function ExecutionFunnelPanel(props: { execution: ExecutionStats } | { funnel: OverviewExecutionFunnel }) {
+  if ("execution" in props) return <OrderExecutionStats execution={props.execution} />;
+
+  const { funnel } = props;
   const hasAny = funnel.intent_count > 0 || funnel.plan_count > 0 || funnel.submitted_order_count > 0;
 
   if (!hasAny) {
@@ -336,13 +469,9 @@ export function ExecutionFunnelPanel({ funnel }: { funnel: OverviewExecutionFunn
         })}
       </div>
 
+      <OrderExecutionStats execution={funnel} />
+
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 bg-inset/45 px-4 py-2.5 text-2xs sm:px-5">
-        <span className="text-muted-foreground">
-          申报股数成交率{" "}
-          <b className="font-mono font-semibold text-foreground tabular-nums">
-            {funnel.fill_rate != null ? unsignedRatioPercent(funnel.fill_rate, 1) : "—"}
-          </b>
-        </span>
         <Tip content="滑点（bps）= 实际成交均价偏离计划限价的万分比；正数表示不利滑点（买贵/卖低），负数表示价格改善">
           <span className="text-muted-foreground">
             综合滑点{" "}
@@ -412,7 +541,7 @@ export function ExecutionFunnelPanel({ funnel }: { funnel: OverviewExecutionFunn
                   <DataTableHead className="px-3">确认方式</DataTableHead>
                   <DataTableHead numeric className="px-3">计划/提交</DataTableHead>
                   <DataTableHead numeric className="px-3">有成交单</DataTableHead>
-                  <DataTableHead numeric className="px-3">平仓胜率</DataTableHead>
+                  <DataTableHead numeric className="px-3">逐笔平仓胜率</DataTableHead>
                   <DataTableHead numeric className="px-3">已实现净收益</DataTableHead>
                 </tr>
               </DataTableHeader>

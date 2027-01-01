@@ -98,6 +98,7 @@ interface DiscoveredEntryOption {
 export interface BacktestRoundTracePanelProps {
   detail: BacktestReportDetail;
   target?: IssueTarget | null;
+  sourceRun?: string;
   selectedDate?: string | null;
   onSelectDate?: (next: string | null) => void;
 }
@@ -105,6 +106,7 @@ export interface BacktestRoundTracePanelProps {
 export function BacktestRoundTracePanel({
   detail,
   target,
+  sourceRun,
   selectedDate,
   onSelectDate,
 }: BacktestRoundTracePanelProps) {
@@ -112,12 +114,13 @@ export function BacktestRoundTracePanel({
   const multiWorkflow = detail.locked_config.workflows.length > 1;
   const canvasRef = useRef<CanvasHandle>(null);
 
+  const [runFilter, setRunFilter] = useState(sourceRun);
   const [dateFilter, setDateFilter] = useState<string>(() => selectedDate ?? ALL_FILTER);
   const [workflowFilter, setWorkflowFilter] = useState<string>(ALL_FILTER);
   const [entryFilter, setEntryFilter] = useState<string>(ALL_FILTER);
   const [onlyTradeActions, setOnlyTradeActions] = useState(false);
   const [roundsOrder, setRoundsOrder] = useState<SortOrder>("asc");
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(target?.sample.run_id ?? null);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(target?.sample.run_id ?? sourceRun ?? null);
   const issue = target?.sample.run_id === selectedRunId ? target : null;
   const panelRef = useRef<HTMLElement>(null);
   const selectedButton = useRef<HTMLButtonElement>(null);
@@ -127,6 +130,7 @@ export function BacktestRoundTracePanel({
     initialPage: target ? Math.ceil(target.sample.sequence / ROUND_PAGE_SIZE) : 1,
     scopeKey: JSON.stringify([
       reportId,
+      runFilter,
       dateFilter,
       workflowFilter,
       entryFilter,
@@ -154,11 +158,12 @@ export function BacktestRoundTracePanel({
   }, [selectedDate]);
 
   useEffect(() => {
-    if (target) panelRef.current?.scrollIntoView?.({ block: "start" });
-  }, [target]);
+    if (target || sourceRun) panelRef.current?.scrollIntoView?.({ block: "start" });
+  }, [target, sourceRun]);
 
   const runsParams = useMemo(
     () => ({
+      ...(runFilter ? { run_id: runFilter } : {}),
       ...(dateFilter !== ALL_FILTER ? { trading_date: dateFilter } : {}),
       ...(workflowFilter !== ALL_FILTER ? { workflow_id: workflowFilter } : {}),
       ...(entryFilter !== ALL_FILTER ? { entry_id: entryFilter } : {}),
@@ -168,6 +173,7 @@ export function BacktestRoundTracePanel({
       limit: roundsPagination.pageSize,
     }),
     [
+      runFilter,
       dateFilter,
       entryFilter,
       onlyTradeActions,
@@ -533,6 +539,11 @@ export function BacktestRoundTracePanel({
 
   return (
     <section ref={panelRef} aria-label="运行轮次追溯视图" className="flex flex-col scroll-mt-12">
+      {runFilter && (
+        <button className="cursor-pointer self-start px-4 py-2 text-xs text-primary hover:underline" onClick={() => setRunFilter(undefined)}>
+          当前仅显示账本来源轮次 · 查看全部轮次
+        </button>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border-soft bg-inset/25 px-4 py-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <div className="w-36">

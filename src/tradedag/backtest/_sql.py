@@ -17,6 +17,7 @@ from tradedag.backtest.models import (
     BacktestDailyPosition,
     BacktestDailySnapshot,
     BacktestDividendRecord,
+    BacktestFillRecord,
     BacktestHoldingSummary,
     BacktestLedgerTotals,
     BacktestOrderRecord,
@@ -35,11 +36,11 @@ from tradedag.backtest.models import (
 )
 from tradedag.kernel.types import Page, SortOrder
 from tradedag.platform.db import BACKTEST_DATABASE_NAME, canonical_json, load_json
-from tradedag.trading.models import BookedFill, FillRecord, Plan
+from tradedag.trading.models import BookedFill, Plan
 from tradedag.watchlist.models import WatchlistDiff
 from tradedag.workflow.models import Member, NodeResult, Run, TracePlanningSkip
 
-_BACKTEST_SCHEMA_VERSION = 4
+_BACKTEST_SCHEMA_VERSION = 5
 _BUSY_TIMEOUT_MS = 5000
 _RATE_QUANT = Decimal("0.0001")
 
@@ -264,6 +265,17 @@ class StoredBenchmark:
     valuation_at: datetime
     nav_by_day: dict[date, Decimal]
     available: bool
+    carried_days: tuple[date, ...]
+
+
+@dataclass(frozen=True)
+class StoredInterval:
+    first: BacktestDailySnapshot
+    last: BacktestDailySnapshot
+    unit_ids: tuple[str, ...]
+    positions: tuple[BacktestDailyPosition, ...]
+    fills: tuple[BacktestFillRecord, ...]
+    dividends: tuple[BacktestDividendRecord, ...]
 
 
 @dataclass(frozen=True)
@@ -275,7 +287,7 @@ class StoredReportCore:
     benchmark: StoredBenchmark | None
     daily_snapshots_by_scope: dict[str, tuple[BacktestDailySnapshot, ...]]
     orders: tuple[BacktestOrderRecord, ...]
-    fills: tuple[FillRecord, ...]
+    fills: tuple[BacktestFillRecord, ...]
     dividends: tuple[BacktestDividendRecord, ...]
     terminal_holdings_by_unit: dict[str, tuple[BacktestHoldingSummary, ...]]
     unsettled_holdings_by_unit: dict[str, tuple[UnsettledHoldingWarning, ...]]
@@ -335,7 +347,9 @@ class BacktestStore:
                 conn.execute(f"PRAGMA synchronous={sync_mode}")
             conn.execute(f"PRAGMA busy_timeout={int(busy_timeout_ms)}")
             (current_ver,) = conn.execute("PRAGMA user_version").fetchone()
-            if current_ver != _BACKTEST_SCHEMA_VERSION:
+            if current_ver not in (0, _BACKTEST_SCHEMA_VERSION):
+                raise ValueError(f"回测库版本 {current_ver} 与当前版本 {_BACKTEST_SCHEMA_VERSION} 不符")
+            if current_ver == 0:
                 conn.execute("BEGIN IMMEDIATE")
                 for statement in _SCHEMA_DDL:
                     conn.execute(statement)
@@ -607,7 +621,7 @@ class BacktestStore:
         daily_positions: Sequence[BacktestDailyPosition],
         orders: Sequence[BacktestOrderRecord],
         booked_fills_by_order: Mapping[str, Sequence[BookedFill]],
-        fills: Sequence[FillRecord],
+        fills: Sequence[BacktestFillRecord],
         cancels: Sequence[ReplayCancelRecord],
         dividends: Sequence[BacktestDividendRecord],
         rounds: Sequence[StoredRoundBundle],
@@ -1106,7 +1120,7 @@ class BacktestStore:
                 "SELECT data_json FROM backtest_fills WHERE report_id = ? ORDER BY seq ASC",
                 (report_id,),
             ).fetchall()
-            fills = tuple(load_json(FillRecord, str(r[0])) for r in fill_rows)
+            fills = tuple(load_json(BacktestFillRecord, str(r[0])) for r in fill_rows)
 
             div_rows = conn.execute(
                 "SELECT data_json FROM backtest_dividends WHERE report_id = ? ORDER BY seq ASC",
@@ -1152,12 +1166,76 @@ class BacktestStore:
                 ledger_totals=totals,
             )
 
+    def load_interval(self, report_id: str, unit_id: str | None, start: date, end: date) -> StoredInterval | None:
+        with self._lock:
+            conn = self._require_conn()
+            scope = unit_id if unit_id is not None else "portfolio"
+            bounds = conn.execute(
+                """
+                SELECT MIN(trading_date), MAX(trading_date) FROM backtest_daily_snapshots
+                WHERE report_id = ? AND scope_id = ? AND trading_date BETWEEN ? AND ?
+                """,
+                (report_id, scope, start.isoformat(), end.isoformat()),
+            ).fetchone()
+            if bounds is None or bounds[0] is None:
+                return None
+            first, last = bounds
+            rows = conn.execute(
+                """
+                SELECT data_json FROM backtest_daily_snapshots
+                WHERE report_id = ? AND scope_id = ? AND trading_date IN (?, ?) ORDER BY trading_date
+                """,
+                (report_id, scope, first, last),
+            ).fetchall()
+            units = conn.execute(
+                """
+                SELECT DISTINCT scope_id FROM backtest_daily_snapshots
+                WHERE report_id = ? AND scope_id != 'portfolio' AND (? IS NULL OR scope_id = ?)
+                """,
+                (report_id, unit_id, unit_id),
+            )
+            positions = conn.execute(
+                """
+                SELECT data_json FROM backtest_daily_positions
+                WHERE report_id = ? AND (? IS NULL OR unit_id = ?) AND trading_date IN (?, (
+                    SELECT MAX(trading_date) FROM backtest_daily_snapshots
+                    WHERE report_id = ? AND scope_id = ? AND trading_date < ?
+                )) ORDER BY seq
+                """,
+                (report_id, unit_id, unit_id, last, report_id, scope, first),
+            )
+            fills = conn.execute(
+                """
+                SELECT data_json FROM backtest_fills WHERE report_id = ? AND (? IS NULL OR unit_id = ?)
+                AND trading_date BETWEEN ? AND ? ORDER BY seq
+                """,
+                (report_id, unit_id, unit_id, first, last),
+            )
+            dividends = conn.execute(
+                """
+                SELECT data_json FROM backtest_dividends WHERE report_id = ? AND (? IS NULL OR unit_id = ?)
+                AND trading_date BETWEEN ? AND ? ORDER BY seq
+                """,
+                (report_id, unit_id, unit_id, first, last),
+            )
+            return StoredInterval(
+                first=load_json(BacktestDailySnapshot, str(rows[0][0])),
+                last=load_json(BacktestDailySnapshot, str(rows[-1][0])),
+                unit_ids=tuple(str(row[0]) for row in units),
+                positions=tuple(load_json(BacktestDailyPosition, str(row[0])) for row in positions),
+                fills=tuple(load_json(BacktestFillRecord, str(row[0])) for row in fills),
+                dividends=tuple(load_json(BacktestDividendRecord, str(row[0])) for row in dividends),
+            )
+
     def query_orders(
         self,
         report_id: str,
         *,
         unit_id: str | None = None,
         trading_date: date | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        symbol: str | None = None,
         side: Side | None = None,
         order: SortOrder = "asc",
         offset: int = 0,
@@ -1170,6 +1248,9 @@ class BacktestStore:
             report_id=report_id,
             unit_id=unit_id,
             trading_date=trading_date,
+            start_date=start_date,
+            end_date=end_date,
+            symbol=symbol,
             side=side,
             order=order,
             offset=offset,
@@ -1183,18 +1264,24 @@ class BacktestStore:
         *,
         unit_id: str | None = None,
         trading_date: date | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        symbol: str | None = None,
         side: Side | None = None,
         order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
         refreshed_at: datetime,
-    ) -> Page[FillRecord]:
+    ) -> Page[BacktestFillRecord]:
         return self._query_ledger_table(
             table="backtest_fills",
-            model=FillRecord,
+            model=BacktestFillRecord,
             report_id=report_id,
             unit_id=unit_id,
             trading_date=trading_date,
+            start_date=start_date,
+            end_date=end_date,
+            symbol=symbol,
             side=side,
             order=order,
             offset=offset,
@@ -1208,6 +1295,9 @@ class BacktestStore:
         *,
         unit_id: str | None = None,
         trading_date: date | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        symbol: str | None = None,
         order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
@@ -1219,6 +1309,9 @@ class BacktestStore:
             report_id=report_id,
             unit_id=unit_id,
             trading_date=trading_date,
+            start_date=start_date,
+            end_date=end_date,
+            symbol=symbol,
             side=None,
             order=order,
             offset=offset,
@@ -1232,6 +1325,9 @@ class BacktestStore:
         *,
         unit_id: str | None = None,
         trading_date: date | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        symbol: str | None = None,
         order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
@@ -1243,6 +1339,9 @@ class BacktestStore:
             report_id=report_id,
             unit_id=unit_id,
             trading_date=trading_date,
+            start_date=start_date,
+            end_date=end_date,
+            symbol=symbol,
             side=None,
             order=order,
             offset=offset,
@@ -1256,6 +1355,9 @@ class BacktestStore:
         *,
         unit_id: str | None = None,
         trading_date: date | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        symbol: str | None = None,
         order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
@@ -1267,6 +1369,9 @@ class BacktestStore:
             report_id=report_id,
             unit_id=unit_id,
             trading_date=trading_date,
+            start_date=start_date,
+            end_date=end_date,
+            symbol=symbol,
             side=None,
             order=order,
             offset=offset,
@@ -1288,6 +1393,9 @@ class BacktestStore:
         report_id: str,
         unit_id: str | None,
         trading_date: date | None,
+        start_date: date | None,
+        end_date: date | None,
+        symbol: str | None,
         side: Side | None,
         order: SortOrder,
         offset: int,
@@ -1302,6 +1410,16 @@ class BacktestStore:
         if trading_date is not None:
             clauses.append("trading_date = ?")
             params.append(trading_date.isoformat())
+        if start_date is not None:
+            clauses.append("trading_date >= ?")
+            params.append(start_date.isoformat())
+        if end_date is not None:
+            clauses.append("trading_date <= ?")
+            params.append(end_date.isoformat())
+        if symbol:
+            path = "$.position.security" if table == "backtest_fills" else "$.security"
+            clauses.append("json_extract(data_json, ?) || '.' || json_extract(data_json, ?) = ?")
+            params.extend((path + ".market", path + ".code", symbol))
         if side is not None:
             clauses.append("side = ?")
             params.append(side)
@@ -1325,6 +1443,7 @@ class BacktestStore:
         report_id: str,
         *,
         trading_date: date | None = None,
+        run_id: str | None = None,
         workflow_id: str | None = None,
         entry_id: str | None = None,
         has_trade_action: bool | None = None,
@@ -1335,6 +1454,9 @@ class BacktestStore:
     ) -> Page[BacktestRoundSummary]:
         clauses = ["report_id = ?"]
         params: list[object] = [report_id]
+        if run_id is not None:
+            clauses.append("run_id = ?")
+            params.append(run_id)
         if trading_date is not None:
             clauses.append("trading_date = ?")
             params.append(trading_date.isoformat())

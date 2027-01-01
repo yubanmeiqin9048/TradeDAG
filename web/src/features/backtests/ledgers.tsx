@@ -51,7 +51,15 @@ export interface BacktestExtraTab {
   content: ReactNode;
 }
 
+export interface LedgerFilter {
+  start_date: string;
+  end_date: string;
+  symbol?: string;
+}
+
 export interface BacktestLedgersCardProps {
+  filter?: LedgerFilter;
+  onOpenRun?: (id: string) => void;
   detail: BacktestReportDetail;
   activeTab: string;
   onTabChange: (next: string) => void;
@@ -64,6 +72,8 @@ export interface BacktestLedgersCardProps {
 export function BacktestLedgersCard({
   detail,
   activeTab,
+  filter,
+  onOpenRun,
   onTabChange,
   activeUnitId,
   selectedDate,
@@ -74,7 +84,7 @@ export function BacktestLedgersCard({
   const [order, setOrder] = useState<SortOrder>("asc");
   const pagination = usePagination({
     initialPageSize: 50,
-    scopeKey: JSON.stringify([reportId, activeTab, activeUnitId ?? "", selectedDate ?? "", order]),
+    scopeKey: JSON.stringify([reportId, activeTab, activeUnitId ?? "", selectedDate ?? "", filter, order]),
   });
   const toggleOrder = () => setOrder((prev) => (prev === "asc" ? "desc" : "asc"));
 
@@ -90,12 +100,13 @@ export function BacktestLedgersCard({
   const queryParams = useMemo(
     () => ({
       ...(activeUnitId ? { unit_id: activeUnitId } : {}),
+      ...filter,
       ...(selectedDate ? { trading_date: selectedDate } : {}),
       order,
       offset: pagination.offset,
       limit: pagination.pageSize,
     }),
-    [activeUnitId, order, pagination.offset, pagination.pageSize, selectedDate],
+    [activeUnitId, order, pagination.offset, pagination.pageSize, selectedDate, filter],
   );
 
   const ordersQuery = useQuery({
@@ -139,19 +150,19 @@ export function BacktestLedgersCard({
             <TabsList>
               <TabsTrigger value="orders">
                 <span>委托明细</span>
-                {!activeUnitId && !selectedDate && <CountBadge value={totals.orders} />}
+                {!activeUnitId && !selectedDate && !filter && <CountBadge value={totals.orders} />}
               </TabsTrigger>
               <TabsTrigger value="fills">
                 <span>成交明细</span>
-                {!activeUnitId && !selectedDate && <CountBadge value={totals.fills} />}
+                {!activeUnitId && !selectedDate && !filter && <CountBadge value={totals.fills} />}
               </TabsTrigger>
               <TabsTrigger value="dividends">
                 <span>除权派息流水</span>
-                {!activeUnitId && !selectedDate && <CountBadge value={totals.dividends} />}
+                {!activeUnitId && !selectedDate && !filter && <CountBadge value={totals.dividends} />}
               </TabsTrigger>
               <TabsTrigger value="positions">
                 <span>每日持仓快照</span>
-                {!activeUnitId && !selectedDate && <CountBadge value={totals.daily_positions} />}
+                {!activeUnitId && !selectedDate && !filter && <CountBadge value={totals.daily_positions} />}
               </TabsTrigger>
               {extraTabs.map((tab) => (
                 <TabsTrigger key={tab.value} value={tab.value}>
@@ -163,13 +174,13 @@ export function BacktestLedgersCard({
 
             <div className="flex flex-wrap items-center gap-1.5 text-2xs">
               {activeUnitLabel && <Badge tone="ok">单元：{activeUnitLabel}</Badge>}
-              {selectedDate && (
+              {(selectedDate || filter) && (
                 <span className="inline-flex h-6 items-center gap-1 rounded-md border border-border-soft bg-card px-2 font-mono text-foreground tabular-nums">
-                  <span>交易日 {selectedDate}</span>
+                  <span>{filter ? [filter.symbol, filter.start_date, "至", filter.end_date].filter(Boolean).join(" ") : "交易日 " + selectedDate}</span>
                   {onClearDateFilter && (
                     <button
                       type="button"
-                      aria-label="清除交易日筛选"
+                      aria-label={filter ? "清除区间和证券筛选" : "清除交易日筛选"}
                       onClick={onClearDateFilter}
                       className="grid size-4 cursor-pointer place-items-center rounded text-faint hover:text-foreground"
                     >
@@ -233,7 +244,7 @@ export function BacktestLedgersCard({
                               {rec.trading_date} {beijingTime(rec.submitted_at)}
                             </td>
                             <td className="px-3 py-2 text-xs whitespace-nowrap">
-                              <span className="text-foreground">{rec.workflow_name}</span>
+                              {onOpenRun ? <button className="cursor-pointer text-primary hover:underline" onClick={() => onOpenRun(rec.run_id)} title="追溯委托轮次">{rec.workflow_name}<span aria-hidden="true"> ↗</span></button> : rec.workflow_name}
                               <span className="mx-1 text-faint">·</span>
                               <span className="text-muted-foreground">{rec.unit_name}</span>
                             </td>
@@ -330,6 +341,8 @@ export function BacktestLedgersCard({
                         <DataTableHead numeric className="px-4">
                           费用（元）
                         </DataTableHead>
+                        <DataTableHead numeric className="px-3">移除成本 / 批次</DataTableHead>
+                        <DataTableHead numeric className="px-3">已实现盈亏</DataTableHead>
                       </tr>
                     </DataTableHeader>
                     <DataTableBody>
@@ -344,9 +357,10 @@ export function BacktestLedgersCard({
                               {fill.filled_at ? ` ${beijingTime(fill.filled_at)}` : ""}
                             </td>
                             <td className="px-3 py-2 text-xs whitespace-nowrap">
-                              <span className="text-foreground">{wfName}</span>
+                              {onOpenRun ? <button className="cursor-pointer text-primary hover:underline" onClick={() => onOpenRun(fill.run_id)} title="追溯成交来源轮次">{wfName}<span aria-hidden="true"> ↗</span></button> : wfName}
                               <span className="mx-1 text-faint">·</span>
                               <span className="text-muted-foreground">{unitName}</span>
+                              <div className="mt-1 text-2xs text-faint">{fill.main_node_id}</div>
                             </td>
                             <td className="px-3 py-2 text-xs whitespace-nowrap">
                               <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
@@ -368,6 +382,24 @@ export function BacktestLedgersCard({
                             </td>
                             <td className="px-4 py-2 text-right font-mono text-xs whitespace-nowrap text-muted-foreground tabular-nums">
                               {yuan(fill.fee)}
+                            </td>
+                            <td className="px-3 text-right font-mono text-xs whitespace-nowrap">
+                              {fill.side === "sell" ? (
+                                <details>
+                                  <summary className="cursor-pointer text-primary">{yuan(fill.cost_removed)} / {fill.matches.length} 批</summary>
+                                  {fill.matches.map((match,index) => (
+                                    <div key={match.buy_fill_id ?? index} className="py-1">
+                                      {match.buy_run_id && match.buy_workflow_id ? <button className="cursor-pointer text-primary hover:underline" onClick={() => onOpenRun?.(match.buy_run_id!)} title="追溯买入轮次">
+                                        {match.buy_date} · {wfNameById.get(match.buy_workflow_id) ?? match.buy_workflow_id} / {match.buy_node_id} ↗
+                                      </button> : <span>{match.buy_date} · 买入来源未记录</span>}
+                                      <p>{shares(match.shares)} · 成本 {yuan(match.cost)} 元 · 持有 {match.held_days} 个交易日</p>
+                                    </div>
+                                  ))}
+                                </details>
+                              ) : "—"}
+                            </td>
+                            <td className={cn("px-3 text-right font-mono text-xs whitespace-nowrap", pnlToneClass(fill.realized_pnl))}>
+                              {fill.realized_pnl == null ? "—" : signedYuan(fill.realized_pnl)}
                             </td>
                           </DataTableRow>
                         );

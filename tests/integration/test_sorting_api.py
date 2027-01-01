@@ -15,6 +15,7 @@ from tradedag.backtest._sql import StoredRoundPayload
 from tradedag.backtest.models import (
     BacktestDailyPosition,
     BacktestDividendRecord,
+    BacktestFillRecord,
     BacktestMatchingConfig,
     BacktestOrderRecord,
     BacktestRoundSummary,
@@ -46,7 +47,6 @@ from tradedag.trading.models import (
     ExternalAllocation,
     ExternalFill,
     ExternalOrderRef,
-    FillRecord,
     LedgerPosting,
     Lot,
     Order,
@@ -578,7 +578,7 @@ def test_backtest_sorting_and_nulls_last_http(tmp_path: Path) -> None:
                     Decimal(5),
                     dummy_order,
                 )
-                fill_rec = FillRecord(
+                fill_rec = BacktestFillRecord(
                     f"bf{seq}",
                     "",
                     oid,
@@ -597,6 +597,9 @@ def test_backtest_sorting_and_nulls_last_http(tmp_path: Path) -> None:
                     Decimal(10),
                     Decimal(1000),
                     Decimal(5),
+                    None,
+                    Decimal(0),
+                    (),
                 )
                 cancel_rec = ReplayCancelRecord(
                     cancel_id=f"bc{seq}",

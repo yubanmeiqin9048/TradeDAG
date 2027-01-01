@@ -267,6 +267,8 @@ function makeMinimalSummary(overrides: Partial<CanvasReplaySessionSummary> = {})
       unknown_listing_count: 0,
       non_pit_sources_count: 0,
       coalesced_triggers: [],
+      entry_activity: [],
+      strict_rejections: 0,
       tick_series_days: [],
       minute_precision_trade_days: [],
       fine_degraded_order_count: 0,
@@ -554,6 +556,8 @@ describe("GraphEditor 画布回放交互", () => {
             coalesced_seconds: 60,
           },
         ],
+        entry_activity: [],
+        strict_rejections: 0,
         tick_series_days: ["2024-03-04", "2024-03-05"],
         minute_precision_trade_days: ["2026-11-18", "2026-11-19"],
         fine_degraded_order_count: 2,
@@ -633,6 +637,9 @@ describe("GraphEditor 画布回放交互", () => {
       fills: [
         {
           fill_id: "fill-etf-1",
+          matches: [],
+          cost_removed: "0.00",
+          realized_pnl: null,
           broker_fill_id: "",
           order_id: "ord-etf-1",
           plan_id: "p-etf",

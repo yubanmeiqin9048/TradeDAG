@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, with_config
 from tradedag_sdk.types import Problem, Security, Side
 
+from tradedag.backtest.risk import BacktestRisk
 from tradedag.formula.models import FormulaSnapshot
 from tradedag.kernel.types import HistoricalApproximations
 from tradedag.trading.models import (
@@ -20,11 +21,15 @@ from tradedag.trading.models import (
     BacktestMatchingMode,
     BacktestSlippageMode,
     BookedFill,
+    ExecutionStats,
     FeeRule,
+    FeeStats,
     FillRecord,
     Order,
+    OverviewDistributions,
     Plan,
     Position,
+    TradeStats,
     TradingEnvironment,
 )
 from tradedag.watchlist.models import WatchlistDiff
@@ -241,6 +246,25 @@ class BacktestDataIssues:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
+class BacktestEntryActivity:
+    """
+    每个工作流触发入口的全量轮次与交易规划统计，含仅保留摘要的轮次。
+    """
+
+    workflow_id: Annotated[str, Field(description="工作流标识")]
+    workflow_name: Annotated[str, Field(description="工作流名称")]
+    entry_id: Annotated[str, Field(description="入口节点标识")]
+    entry_name: Annotated[str, Field(description="入口名称")]
+    runs: Annotated[int, Field(description="触发轮数")]
+    timeouts: Annotated[int, Field(description="超时轮数")]
+    plans: Annotated[int, Field(description="生成的计划数")]
+    skips: Annotated[int, Field(description="规划跳过意图数")]
+    submitted: Annotated[int, Field(description="已提交原单数")]
+    detail_runs: Annotated[int, Field(description="保留逐股明细的轮数")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
 class BacktestAssumptionsSummary:
     """
     回测与画布回放假设及数据质量汇总：披露近似开关使用计数、亚分钟合并、远期分时包络、分钟级分笔插值日、分笔降级、停牌退市警示及跳过/数据异常统计。
@@ -267,6 +291,10 @@ class BacktestAssumptionsSummary:
         tuple[date, ...],
         Field(description="精细模式将分钟级历史分笔按桶内成交序号插值秒级时点的交易日列表"),
     ] = ()
+    entry_activity: Annotated[
+        tuple[BacktestEntryActivity, ...], Field(description="全报告按触发入口统计的执行情况")
+    ] = ()
+    strict_rejections: Annotated[int, Field(ge=0, description="严格模式因缺少分笔被拒绝的原单数")] = 0
     fine_degraded_order_count: Annotated[
         int,
         Field(ge=0, description="精细模式自动降级为标准模式撮合的委托总笔数"),
@@ -297,11 +325,55 @@ class BacktestAssumptionsSummary:
     ] = 0
     data_issue_reasons: Annotated[
         tuple[BacktestDiagnosticCount, ...],
-        Field(description="数据问题原因 Top 20，新报告按根因去重，旧报告沿用原节点及成员计数"),
+        Field(description="数据问题原因 Top 20，按根因去重"),
     ] = ()
-    data_issues: Annotated[
-        BacktestDataIssues | None, Field(description="全区间数据问题的根因、传播计数和轮次样本，旧报告为空")
-    ] = None
+    data_issues: Annotated[BacktestDataIssues | None, Field(description="全区间数据问题的根因、传播计数和轮次样本")] = (
+        None
+    )
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestLotMatch:
+    """
+    卖出成交在账本中实际消耗的买入批次，数量已含送转，成本按实际移除金额记录。
+    """
+
+    buy_fill_id: Annotated[str | None, Field(description="对应买入成交标识")]
+    buy_workflow_id: Annotated[str | None, Field(description="买入工作流标识")]
+    buy_run_id: Annotated[str | None, Field(description="买入工作流轮次标识")]
+    buy_node_id: Annotated[str | None, Field(description="买入主节点标识")]
+    buy_date: Annotated[date, Field(description="买入交易日")]
+    buy_at: Annotated[datetime | None, Field(description="买入虚拟成交时间")]
+    held_days: Annotated[int, Field(ge=0, description="持有交易日数，买入当日为零")]
+    shares: Annotated[int, Field(gt=0, description="本次卖出消耗的批次数量")]
+    cost: Annotated[Decimal, Field(description="本次移除的含费买入成本（元）")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestFillRecord(FillRecord):
+    """
+    历史成交及执行时由账本确认的 FIFO 成本和买入批次。
+    """
+
+    realized_pnl: Annotated[Decimal | None, Field(description="扣除双边费用的卖出成交净盈亏，买入为空（元）")]
+    cost_removed: Annotated[Decimal, Field(description="卖出移除的含费总成本，买入为零（元）")]
+    matches: Annotated[tuple[BacktestLotMatch, ...], Field(description="按消耗顺序排列的买入批次，买入时为空")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestExposure:
+    """
+    组合按市场与代码合并证券，全部占比以该视角的日终总资产为分母。
+    """
+
+    position_ratio: Annotated[Decimal | None, Field(description="持仓市值占总资产比例")]
+    largest_ratio: Annotated[Decimal | None, Field(description="最大单只证券市值占总资产比例")]
+    top_three_ratio: Annotated[Decimal | None, Field(description="前三大证券合计市值占总资产比例")]
+    restricted_value: Annotated[Decimal, Field(description="收盘时尚不可卖的持仓市值（元）")]
+    position_limit: Annotated[Decimal | None, Field(description="该单元当日收盘时生效的总仓位上限，组合为空")]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -319,7 +391,8 @@ class BacktestDailySnapshot:
     nav: Annotated[Decimal, Field(description="以初始资金归一为 1.0 的日终单位净值")]
     daily_pnl: Annotated[Decimal, Field(description="当日总资产变动盈亏（元）")]
     daily_return: Annotated[Decimal, Field(description="当日收益率比例（0..1 口径，如 0.0125 表示 +1.25%）")]
-    holding_count: Annotated[int, Field(ge=0, description="日终持有证券只数")]
+    holding_count: Annotated[int, Field(ge=0, description="日终持有的不同证券只数")]
+    exposure: Annotated[BacktestExposure, Field(description="按证券合并的日终仓位与集中度")]
     order_count: Annotated[int, Field(ge=0, description="当日提交委托笔数")]
     fill_count: Annotated[int, Field(ge=0, description="当日成交笔数")]
     turnover_amount: Annotated[Decimal, Field(description="当日买卖双边成交总额（元）")]
@@ -515,7 +588,7 @@ class CanvasReplaySessionSummary:
     days: Annotated[tuple[ReplayDayTimeline, ...], Field(description="按交易日组织的触发轮次时间轴")]
     orders: Annotated[tuple[Order, ...], Field(description="沙箱内产生的全部原单记录")] = ()
     plans: Annotated[tuple[Plan, ...], Field(description="沙箱内产生的全部交易计划记录")] = ()
-    fills: Annotated[tuple[FillRecord, ...], Field(description="沙箱内产生的全部已入账成交记录")] = ()
+    fills: Annotated[tuple[BacktestFillRecord, ...], Field(description="沙箱内产生的全部已入账成交记录")] = ()
     cancels: Annotated[tuple[ReplayCancelRecord, ...], Field(description="沙箱内撤单节点产生的全部撤单执行记录")] = ()
     dividends: Annotated[
         tuple[BacktestDividendRecord, ...],
@@ -713,6 +786,20 @@ class BacktestTaskProgress:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
+class BacktestCashFlow:
+    """
+    逐日现金收支，成交额均为扣费前正数，余额按实际账本核对。
+    """
+
+    opening_cash: Annotated[Decimal, Field(description="日初现金（元）")]
+    purchases: Annotated[Decimal, Field(description="当日买入额（元）")]
+    sales: Annotated[Decimal, Field(description="当日卖出额（元）")]
+    dividends: Annotated[Decimal, Field(description="当日到账现金分红（元）")]
+    difference: Annotated[Decimal, Field(description="日终现金减按收支复算的现金（元）")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
 class BacktestEquityPoint:
     """
     组合汇总或单个回测单元在单个交易日收盘后的净值、基准净值与水下回撤曲线节点。
@@ -727,10 +814,12 @@ class BacktestEquityPoint:
         Decimal | None,
         Field(description="以首日有效昨收（缺失取首日开盘或首日收盘）归一为 1.0 的对比基准净值；缺基准行情时为空"),
     ]
+    cash_flow: Annotated[BacktestCashFlow, Field(description="该日现金流水核对")]
     drawdown: Annotated[Decimal, Field(le=0, description="当日水下回撤比例（nav / 历史峰值净值 - 1，<= 0）")]
     daily_pnl: Annotated[Decimal, Field(description="当日总资产变动盈亏（元）")]
     daily_return: Annotated[Decimal, Field(description="当日收益率比例（0..1 口径，如 0.0125 表示 +1.25%）")]
-    holding_count: Annotated[int, Field(ge=0, description="日终持有证券只数")]
+    holding_count: Annotated[int, Field(ge=0, description="日终持有的不同证券只数")]
+    exposure: Annotated[BacktestExposure, Field(description="按证券合并的日终仓位与集中度")]
     order_count: Annotated[int, Field(ge=0, description="当日提交委托笔数")]
     fill_count: Annotated[int, Field(ge=0, description="当日成交笔数")]
     turnover_amount: Annotated[Decimal, Field(description="当日买卖双边成交总额（元）")]
@@ -783,15 +872,13 @@ class BacktestMetrics:
     positive_trading_days: Annotated[int, Field(ge=0, description="当日盈亏大于 0 的活动交易日数")] = 0
     trade_win_rate: Annotated[
         Decimal | None,
-        Field(description="按全仓 FIFO 闭合批次核算的双边分摊扣费后交易胜率比例；无已平仓交易时为空"),
+        Field(description="盈利卖出原单数除以有成交卖出原单数，按 FIFO 逐笔扣费后归并；无样本时为空"),
     ] = None
     profit_loss_ratio: Annotated[
         Decimal | None,
-        Field(
-            description="按全仓 FIFO 闭合批次核算的双边扣费后盈亏比（单笔均盈 / 单笔均亏绝对值）；缺盈利或亏损样本时为空"
-        ),
+        Field(description="按卖出原单核算的双边扣费后盈亏比（单笔均盈 / 单笔均亏绝对值）；缺盈利或亏损样本时为空"),
     ] = None
-    closed_trade_count: Annotated[int, Field(ge=0, description="按全仓 FIFO 核算的已平仓卖出笔数")] = 0
+    closed_trade_count: Annotated[int, Field(ge=0, description="有成交的卖出原单数")] = 0
     win_trade_count: Annotated[int, Field(ge=0, description="双边扣费后净盈利大于 0 的已平仓笔数")] = 0
     loss_trade_count: Annotated[int, Field(ge=0, description="双边扣费后净盈利小于 0 的已平仓笔数")] = 0
     annualized_turnover: Annotated[
@@ -815,6 +902,105 @@ class BacktestMetrics:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
+class BacktestOrderGroup:
+    """
+    一个工作流主交易节点在单一方向的原单执行统计。
+    """
+
+    workflow_id: Annotated[str, Field(description="来源工作流标识")]
+    workflow_name: Annotated[str, Field(description="工作流名称")]
+    node_id: Annotated[str, Field(description="主交易节点标识")]
+    side: Annotated[Side, Field(description="买卖方向")]
+    rejected: Annotated[int, Field(description="被拒绝或未发的原单数，可能与零成交重叠")]
+    execution: Annotated[ExecutionStats, Field(description="该节点和方向的原单执行统计")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestAssetFees:
+    """
+    按品种统计的双边显性费用，佣金按每张原单累计成交额结算。
+    """
+
+    asset: Annotated[Literal["stock", "etf"], Field(description="证券品种")]
+    fees: Annotated[FeeStats, Field(description="该品种费用与最低佣金影响")]
+    commission: Annotated[Decimal, Field(description="佣金合计（元）")]
+    stamp_tax: Annotated[Decimal, Field(description="卖出印花税合计（元）")]
+    transfer: Annotated[Decimal, Field(description="过户费合计（元）")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestSubmissionPeriod:
+    """
+    按委托提交的北京时间分组，统计归属于这些原单的全部成交金额。
+    """
+
+    label: Annotated[str, Field(description="委托提交时段")]
+    execution: Annotated[ExecutionStats, Field(description="原单成交统计")]
+    turnover: Annotated[Decimal, Field(description="该时段提交的原单最终双边成交额（元）")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestTradingAnalysis:
+    """
+    单元或组合的原单与成交表现、费用、交易分布和日终仓位摘要。
+    """
+
+    orders: Annotated[TradeStats, Field(description="卖出原单绩效")]
+    fills: Annotated[TradeStats, Field(description="逐笔卖出成交绩效")]
+    distributions: Annotated[OverviewDistributions, Field(description="收益率、持有交易日、买入时段和星期分布")]
+    fees: Annotated[FeeStats, Field(description="成交费用与最低佣金影响")]
+    execution: Annotated[ExecutionStats, Field(description="所有已提交原单的成交统计")]
+    asset_fees: Annotated[tuple[BacktestAssetFees, ...], Field(description="普通股票与场内 ETF 的费用明细")]
+    sessions: Annotated[tuple[BacktestSubmissionPeriod, ...], Field(description="按原单提交时段统计的执行结果")]
+    nodes: Annotated[tuple[BacktestOrderGroup, ...], Field(description="按工作流、主交易节点和方向分组的执行统计")]
+    average_position: Annotated[Decimal | None, Field(description="日终仓位均值，含空仓日")]
+    maximum_position: Annotated[Decimal | None, Field(description="最高日终仓位")]
+    cash_days: Annotated[int, Field(description="日终无持仓的交易日数")]
+    unsettled_ratio: Annotated[Decimal | None, Field(description="期末异常估值持仓占总资产比例")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestContribution:
+    """
+    区间净贡献等于已实现盈亏、浮盈亏变动和现金分红之和，佣金税费已计入盈亏。
+    """
+
+    unit_id: Annotated[str | None, Field(description="按单元汇总时的单元标识")]
+    security: Annotated[Security | None, Field(description="按证券汇总时的证券")]
+    realized_pnl: Annotated[Decimal, Field(description="区间卖出已实现净盈亏（元）")]
+    unrealized_change: Annotated[Decimal, Field(description="期末浮动盈亏减期初浮动盈亏（元）")]
+    dividends: Annotated[Decimal, Field(description="现金分红（元）")]
+    fees: Annotated[Decimal, Field(description="双边交易费用（元）")]
+    turnover: Annotated[Decimal, Field(description="买入与卖出成交总额（元）")]
+    total_pnl: Annotated[Decimal, Field(description="区间净贡献（元）")]
+    contribution: Annotated[Decimal | None, Field(description="净贡献占选定视角区间期初总资产的比例")]
+    ending_value: Annotated[Decimal, Field(description="期末持仓市值（元）")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestAttribution:
+    """
+    区间首日开盘前至末日收盘的组合或单元收益归因。
+    """
+
+    start_date: Annotated[date, Field(description="首个交易日（含）")]
+    end_date: Annotated[date, Field(description="末个交易日（含）")]
+    opening_equity: Annotated[Decimal, Field(description="期初资产（元）")]
+    total_pnl: Annotated[Decimal, Field(description="期末资产减期初资产（元）")]
+    by_asset: Annotated[
+        dict[Literal["stock", "etf"], BacktestContribution], Field(description="按证券品种汇总的净贡献")
+    ]
+    by_unit: Annotated[tuple[BacktestContribution, ...], Field(description="按单元的净贡献排行")]
+    by_security: Annotated[tuple[BacktestContribution, ...], Field(description="合并同一证券后的净贡献排行")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
 class BacktestScopePerformance:
     """
     组合汇总（`scope_id = "portfolio"`）或单个回测单元的完整净值曲线、核心绩效指标与期末持仓快照。
@@ -832,6 +1018,8 @@ class BacktestScopePerformance:
     cancelled_order_count: Annotated[int, Field(ge=0, description="区间含已撤余量的终结委托笔数")]
     dividend_count: Annotated[int, Field(ge=0, description="区间除权派息与送转股结算笔数")]
     metrics: Annotated[BacktestMetrics, Field(description="本视角下的完整核心绩效指标")]
+    analysis: Annotated[BacktestTradingAnalysis, Field(description="原单和成交统计、交易分布、费用及仓位分析")]
+    risk: Annotated[BacktestRisk, Field(description="本视角的回撤区间、分期收益与滚动风险")]
     equity_curve: Annotated[
         tuple[BacktestEquityPoint, ...], Field(description="按交易日升序排列的净值、基准与回撤序列")
     ]
@@ -972,6 +1160,8 @@ class BacktestReportDetail:
     locked_config: Annotated[LockedBacktestConfig, Field(description="启动瞬间深拷贝锁定的完整配置与公式快照")]
     benchmark_security: Annotated[Security, Field(description="本次详情计算实际使用的对比基准证券（支持查询参数切换）")]
     benchmark_available: Annotated[bool, Field(description="对比基准在回测区间内是否存在可用历史日线行情")]
+    benchmark_carried_days: Annotated[tuple[date, ...], Field(description="所选基准缺少当日行情并沿用前值的交易日")]
+    intraday_cutoff: Annotated[datetime | None, Field(description="末日尚未收盘时的实际估值截止时间，其他情况为空")]
     ledger_totals: Annotated[BacktestLedgerTotals, Field(description="各分栏账本与运行轮次记录总数")]
     assumptions: Annotated[
         BacktestAssumptionsSummary | None,
@@ -1121,9 +1311,66 @@ class BacktestMetricComparisonRow:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
+class BacktestFillAggregate:
+    """
+    同一单元、证券、交易日与方向的实际成交汇总。同一原单的多次部分成交只计一单。
+    """
+
+    shares: Annotated[int, Field(gt=0, description="累计成交股数或份数")]
+    amount: Annotated[Decimal, Field(description="累计成交额（元）")]
+    weighted_price: Annotated[Decimal, Field(description="成交额除以成交量得到的加权均价（元）")]
+    fees: Annotated[Decimal, Field(description="各笔成交实际分摊的费用合计（元）")]
+    order_count: Annotated[int, Field(gt=0, description="产生成交的去重原单数")]
+    fill_count: Annotated[int, Field(gt=0, description="实际成交明细笔数，包含同一原单的各次部分成交")]
+
+
+type FillDifference = Literal["presence", "shares", "amount", "weighted_price", "fees", "order_count", "fill_count"]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestFillDiff:
+    """
+    共同完整交易日内各报告均有的回测单元的成交差异。证券按市场与代码识别。
+    """
+
+    trading_date: Annotated[date, Field(description="成交交易日")]
+    unit_id: Annotated[str, Field(description="对应的原交易单元标识")]
+    security: Annotated[Security, Field(description="成交证券")]
+    side: Annotated[Side, Field(description="买卖方向")]
+    values: Annotated[
+        dict[str, BacktestFillAggregate | None],
+        Field(description="按 report_id 映射的实际成交汇总，空值表示该报告在此分组中无成交"),
+    ]
+    differences: Annotated[
+        tuple[FillDifference, ...],
+        Field(description="各报告间的差异项，presence 表示仅部分报告有成交"),
+    ]
+    split_only: Annotated[bool, Field(description="是否仅原单数或成交笔数不同，量、额、加权均价与费用均相同")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestCommonPeriod:
+    """
+    按各报告都已收盘的共同交易日重算组合绩效。期初承接前次收盘权益与持仓，报告首日采用初始本金。
+    """
+
+    benchmark_available: Annotated[bool, Field(description="共同区间基准净值是否可用")]
+    aligned_series: Annotated[
+        tuple[BacktestAlignedComparisonPoint, ...],
+        Field(description="共同完整交易日升序序列，组合与基准均以区间期初为 1，回撤从期初重算"),
+    ]
+    metric_rows: Annotated[tuple[BacktestMetricComparisonRow, ...], Field(description="共同区间组合绩效对比行")]
+    comparable_unit_ids: Annotated[tuple[str, ...], Field(description="所有报告均有的交易单元标识")]
+    fill_diffs: Annotated[tuple[BacktestFillDiff, ...], Field(description="共同区间内可比单元的成交差异，含纯拆分")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
 class BacktestComparisonResponse:
     """
-    2 至 5 份已完成回测报告的并排配置差异、对齐日期轴净值基准叠加序列与核心绩效指标对比结果。
+    2 至 5 份已完成回测报告的配置、原区间绩效、共同完整区间绩效与成交差异对比结果。
     """
 
     benchmark_security: Annotated[Security, Field(description="统一对比采用的基准指数或场内 ETF")]
@@ -1142,33 +1389,49 @@ class BacktestComparisonResponse:
         tuple[BacktestMetricComparisonRow, ...],
         Field(description="核心收益、回撤、夏普、胜率盈亏比、换手率与分项费用并排对比行"),
     ]
+    common_period: Annotated[
+        BacktestCommonPeriod | None,
+        Field(description="共同完整区间的组合绩效与成交差异，缺少共同完整交易日时为空"),
+    ]
 
 
 __all__ = [
     "ApproximationKey",
     "BacktestAlignedComparisonPoint",
+    "BacktestAssetFees",
     "BacktestAssumptionsSummary",
+    "BacktestAttribution",
+    "BacktestCashFlow",
+    "BacktestCommonPeriod",
     "BacktestComparisonResponse",
     "BacktestConfigDiffRow",
     "BacktestConfigPreview",
+    "BacktestContribution",
     "BacktestDailyPosition",
     "BacktestDailySnapshot",
     "BacktestDataIssues",
     "BacktestDeleteResult",
     "BacktestDiagnosticCount",
     "BacktestDividendRecord",
+    "BacktestEntryActivity",
     "BacktestEquityPoint",
+    "BacktestExposure",
+    "BacktestFillAggregate",
+    "BacktestFillDiff",
+    "BacktestFillRecord",
     "BacktestFineFallback",
     "BacktestHoldingSummary",
     "BacktestIssueGroup",
     "BacktestIssueImpact",
     "BacktestIssueSample",
     "BacktestLedgerTotals",
+    "BacktestLotMatch",
     "BacktestManualEntryPreview",
     "BacktestMatchingConfig",
     "BacktestMatchingMode",
     "BacktestMetricComparisonRow",
     "BacktestMetrics",
+    "BacktestOrderGroup",
     "BacktestOrderRecord",
     "BacktestReportDetail",
     "BacktestReportOrigin",
@@ -1177,9 +1440,11 @@ __all__ = [
     "BacktestRunDetail",
     "BacktestScopePerformance",
     "BacktestSlippageMode",
+    "BacktestSubmissionPeriod",
     "BacktestTaskProgress",
     "BacktestTaskStatus",
     "BacktestTraceDetailState",
+    "BacktestTradingAnalysis",
     "BacktestUnitConfig",
     "BacktestUnitOverride",
     "BacktestUnitSummary",
@@ -1187,6 +1452,7 @@ __all__ = [
     "BacktestWorkflowSelection",
     "CoalescedTriggerNotice",
     "ComparedBacktestReport",
+    "FillDifference",
     "FineDegradationRecord",
     "HistoricalApproximations",
     "HoldingValuationStatus",

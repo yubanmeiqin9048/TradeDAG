@@ -28,6 +28,7 @@ from tradedag.backtest._sql import (
     StoredRoundPayload,
     detail_state_for_round,
 )
+from tradedag.backtest.analysis import attribution
 from tradedag.backtest.clock import CLOSE_AUCTION_TIME
 from tradedag.backtest.metrics import (
     build_comparison_response,
@@ -37,12 +38,15 @@ from tradedag.backtest.metrics import (
 )
 from tradedag.backtest.models import (
     BacktestAssumptionsSummary,
+    BacktestAttribution,
     BacktestComparisonResponse,
     BacktestConfigPreview,
     BacktestDailyPosition,
     BacktestDailySnapshot,
     BacktestDeleteResult,
     BacktestDividendRecord,
+    BacktestEntryActivity,
+    BacktestFillRecord,
     BacktestHoldingSummary,
     BacktestManualEntryPreview,
     BacktestMatchingConfig,
@@ -83,7 +87,7 @@ from tradedag.backtest.runner import (
     trace_run_stock_from_round,
 )
 from tradedag.formula.models import Formulas, FormulaSnapshot
-from tradedag.kernel.calendar import XshgCalendar
+from tradedag.kernel.calendar import XshgCalendar, closed_session_cutoff
 from tradedag.kernel.errors import UntrustedBoundary, UntrustedFailure
 from tradedag.kernel.types import ChangeTopic, HistoricalApproximations, Page, SortOrder
 from tradedag.market.historical_cache import HistoricalMarketCache
@@ -91,7 +95,7 @@ from tradedag.market.point_in_time import PointInTimeSourceBackend
 from tradedag.platform.logging import logger
 from tradedag.sources.models import Sources
 from tradedag.trading.ledger.service import WorkbenchLedger
-from tradedag.trading.models import DEFAULT_SIMULATION_FEE, BookedFill, FeeRule, FillRecord
+from tradedag.trading.models import DEFAULT_SIMULATION_FEE, BookedFill, FeeRule
 from tradedag.trading.venues.sim_historical import HistoricalTickMatcher
 from tradedag.watchlist.service import WatchlistService
 from tradedag.workflow.environments.live import pin_providers
@@ -736,6 +740,7 @@ class BacktestService:
         }
 
         wf_names = {w.workflow_id: w.workflow_name for w in locked_config.workflows}
+        by_entry: defaultdict[tuple[str, str], list[BacktestRoundSummary]] = defaultdict(list)
         round_bundles: list[StoredRoundBundle] = []
         for trace in artifact.rounds:
             s = trace.summary
@@ -765,6 +770,7 @@ class BacktestService:
                 trace_detail_state=detail_state,
                 problem=s.problem,
             )
+            by_entry[s.workflow_id, s.entry_id].append(round_summary)
             payload = StoredRoundPayload(
                 run=trace.run,
                 trigger_kind=s.trigger_kind,
@@ -784,10 +790,25 @@ class BacktestService:
             )
             round_bundles.append(StoredRoundBundle(summary=round_summary, payload=payload, port_members=port_members))
 
+        activity = tuple(
+            BacktestEntryActivity(
+                workflow_id=workflow_id,
+                workflow_name=rows[0].workflow_name,
+                entry_id=entry_id,
+                entry_name=rows[0].entry_name,
+                runs=len(rows),
+                timeouts=sum(row.status == "timed_out" for row in rows),
+                plans=sum(row.plan_count for row in rows),
+                skips=sum(row.skip_count for row in rows),
+                submitted=sum(row.submitted_order_count for row in rows),
+                detail_runs=sum(row.trace_detail_state == "available" for row in rows),
+            )
+            for (workflow_id, entry_id), rows in by_entry.items()
+        )
         valuation_at = artifact.prepared.virtual_ceiling or datetime.combine(
             artifact.prepared.trading_days[-1], CLOSE_AUCTION_TIME, BEIJING
         )
-        bench_nav, bench_avail = load_benchmark_nav_series(
+        bench_nav, bench_avail, carried_days = load_benchmark_nav_series(
             market_cache,
             locked_config.benchmark_security,
             artifact.prepared.trading_days,
@@ -800,6 +821,7 @@ class BacktestService:
             name="组合汇总",
             initial_capital=total_init,
             daily_snapshots=artifact.portfolio_daily_snapshots,
+            complete_through=closed_session_cutoff(valuation_at),
             benchmark_nav_by_day=bench_nav,
             benchmark_available=bench_avail,
             orders=order_records,
@@ -812,8 +834,8 @@ class BacktestService:
             report_id,
             started_at=started_at,
             ended_at=ended_at,
-            assumptions=artifact.assumptions,
-            benchmark=StoredBenchmark(valuation_at, bench_nav, bench_avail),
+            assumptions=replace(artifact.assumptions, entry_activity=activity),
+            benchmark=StoredBenchmark(valuation_at, bench_nav, bench_avail, carried_days),
             ending_equity=portfolio_perf.ending_equity,
             ending_nav=portfolio_perf.ending_nav,
             total_return=portfolio_perf.metrics.total_return,
@@ -1029,14 +1051,20 @@ class BacktestService:
         self,
         core: StoredReportCore,
         bench_sec: Security,
-    ) -> tuple[BacktestScopePerformance, tuple[BacktestScopePerformance, ...], bool]:
+    ) -> tuple[BacktestScopePerformance, tuple[BacktestScopePerformance, ...], bool, tuple[date, ...]]:
         portfolio_snaps = core.daily_snapshots_by_scope.get("portfolio", ())
         trading_days = tuple(s.trading_date for s in portfolio_snaps)
+        valuation_at = self._valuation_at(core)
+        complete_through = closed_session_cutoff(valuation_at)
         if core.benchmark is not None and bench_sec == core.locked_config.benchmark_security:
-            bench_nav, bench_avail = core.benchmark.nav_by_day, core.benchmark.available
+            bench_nav, bench_avail, carried_days = (
+                core.benchmark.nav_by_day,
+                core.benchmark.available,
+                core.benchmark.carried_days,
+            )
         else:
-            bench_nav, bench_avail = load_benchmark_nav_series(
-                self._market_cache, bench_sec, trading_days, self._valuation_at(core)
+            bench_nav, bench_avail, carried_days = load_benchmark_nav_series(
+                self._market_cache, bench_sec, trading_days, valuation_at
             )
         fee_rules_by_unit = {u.unit_id: u.fee_rule for u in core.locked_config.units}
         total_init = sum((u.initial_capital for u in core.locked_config.units), Decimal("0.00")).quantize(CENT)
@@ -1052,6 +1080,7 @@ class BacktestService:
             name="组合汇总",
             initial_capital=total_init,
             daily_snapshots=portfolio_snaps,
+            complete_through=complete_through,
             benchmark_nav_by_day=bench_nav,
             benchmark_available=bench_avail,
             orders=core.orders,
@@ -1076,6 +1105,7 @@ class BacktestService:
                     unit_config=u_cfg,
                     initial_capital=u_cfg.initial_capital,
                     daily_snapshots=u_snaps,
+                    complete_through=complete_through,
                     benchmark_nav_by_day=bench_nav,
                     benchmark_available=bench_avail,
                     orders=u_orders,
@@ -1086,7 +1116,7 @@ class BacktestService:
                     unsettled_holdings=core.unsettled_holdings_by_unit.get(uid, ()),
                 )
             )
-        return portfolio_perf, tuple(unit_perfs), bench_avail
+        return portfolio_perf, tuple(unit_perfs), bench_avail, carried_days
 
     def get_report_detail(
         self,
@@ -1112,18 +1142,23 @@ class BacktestService:
                 assumptions=core.assumptions,
                 benchmark_security=bench_sec,
                 benchmark_available=False,
+                benchmark_carried_days=(),
+                intraday_cutoff=None,
                 portfolio=None,
                 units=(),
                 ledger_totals=core.ledger_totals,
             )
 
-        portfolio_perf, unit_perfs, bench_avail = self._compute_core_performances(core, bench_sec)
+        portfolio_perf, unit_perfs, bench_avail, carried_days = self._compute_core_performances(core, bench_sec)
+        valuation_at = self._valuation_at(core).astimezone(BEIJING)
         return BacktestReportDetail(
             summary=core.summary,
             locked_config=core.locked_config,
             assumptions=core.assumptions,
             benchmark_security=bench_sec,
             benchmark_available=bench_avail,
+            benchmark_carried_days=carried_days,
+            intraday_cutoff=valuation_at if valuation_at.time() < CLOSE_AUCTION_TIME else None,
             portfolio=portfolio_perf,
             units=unit_perfs,
             ledger_totals=core.ledger_totals,
@@ -1136,7 +1171,7 @@ class BacktestService:
         benchmark: str | None = None,
     ) -> BacktestComparisonResponse:
         """
-        并排对比 2 至 5 份已完成回测报告：高亮配置差异、对齐日期坐标轴叠加净值与基准曲线并输出并排绩效表。
+        并排对比 2 至 5 份已完成回测报告的配置、原区间绩效及共同完整交易日的绩效与成交差异。
         """
         deduped: list[str] = []
         for raw_id in report_ids:
@@ -1171,26 +1206,32 @@ class BacktestService:
         ] = []
         all_days_set: set[date] = set()
         for core in cores:
-            portfolio_perf, _, _ = self._compute_core_performances(core, bench_sec)
+            portfolio_perf, _, _, _ = self._compute_core_performances(core, bench_sec)
             bundles.append((core.summary, core.locked_config, core.assumptions, portfolio_perf))
             for pt in portfolio_perf.equity_curve:
                 all_days_set.add(pt.trading_date)
 
         aligned_days = tuple(sorted(all_days_set))
-        last_day = aligned_days[-1]
         reference = min(
-            (core for core in cores if core.daily_snapshots_by_scope["portfolio"][-1].trading_date == last_day),
+            (
+                core
+                for core in cores
+                if core.daily_snapshots_by_scope.get("portfolio")
+                and core.daily_snapshots_by_scope["portfolio"][-1].trading_date == aligned_days[-1]
+            ),
             key=self._valuation_at,
+            default=cores[0],
         )
         locked = reference.benchmark
         if (
-            locked is not None
+            aligned_days
+            and locked is not None
             and reference.locked_config.benchmark_security == bench_sec
             and reference.daily_snapshots_by_scope["portfolio"][0].trading_date == aligned_days[0]
         ):
             aligned_bench_nav, aligned_bench_avail = locked.nav_by_day, locked.available
         else:
-            aligned_bench_nav, aligned_bench_avail = load_benchmark_nav_series(
+            aligned_bench_nav, aligned_bench_avail, _ = load_benchmark_nav_series(
                 self._market_cache,
                 bench_sec,
                 aligned_days,
@@ -1201,6 +1242,48 @@ class BacktestService:
             aligned_benchmark_nav=aligned_bench_nav,
             aligned_benchmark_available=aligned_bench_avail,
             report_bundles=bundles,
+            valuation_at=min(self._valuation_at(core) for core in cores),
+            report_ledgers={
+                core.summary.report_id: (
+                    core.daily_snapshots_by_scope.get("portfolio", ()),
+                    core.orders,
+                    core.fills,
+                    core.dividends,
+                )
+                for core in cores
+            },
+        )
+
+    def get_attribution(
+        self,
+        report_id: str,
+        *,
+        unit_id: str | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ) -> BacktestAttribution:
+        """
+        按所选视角的实际交易日核算区间盈亏，期初取首个入选交易日前一收盘。
+        """
+        summary = self._require_summary(report_id)
+        if summary.status != "completed":
+            raise Rejected(Problem("blocked", "报告完成后可查询收益归因"))
+        if unit_id == "portfolio":
+            raise Rejected(Problem("invalid", "组合视角请省略单元参数", field="unit_id"))
+        interval = self._store.load_interval(
+            report_id, unit_id, start_date or summary.start_date, end_date or summary.end_date
+        )
+        if interval is None:
+            raise Rejected(Problem("invalid", "所选单元和区间没有报告交易日"))
+        return attribution(
+            interval.first.trading_date,
+            interval.last.trading_date,
+            interval.first.total_equity - interval.first.daily_pnl,
+            interval.last.total_equity,
+            interval.unit_ids,
+            interval.positions,
+            interval.fills,
+            interval.dividends,
         )
 
     def list_orders(
@@ -1209,6 +1292,9 @@ class BacktestService:
         *,
         unit_id: str | None = None,
         trading_date: date | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        symbol: str | None = None,
         side: Side | None = None,
         order: SortOrder = "asc",
         offset: int = 0,
@@ -1222,6 +1308,9 @@ class BacktestService:
             report_id,
             unit_id=unit_id,
             trading_date=trading_date,
+            start_date=start_date,
+            end_date=end_date,
+            symbol=symbol,
             side=side,
             order=order,
             offset=offset,
@@ -1235,11 +1324,14 @@ class BacktestService:
         *,
         unit_id: str | None = None,
         trading_date: date | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        symbol: str | None = None,
         side: Side | None = None,
         order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
-    ) -> Page[FillRecord]:
+    ) -> Page[BacktestFillRecord]:
         """
         分页查询指定回测报告的成交明细账本。
         """
@@ -1248,6 +1340,9 @@ class BacktestService:
             report_id,
             unit_id=unit_id,
             trading_date=trading_date,
+            start_date=start_date,
+            end_date=end_date,
+            symbol=symbol,
             side=side,
             order=order,
             offset=offset,
@@ -1261,6 +1356,9 @@ class BacktestService:
         *,
         unit_id: str | None = None,
         trading_date: date | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        symbol: str | None = None,
         order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
@@ -1273,6 +1371,9 @@ class BacktestService:
             report_id,
             unit_id=unit_id,
             trading_date=trading_date,
+            start_date=start_date,
+            end_date=end_date,
+            symbol=symbol,
             order=order,
             offset=offset,
             limit=limit,
@@ -1285,6 +1386,9 @@ class BacktestService:
         *,
         unit_id: str | None = None,
         trading_date: date | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        symbol: str | None = None,
         order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
@@ -1297,6 +1401,9 @@ class BacktestService:
             report_id,
             unit_id=unit_id,
             trading_date=trading_date,
+            start_date=start_date,
+            end_date=end_date,
+            symbol=symbol,
             order=order,
             offset=offset,
             limit=limit,
@@ -1309,6 +1416,9 @@ class BacktestService:
         *,
         unit_id: str | None = None,
         trading_date: date | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        symbol: str | None = None,
         order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
@@ -1321,6 +1431,9 @@ class BacktestService:
             report_id,
             unit_id=unit_id,
             trading_date=trading_date,
+            start_date=start_date,
+            end_date=end_date,
+            symbol=symbol,
             order=order,
             offset=offset,
             limit=limit,
@@ -1332,6 +1445,7 @@ class BacktestService:
         report_id: str,
         *,
         trading_date: date | None = None,
+        run_id: str | None = None,
         workflow_id: str | None = None,
         entry_id: str | None = None,
         has_trade_action: bool | None = None,
@@ -1346,6 +1460,7 @@ class BacktestService:
         return self._store.query_rounds(
             report_id,
             trading_date=trading_date,
+            run_id=run_id,
             workflow_id=workflow_id,
             entry_id=entry_id,
             has_trade_action=has_trade_action,

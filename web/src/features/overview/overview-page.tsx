@@ -39,13 +39,14 @@ import {
   type Page,
   type PositionSortKey,
 } from "@/shared/api/resources";
-import { EnvironmentFilterControl } from "@/shared/components/environment-filter";
-import { EnvironmentDot, EnvironmentPill } from "@/shared/components/environment-pill";
 import {
   CalendarHeatmapPanel,
   DistributionPanel,
   ExecutionFunnelPanel,
-} from "./overview-analytics-panels";
+  OrderStatsPanel,
+} from "@/shared/components/analytics-panels";
+import { EnvironmentFilterControl } from "@/shared/components/environment-filter";
+import { EnvironmentDot, EnvironmentPill } from "@/shared/components/environment-pill";
 import { PnlChart } from "@/shared/components/pnl-chart";
 import { PeekLink } from "@/shared/components/quick-peek";
 import { SecurityLabel } from "@/shared/components/security-label";
@@ -791,7 +792,13 @@ export function OverviewPage() {
 
                   <div className="flex min-w-0 flex-col bg-card px-3.5 py-2.5 2xl:px-4">
                     <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-                      <span>平仓胜率</span>
+                      <span className="inline-flex items-center gap-1">
+                        逐笔平仓胜率
+                        <HelpTip
+                          label="逐笔统计口径"
+                          content="每笔卖出成交分别计算扣费后的已实现盈亏。胜率为盈利平仓笔数除以全部平仓笔数，持平计入分母。"
+                        />
+                      </span>
                       {summary.sell_count > 0 && (
                         <span className="font-mono text-2xs text-faint tabular-nums">{summary.sell_count} 笔平仓</span>
                       )}
@@ -833,8 +840,8 @@ export function OverviewPage() {
 
                   <div className="flex min-w-0 flex-col bg-card px-3.5 py-2.5 2xl:px-4">
                     <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-                      <span>每笔平均收益</span>
-                      <span className="font-mono text-2xs text-faint tabular-nums">{summary.trade_count} 笔</span>
+                      <span>笔均已实现盈亏</span>
+                      <span className="font-mono text-2xs text-faint tabular-nums">{summary.sell_count} 笔</span>
                     </div>
                     <div className="mt-1 flex items-baseline gap-1">
                       <span
@@ -864,7 +871,7 @@ export function OverviewPage() {
 
                   <div className="flex min-w-0 flex-col bg-card px-3.5 py-2.5 2xl:px-4">
                     <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-                      <span>利润因子 / 赔率</span>
+                      <span>逐笔利润因子</span>
                       <Tip content="利润因子 PF = 总盈利 ÷ |总亏损|；赔率 = 单笔均盈 ÷ |单笔均亏|">
                         <span className="font-mono text-2xs text-faint">
                           赔率 {summary.profit_loss_ratio != null ? decimal(summary.profit_loss_ratio, 2) : "—"}
@@ -891,6 +898,11 @@ export function OverviewPage() {
                 </div>
               ) : (
                 <div className="px-4 py-5 text-center text-xs text-muted-foreground">暂无法读取绩效汇总</div>
+              )}
+              {summary && (
+                <div className="border-t border-border-soft">
+                  <OrderStatsPanel stats={summary.order_stats} />
+                </div>
               )}
             </Card>
           </section>
@@ -999,7 +1011,7 @@ export function OverviewPage() {
                       ) : chartView === "distributions" && distributions ? (
                         <DistributionPanel distributions={distributions} />
                       ) : chartView === "calendar" ? (
-                        <CalendarHeatmapPanel data={curve} selectedDate={tradingDate} onSelectDate={toggleDateFilter} />
+                        <CalendarHeatmapPanel mode="realized" data={curve} selectedDate={tradingDate} onSelectDate={toggleDateFilter} />
                       ) : (
                         <PnlChart
                           data={curve}

@@ -180,6 +180,9 @@ export type BacktestMetrics = S["BacktestMetrics"];
 export type BacktestScopePerformance = S["BacktestScopePerformance"];
 export type BacktestDailyPosition = S["BacktestDailyPosition"];
 export type BacktestOrderRecord = S["BacktestOrderRecord"];
+export type BacktestAttribution = S["BacktestAttribution"];
+export type BacktestAttributionQuery = OperationQuery<"get_backtest_attribution">;
+export type BacktestFillRecord = S["BacktestFillRecord"];
 export type BacktestLedgerTotals = S["BacktestLedgerTotals"];
 export type BacktestReportSummary = S["BacktestReportSummary"];
 export type BacktestReportDetail = S["BacktestReportDetail"];
@@ -573,6 +576,12 @@ export const api = {
   deleteBacktestReport: (reportId: string) =>
     openapiCall("DELETE", "/api/workbench/backtests/{report_id}", {
       path: { report_id: reportId },
+    }),
+  getBacktestAttribution: (reportId: string, query: BacktestAttributionQuery, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/backtests/{report_id}/attribution", {
+      path: { report_id: reportId },
+      query,
+      signal,
     }),
   listBacktestOrders: (reportId: string, query?: ListBacktestOrdersQuery, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/backtests/{report_id}/orders", {
