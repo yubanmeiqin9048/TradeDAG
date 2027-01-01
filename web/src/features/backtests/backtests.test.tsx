@@ -1145,9 +1145,12 @@ it("从月度收益下钻至证券账本，并能切换到仓位、平仓和执�
   window.history.replaceState(null, "", "#/backtests/bt-detail-1?tab=risk");
   renderApp();
   await waitFor(() => expect(api.getBacktestReport).toHaveBeenCalled(), { timeout: 3000 });
+  expect(await screen.findByText("暂无完整月份")).toBeInTheDocument();
+  expect(screen.getByText(/末日估值截至北京时间.*14:59:00/)).toBeInTheDocument();
+  const riskNav = screen.getByRole("navigation", { name: "回测报告导航" });
+  fireEvent.click(await within(riskNav).findByRole("button", { name: "日历与分期" }));
   const monthly = await screen.findByRole("table", { name: "月度收益" });
   expect(screen.getByText(/末日估值截至北京时间.*14:59:00/)).toBeInTheDocument();
-  expect(screen.getByText("暂无完整月份")).toBeInTheDocument();
   fireEvent.click(within(monthly).getByRole("button"));
   const securities = await screen.findByRole("table", { name: "证券贡献" });
   expect(attribution).toHaveBeenCalledWith("bt-detail-1", expect.objectContaining(period), expect.anything());

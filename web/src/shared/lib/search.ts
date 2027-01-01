@@ -37,6 +37,7 @@ export function fillsSearch(query: Query): Scope & { order_id?: string } {
 export type BacktestReportTab =
   | "overview"
   | "risk"
+  | "calendar"
   | "attribution"
   | "trades"
   | "orders"
@@ -77,6 +78,7 @@ export function workflowSearch(query: Query): { status?: "running"; node?: strin
 const REPORT_TABS = [
   "overview",
   "risk",
+  "calendar",
   "attribution",
   "trades",
   "orders",
@@ -89,11 +91,10 @@ const REPORT_TABS = [
   "execution",
 ] as const;
 
-/** 旧链接中的分期、回撤与日历视图已并入「收益与风险」。 */
+/** 旧链接中的回撤视图并入「回撤与波动」，分期视图并入「日历与分期」。 */
 const LEGACY_REPORT_TABS: Record<string, BacktestReportTab> = {
-  periods: "risk",
+  periods: "calendar",
   drawdown: "risk",
-  calendar: "risk",
 };
 
 function reportTab(value: unknown): BacktestReportTab | undefined {

@@ -396,7 +396,7 @@ export function BacktestOverviewView({
   onToggleDate: (date: string) => void;
   onOpenDiagnostics: () => void;
   onOpenAttribution: (range: { start_date: string; end_date: string }) => void;
-  onOpenRisk: () => void;
+  onOpenRisk: (tab: "risk" | "calendar") => void;
   onOpenDayLedger: (date: string, tab: "orders" | "fills" | "positions") => void;
   onOpenDayTrace: (date: string) => void;
   onSelectUnit: (unitId: string) => void;
@@ -536,7 +536,7 @@ export function BacktestOverviewView({
               }
               aside={
                 resolvedSideMode !== "units" && (
-                  <Button type="button" size="sm" variant="ghost" className="h-6 gap-0.5 px-1.5 text-2xs" onClick={onOpenRisk}>
+                  <Button type="button" size="sm" variant="ghost" className="h-6 gap-0.5 px-1.5 text-2xs" onClick={() => onOpenRisk(resolvedSideMode === "monthly" ? "calendar" : "risk")}>
                     明细
                     <ArrowRight className="size-3" />
                   </Button>

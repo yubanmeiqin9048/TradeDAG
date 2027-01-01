@@ -80,7 +80,7 @@ export function DistributionPanel({
 }: {
   distributions: OverviewDistributions;
   batching?: boolean;
-  /** 随父级 flex 容器伸缩：分布行均分可用高度（单行不超过 48px），超出时内部滚动。 */
+  /** 随父级 flex 容器伸缩：分布行均分可用高度（单行不超过 56px），超出时内部滚动。 */
   fill?: boolean;
 }) {
   const [selectedKind, setKind] = useState<DistKind>("return");
@@ -160,7 +160,7 @@ export function DistributionPanel({
                 key={b.key}
                 className={cn(
                   "grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-3 gap-y-1 py-1.5 text-xs @[440px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]",
-                  fill && "max-h-12 flex-1",
+                  fill && "max-h-14 flex-1",
                 )}
               >
                 <div className="truncate font-medium text-foreground" title={b.label}>

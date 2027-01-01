@@ -45,6 +45,8 @@ export type AnalysisPeriod = Pick<LedgerFilter, "start_date" | "end_date">;
 
 const link = "cursor-pointer font-medium text-primary hover:underline focus-visible:underline";
 const note = "px-4 py-3 text-xs text-muted-foreground";
+/** 窄于 2xl 时收紧单元格左右内边距，让多列数值表在 1280~1536 宽下不出现横向滚动。 */
+const dense = "max-2xl:[&_td]:px-2 max-2xl:[&_th]:px-2";
 
 function ScrollTableCard<T>({
   title,
@@ -56,6 +58,7 @@ function ScrollTableCard<T>({
   footerNote,
   pageSize = 20,
   leftColumns = 1,
+  dense: compact = false,
   className,
 }: {
   title: string;
@@ -68,6 +71,8 @@ function ScrollTableCard<T>({
   pageSize?: number;
   /** 左对齐的前导列数（标识、日期），其后按数值右对齐。 */
   leftColumns?: number;
+  /** 窄屏收紧单元格内边距。 */
+  dense?: boolean;
   className?: string;
 }) {
   const page = usePagination({ initialPageSize: pageSize, scopeKey: title, resetDeps: [data.length] });
@@ -78,7 +83,7 @@ function ScrollTableCard<T>({
         {data.length === 0 ? (
           <p className={note}>{empty}</p>
         ) : (
-          <DataTable aria-label={title} containerClassName="overflow-visible">
+          <DataTable aria-label={title} containerClassName="overflow-visible" className={compact ? dense : undefined}>
             <DataTableHeader>
               <tr>
                 {columns.map((column, i) => (
@@ -266,7 +271,7 @@ function PnlCalendar({
   if (months.length === 0) return <p className={note}>暂无交易日净值记录。</p>;
 
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-x-4 gap-y-3 p-4">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] gap-x-3 2xl:grid-cols-[repeat(auto-fill,minmax(124px,1fr))] gap-y-3 p-4">
       {months.map(([month, days]) => {
         const [y, m] = month.split("-").map(Number);
         const firstDow = (new Date(Date.UTC(y!, m! - 1, 1)).getUTCDay() + 6) % 7;
@@ -300,7 +305,7 @@ function PnlCalendar({
                     onClick={() => onSelectDate(pt.trading_date)}
                     style={{ gridColumnStart: col + 1, gridRowStart: Math.floor(idx / 7) + 1 }}
                     className={cn(
-                      "h-4 cursor-pointer rounded-[3px] transition-[filter] hover:brightness-125 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                      "h-4 cursor-pointer rounded-[3px] 2xl:h-5 transition-[filter] hover:brightness-125 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                       pnlCellTone(pt.daily_pnl, maxAbs),
                       selected && "ring-2 ring-foreground ring-offset-1 ring-offset-card",
                     )}
@@ -315,6 +320,7 @@ function PnlCalendar({
   );
 }
 
+/** 当日详情：横向读数带，按钮放在标题行，压在交易日历下方。 */
 function DayDetail({
   point,
   selected,
@@ -327,42 +333,48 @@ function DayDetail({
   onOpenDayTrace: (date: string) => void;
 }) {
   return (
-    <Card className="flex flex-col overflow-hidden xl:sticky xl:top-3 xl:col-span-4">
+    <Card className="flex flex-none flex-col overflow-hidden">
       <CardHeader
-        title={point ? `当日详情 · ${point.trading_date}` : "当日详情"}
-        aside={<span className="text-2xs text-faint">{selected ? "已选中" : "默认显示最后一个交易日"}</span>}
+        title={
+          <>
+            {point ? `当日详情 · ${point.trading_date}` : "当日详情"}
+            <span className="text-2xs font-normal text-faint">{selected ? "已选中" : "默认显示最后一个交易日"}</span>
+          </>
+        }
+        aside={
+          point && (
+            <div className="flex flex-wrap gap-1.5">
+              <Button type="button" size="sm" variant="secondary" className="h-6 px-2 text-2xs" onClick={() => onOpenDayLedger(point.trading_date, "fills")}>
+                当日成交
+              </Button>
+              <Button type="button" size="sm" variant="secondary" className="h-6 px-2 text-2xs" onClick={() => onOpenDayLedger(point.trading_date, "positions")}>
+                当日持仓
+              </Button>
+              <Button type="button" size="sm" variant="secondary" className="h-6 px-2 text-2xs" onClick={() => onOpenDayTrace(point.trading_date)}>
+                追溯轮次
+              </Button>
+            </div>
+          )
+        }
       />
       {point ? (
-        <div className="flex flex-1 flex-col gap-3 px-4 py-2">
-          <dl className="divide-y divide-border-soft text-xs">
-            {[
-              ["日终总资产", `${yuan(point.total_equity)} 元`],
-              ["单位净值", roundDecimal(point.nav, 4)],
-              ["当日总盈亏", money(point.daily_pnl)],
-              ["当日收益率", percent(point.daily_return)],
-              ["水下回撤", maxDrawdownPercent(point.drawdown)],
-              ["总仓位占比", unsignedRatioPercent(point.exposure.position_ratio)],
-              ["持仓只数 / 现金", `${point.holding_count} 只 / ${yuan(point.cash)} 元`],
-              ["当日成交 / 费用", `${point.fill_count} 笔 / ${yuan(point.fee_amount)} 元`],
-            ].map(([label, val]) => (
-              <div key={String(label)} className="flex items-baseline justify-between gap-3 py-1.5">
-                <dt className="text-muted-foreground">{label}</dt>
-                <dd className="font-mono font-medium text-foreground tabular-nums">{val}</dd>
-              </div>
-            ))}
-          </dl>
-          <div className="flex flex-wrap gap-1.5 border-t border-border-soft py-2.5">
-            <Button type="button" size="sm" variant="secondary" onClick={() => onOpenDayLedger(point.trading_date, "fills")}>
-              当日成交
-            </Button>
-            <Button type="button" size="sm" variant="secondary" onClick={() => onOpenDayLedger(point.trading_date, "positions")}>
-              当日持仓
-            </Button>
-            <Button type="button" size="sm" variant="secondary" onClick={() => onOpenDayTrace(point.trading_date)}>
-              追溯轮次
-            </Button>
-          </div>
-        </div>
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 px-4 py-3 text-xs sm:grid-cols-4">
+          {[
+            ["日终总资产", `${yuan(point.total_equity)} 元`],
+            ["单位净值", roundDecimal(point.nav, 4)],
+            ["当日总盈亏", money(point.daily_pnl)],
+            ["当日收益率", percent(point.daily_return)],
+            ["水下回撤", maxDrawdownPercent(point.drawdown)],
+            ["总仓位占比", unsignedRatioPercent(point.exposure.position_ratio)],
+            ["持仓只数 / 现金", `${point.holding_count} 只 / ${yuan(point.cash)} 元`],
+            ["当日成交 / 费用", `${point.fill_count} 笔 / ${yuan(point.fee_amount)} 元`],
+          ].map(([label, val]) => (
+            <div key={String(label)} className="min-w-0">
+              <dt className="text-2xs text-faint">{label}</dt>
+              <dd className="mt-0.5 truncate font-mono font-medium text-foreground tabular-nums">{val}</dd>
+            </div>
+          ))}
+        </dl>
       ) : (
         <p className={note}>暂无交易日净值记录。</p>
       )}
@@ -421,23 +433,25 @@ function DrawdownCard({
   const columns = ["峰值日", "谷底", "修复日", "水下交易日", "深度", "峰谷损失（元）", ""];
 
   return (
-    <Card className="flex flex-col overflow-hidden xl:col-span-7">
+    <Card className="flex min-h-0 flex-col overflow-hidden xl:col-span-7">
       <CardHeader title="回撤区间" hint="按深度列出最深五段，并补入最长段与当前未修复段" />
-      <BacktestDrawdownChart
-        data={data}
-        height={150}
-        bands={drawdowns}
-        activeBand={active}
-        hoverDate={hoverDate}
-        onHoverDate={setHoverDate}
-        selectedDate={selectedDate}
-        onSelectDate={onSelectDate}
-      />
+      <div className="flex h-[190px] flex-col xl:h-auto xl:min-h-[120px] xl:flex-1">
+        <BacktestDrawdownChart
+          data={data}
+          fill
+          bands={drawdowns}
+          activeBand={active}
+          hoverDate={hoverDate}
+          onHoverDate={setHoverDate}
+          selectedDate={selectedDate}
+          onSelectDate={onSelectDate}
+        />
+      </div>
       {drawdowns.length === 0 ? (
         <p className={cn(note, "border-t border-border-soft")}>区间内没有低于前期峰值的交易日</p>
       ) : (
-        <div className="min-h-0 overflow-x-auto border-t border-border-soft">
-          <DataTable aria-label="回撤区间">
+        <div className="flex-none overflow-x-auto border-t border-border-soft">
+          <DataTable aria-label="回撤区间" className={dense}>
             <DataTableHeader>
               <tr>
                 {columns.map((column, i) => (
@@ -495,31 +509,22 @@ function DrawdownCard({
   );
 }
 
-/** 收益与风险：风险指标、回撤区间、滚动窗口、交易日历与分期收益放在同一张可滚动报告里。 */
+/** 回撤与波动：风险指标带、回撤区间与滚动窗口，宽屏收进一屏。 */
 export function BacktestRiskView({
   detail,
   scope,
   selectedDate,
   onSelectDate,
   onPeriod,
-  onOpenDayLedger,
-  onOpenDayTrace,
 }: {
   detail: BacktestReportDetail;
   scope: BacktestScopePerformance;
   selectedDate: string | null;
   onSelectDate: (date: string) => void;
   onPeriod: (period: AnalysisPeriod) => void;
-  onOpenDayLedger: (date: string, tab: "fills" | "positions") => void;
-  onOpenDayTrace: (date: string) => void;
 }) {
   const { risk, metrics } = scope;
   const worstMonth = risk.worst_month;
-  const [granularity, setGranularity] = useState<"month" | "year">("month");
-  const annual = granularity === "year";
-  const selectedPoint = selectedDate
-    ? scope.equity_curve.find((pt) => pt.trading_date === selectedDate)
-    : undefined;
   const lastPoint = scope.equity_curve.at(-1);
   const longest = risk.drawdowns.find((d) => d.is_longest);
   const open = risk.drawdowns.find((d) => d.recovery_date == null);
@@ -527,7 +532,7 @@ export function BacktestRiskView({
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="flex flex-col gap-3 p-3.5 sm:p-4">
+      <div className="flex flex-col gap-3 p-3.5 sm:p-4 xl:h-full xl:min-h-[560px]">
         <IntradayNotice detail={detail} />
         <RiskMetrics
           items={[
@@ -601,13 +606,13 @@ export function BacktestRiskView({
         />
 
         {detail.benchmark_carried_days.length > 0 && (
-          <details className="rounded-lg border border-border-soft bg-card px-4 py-2 text-xs text-muted-foreground">
+          <details className="flex-none rounded-lg border border-border-soft bg-card px-4 py-2 text-xs text-muted-foreground">
             <summary className="cursor-pointer text-warn-fg">基准沿用前值 {detail.benchmark_carried_days.length} 日</summary>
             <p className="mt-1 font-mono text-2xs">{detail.benchmark_carried_days.join("、")}</p>
           </details>
         )}
 
-        <div className="grid grid-cols-1 gap-3 xl:grid-cols-12">
+        <div className="grid grid-cols-1 gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-12 xl:grid-rows-1">
           <DrawdownCard
             data={scope.equity_curve}
             drawdowns={risk.drawdowns}
@@ -615,82 +620,127 @@ export function BacktestRiskView({
             onSelectDate={onSelectDate}
             onPeriod={onPeriod}
           />
-          <Card className="flex flex-col overflow-hidden xl:col-span-5">
+          <Card className="flex min-h-0 flex-col overflow-hidden xl:col-span-5">
             <CardHeader title="滚动 60 个交易日" hint="每个点为截至当日的 60 个交易日窗口" />
             {risk.rolling.length === 0 ? (
               <p className={note}>已收盘交易日不足 60 天，暂无完整窗口</p>
             ) : (
-              <BacktestRollingChart data={risk.rolling} height={220} fill />
+              <div className="flex h-[260px] flex-col xl:h-auto xl:min-h-0 xl:flex-1">
+                <BacktestRollingChart data={risk.rolling} fill />
+              </div>
             )}
           </Card>
         </div>
+      </div>
+    </div>
+  );
+}
 
-        <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-12">
-          <Card className="overflow-hidden xl:col-span-8">
-            <CardHeader
-              title={`交易日历 · ${scope.name}`}
-              aside={<CalendarLegend />}
-              hint="颜色深浅按当日总盈亏，点击格子查看当日详情，再次点击取消"
+/** 日历与分期：交易日历与当日详情在左，分期收益在右，宽屏收进一屏。 */
+export function BacktestCalendarView({
+  detail,
+  scope,
+  selectedDate,
+  onSelectDate,
+  onPeriod,
+  onOpenDayLedger,
+  onOpenDayTrace,
+}: {
+  detail: BacktestReportDetail;
+  scope: BacktestScopePerformance;
+  selectedDate: string | null;
+  onSelectDate: (date: string) => void;
+  onPeriod: (period: AnalysisPeriod) => void;
+  onOpenDayLedger: (date: string, tab: "fills" | "positions") => void;
+  onOpenDayTrace: (date: string) => void;
+}) {
+  const { risk } = scope;
+  const [granularity, setGranularity] = useState<"month" | "year">("month");
+  const annual = granularity === "year";
+  const selectedPoint = selectedDate
+    ? scope.equity_curve.find((pt) => pt.trading_date === selectedDate)
+    : undefined;
+  const lastPoint = scope.equity_curve.at(-1);
+
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="flex flex-col gap-3 p-3.5 sm:p-4 xl:h-full xl:min-h-[560px]">
+        <IntradayNotice detail={detail} />
+        <div className="grid grid-cols-1 gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1fr)_600px] xl:grid-rows-1 2xl:grid-cols-[minmax(0,1fr)_680px]">
+          <div className="flex min-h-0 flex-col gap-3">
+            <Card className="flex min-h-0 flex-col overflow-hidden xl:flex-1">
+              <CardHeader
+                title={`交易日历 · ${scope.name}`}
+                aside={<CalendarLegend />}
+                hint="颜色深浅按当日总盈亏，点击格子查看当日详情，再次点击取消"
+              />
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <PnlCalendar
+                  data={scope.equity_curve}
+                  monthly={risk.monthly_returns}
+                  selectedDate={selectedDate}
+                  onSelectDate={onSelectDate}
+                />
+              </div>
+            </Card>
+            <DayDetail
+              point={selectedPoint ?? lastPoint}
+              selected={Boolean(selectedPoint)}
+              onOpenDayLedger={onOpenDayLedger}
+              onOpenDayTrace={onOpenDayTrace}
             />
-            <PnlCalendar
-              data={scope.equity_curve}
-              monthly={risk.monthly_returns}
-              selectedDate={selectedDate}
-              onSelectDate={onSelectDate}
-            />
-          </Card>
-          <DayDetail
-            point={selectedPoint ?? lastPoint}
-            selected={Boolean(selectedPoint)}
-            onOpenDayLedger={onOpenDayLedger}
-            onOpenDayTrace={onOpenDayTrace}
+          </div>
+
+          <ScrollTableCard
+            dense
+            title={annual ? "年度收益" : "月度收益"}
+            aside={
+              <ToggleGroup
+                value={[granularity]}
+                onValueChange={(vals) => {
+                  const next = vals[0] as "month" | "year" | undefined;
+                  if (next) setGranularity(next);
+                }}
+                aria-label="分期收益粒度切换"
+              >
+                <ToggleGroupItem value="month" className="h-6 px-2.5 text-2xs">
+                  按月
+                </ToggleGroupItem>
+                <ToggleGroupItem value="year" className="h-6 px-2.5 text-2xs">
+                  按年
+                </ToggleGroupItem>
+              </ToggleGroup>
+            }
+            columns={["期间", "交易日", "盈亏（元）", "收益率", "基准", "超额", "费用（元）"]}
+            data={[...(annual ? risk.yearly_returns : risk.monthly_returns)].reverse()}
+            pageSize={24}
+            cells={(p) => [
+              <span className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  className={cn(link, "font-mono")}
+                  title={`${p.start_date} ~ ${p.end_date}`}
+                  aria-label={`查看 ${p.start_date} 至 ${p.end_date} 的收益归因`}
+                  onClick={() => onPeriod({ start_date: p.start_date, end_date: p.end_date })}
+                >
+                  {p.start_date.slice(0, annual ? 4 : 7)}
+                  <LinkArrow />
+                </button>
+                {p.partial && (
+                  <span className="text-2xs text-warn-fg" title={`实际区间 ${p.start_date} ~ ${p.end_date}`}>
+                    部分
+                  </span>
+                )}
+              </span>,
+              p.trading_days,
+              money(p.pnl),
+              percent(p.return_rate),
+              percent(p.benchmark_return),
+              percent(p.excess_return),
+              yuan(p.fees),
+            ]}
           />
         </div>
-
-        <ScrollTableCard
-          title={annual ? "年度收益" : "月度收益"}
-          aside={
-            <ToggleGroup
-              value={[granularity]}
-              onValueChange={(vals) => {
-                const next = vals[0] as "month" | "year" | undefined;
-                if (next) setGranularity(next);
-              }}
-              aria-label="分期收益粒度切换"
-            >
-              <ToggleGroupItem value="month" className="h-6 px-2.5 text-2xs">
-                按月
-              </ToggleGroupItem>
-              <ToggleGroupItem value="year" className="h-6 px-2.5 text-2xs">
-                按年
-              </ToggleGroupItem>
-            </ToggleGroup>
-          }
-          columns={["期间", "实际区间", "交易日", "盈亏（元）", "收益率", "基准", "超额", "费用（元）"]}
-          leftColumns={2}
-          data={[...(annual ? risk.yearly_returns : risk.monthly_returns)].reverse()}
-          pageSize={24}
-          cells={(p) => [
-            <button
-              type="button"
-              className={cn(link, "font-mono")}
-              onClick={() => onPeriod({ start_date: p.start_date, end_date: p.end_date })}
-            >
-              {p.start_date.slice(0, annual ? 4 : 7)}
-              <LinkArrow />
-            </button>,
-            <span className="text-muted-foreground">
-              {p.start_date} ~ {p.end_date}
-              {p.partial && <span className="ml-1.5 font-sans text-warn-fg">部分覆盖</span>}
-            </span>,
-            p.trading_days,
-            money(p.pnl),
-            percent(p.return_rate),
-            percent(p.benchmark_return),
-            percent(p.excess_return),
-            yuan(p.fees),
-          ]}
-        />
       </div>
     </div>
   );
@@ -838,6 +888,7 @@ export function BacktestAttributionView({
 
           <ScrollTableCard
             className="xl:col-span-8"
+            dense
             title="证券贡献"
             aside={<span className="text-2xs text-faint">点击证券查看区间委托</span>}
             footerNote="净贡献 = 卖出已实现盈亏 + 浮盈变动 + 现金分红。费用已计入盈亏，单位为元。"
@@ -887,6 +938,7 @@ export function BacktestTradesView({
         <div className="grid flex-none grid-cols-1 gap-3 xl:grid-cols-12">
           <ScrollTableCard
             className="xl:col-span-6"
+            dense
             title="卖出平仓统计"
             columns={["口径", "样本", "胜率", "盈亏比", "利润因子", "均盈亏", "最大盈 / 亏", "连盈 / 亏"]}
             data={[orders, fills]}
@@ -913,7 +965,7 @@ export function BacktestTradesView({
                 </span>
               }
             />
-            <DataTable aria-label="品种费用 · 按有成交原单累计计费（元）">
+            <DataTable aria-label="品种费用 · 按有成交原单累计计费（元）" className={dense}>
               <DataTableHeader>
                 <tr>
                   <DataTableHead>品种</DataTableHead>

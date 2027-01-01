@@ -24,6 +24,7 @@ import { cn } from "@/shared/lib/utils";
 import {
   BacktestAttributionView,
   BacktestCapitalView,
+  BacktestCalendarView,
   BacktestRiskView,
   BacktestTradesView,
 } from "./analysis";
@@ -225,7 +226,14 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
 
   const sections: ReportSection[] = [
     { id: "overview", label: "概览", tabs: [{ id: "overview", label: "概览" }] },
-    { id: "risk", label: "收益与风险", tabs: [{ id: "risk", label: "收益与风险" }] },
+    {
+      id: "risk",
+      label: "收益与风险",
+      tabs: [
+        { id: "risk", label: "回撤与波动" },
+        { id: "calendar", label: "日历与分期" },
+      ],
+    },
     { id: "attribution", label: "收益归因", tabs: [{ id: "attribution", label: "收益归因" }] },
     { id: "trades", label: "交易统计", tabs: [{ id: "trades", label: "交易统计" }] },
     {
@@ -624,7 +632,7 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
             onToggleDate={toggleDate}
             onOpenDiagnostics={() => handleTabChange("diagnostics")}
             onOpenAttribution={openAttribution}
-            onOpenRisk={() => handleTabChange("risk")}
+            onOpenRisk={handleTabChange}
             onOpenDayLedger={openDayLedger}
             onOpenDayTrace={openDayTrace}
             onSelectUnit={(unitId) => updateSearch({ unit: unitId }, { replace: true })}
@@ -633,6 +641,16 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
 
         {activeTab === "risk" && activeScope && (
           <BacktestRiskView
+            detail={detail}
+            scope={activeScope}
+            selectedDate={selectedDate}
+            onSelectDate={toggleDate}
+            onPeriod={openAttribution}
+          />
+        )}
+
+        {activeTab === "calendar" && activeScope && (
+          <BacktestCalendarView
             detail={detail}
             scope={activeScope}
             selectedDate={selectedDate}
