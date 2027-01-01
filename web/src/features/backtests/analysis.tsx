@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { backtestAttributionQueryOptions } from "@/shared/api/queries";
 import type {
+  BacktestAttribution,
   BacktestEquityPoint,
   BacktestReportDetail,
   BacktestScopePerformance,
@@ -77,7 +78,7 @@ function ScrollTableCard<T>({
         {data.length === 0 ? (
           <p className={note}>{empty}</p>
         ) : (
-          <DataTable aria-label={title}>
+          <DataTable aria-label={title} containerClassName="overflow-visible">
             <DataTableHeader>
               <tr>
                 {columns.map((column, i) => (
@@ -119,6 +120,69 @@ function ScrollTableCard<T>({
           onPageChange={page.setPage}
           density="compact"
         />
+      )}
+    </Card>
+  );
+}
+
+type ContributionRow = BacktestAttribution["by_unit"][number];
+
+/** 分组贡献：每行一个净贡献读数与占比条，下方一行列出已实现、浮盈变动和期末市值。 */
+function ContributionCard({
+  title,
+  rows,
+  label,
+  className,
+}: {
+  title: string;
+  rows: readonly (readonly [key: string, row: ContributionRow])[];
+  label: (key: string, row: ContributionRow) => ReactNode;
+  className?: string;
+}) {
+  const maxAbs = Math.max(0, ...rows.map(([, r]) => Math.abs(Number(r.total_pnl) || 0)));
+  return (
+    <Card className={cn("flex min-h-0 flex-col overflow-hidden", className)}>
+      <CardHeader title={title} aside={<span className="text-2xs text-faint">净贡献（元） · 占期初资产</span>} />
+      {rows.length === 0 ? (
+        <p className={note}>暂无记录</p>
+      ) : (
+        <ul aria-label={title} className="min-h-0 flex-1 divide-y divide-border-soft overflow-y-auto">
+          {rows.map(([key, r]) => {
+            const v = Number(r.total_pnl) || 0;
+            const width = maxAbs > 0 ? Math.max(2, (Math.abs(v) / maxAbs) * 100) : 0;
+            return (
+              <li key={key} className="px-4 py-2.5">
+                <div className="flex items-baseline justify-between gap-3 text-xs">
+                  <span className="min-w-0 truncate font-medium text-foreground">{label(key, r)}</span>
+                  <span className="flex flex-none items-baseline gap-2.5 font-mono tabular-nums">
+                    <span className="font-semibold">{money(r.total_pnl)}</span>
+                    <span className="min-w-16 text-right text-2xs">{percent(r.contribution)}</span>
+                  </span>
+                </div>
+                <div aria-hidden className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
+                  <div
+                    className={cn("h-full rounded-full", v >= 0 ? "bg-gain/75" : "bg-loss/75")}
+                    style={{ width: `${width}%` }}
+                  />
+                </div>
+                <dl className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-2xs text-faint">
+                  {(
+                    [
+                      ["已实现", money(r.realized_pnl)],
+                      ["浮盈变动", money(r.unrealized_change)],
+                      ["期末市值", yuan(r.ending_value)],
+                    ] as const
+                  ).map(([name, value]) => (
+                    <div key={name} className="flex items-baseline gap-1.5">
+                      <dt>{name}</dt>
+                      <dd className="font-mono text-muted-foreground tabular-nums">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </li>
+            );
+          })}
+        </ul>
       )}
     </Card>
   );
@@ -669,15 +733,7 @@ export function BacktestAttributionView({
 
   const range = { start_date: data.start_date, end_date: data.end_date };
   const names = new Map(detail.locked_config.units.map((u) => [u.unit_id, u.name]));
-  const compactCols = ["净贡献", "占期初", "已实现", "浮盈变动", "期末市值"];
-  const compactVals = (row: (typeof data.by_unit)[number]) => [
-    money(row.total_pnl),
-    percent(row.contribution),
-    money(row.realized_pnl),
-    money(row.unrealized_change),
-    yuan(row.ending_value),
-  ];
-  const fullCols = ["净贡献", "占期初资产", "已实现", "浮盈变动", "分红", "已含费用", "成交额", "期末市值"];
+  const fullCols = ["净贡献", "占期初", "已实现", "浮盈变动", "分红", "已含费用", "成交额", "期末市值"];
   const fullVals = (row: (typeof data.by_unit)[number]) => [
     money(row.total_pnl),
     percent(row.contribution),
@@ -690,121 +746,120 @@ export function BacktestAttributionView({
   ];
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3.5 sm:p-4">
-      <Card className="flex flex-none flex-wrap items-center justify-between gap-3 px-4 py-2.5">
-        <dl className="flex flex-wrap gap-x-6 gap-y-1.5 text-xs">
-          <div>
-            <dt className="text-2xs text-muted-foreground">归因区间</dt>
-            <dd className="mt-0.5 font-mono text-[13px] font-semibold tabular-nums">
-              {data.start_date} — {data.end_date}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-2xs text-muted-foreground">期初资产（元）</dt>
-            <dd className="mt-0.5 font-mono text-[13px] font-semibold tabular-nums">
-              {yuan(data.opening_equity)}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-2xs text-muted-foreground">区间盈亏（元）</dt>
-            <dd className="mt-0.5 font-mono text-[13px] font-semibold tabular-nums">
-              {money(data.total_pnl)}
-            </dd>
-          </div>
-        </dl>
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="flex flex-col gap-3 p-3.5 sm:p-4 xl:h-full xl:min-h-[520px]">
+        <Card className="flex flex-none flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+          <dl className="flex flex-wrap gap-x-6 gap-y-1.5 text-xs">
+            <div>
+              <dt className="text-2xs text-muted-foreground">归因区间</dt>
+              <dd className="mt-0.5 font-mono text-[13px] font-semibold tabular-nums">
+                {data.start_date} — {data.end_date}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-2xs text-muted-foreground">期初资产（元）</dt>
+              <dd className="mt-0.5 font-mono text-[13px] font-semibold tabular-nums">
+                {yuan(data.opening_equity)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-2xs text-muted-foreground">区间盈亏（元）</dt>
+              <dd className="mt-0.5 font-mono text-[13px] font-semibold tabular-nums">
+                {money(data.total_pnl)}
+              </dd>
+            </div>
+          </dl>
 
-        <form
-          className="flex flex-wrap items-center gap-1.5"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (startInput && endInput && startInput <= endInput) {
-              onPeriodChange({ start_date: startInput, end_date: endInput });
-            }
-          }}
-        >
-          <Input
-            type="date"
-            aria-label="归因开始日期"
-            value={startInput}
-            min={detail.summary.start_date}
-            max={detail.summary.end_date}
-            onChange={(e) => setStartInput(e.target.value)}
-            className="h-7 w-34 font-mono text-xs tabular-nums"
-          />
-          <span className="text-2xs text-faint">至</span>
-          <Input
-            type="date"
-            aria-label="归因结束日期"
-            value={endInput}
-            min={detail.summary.start_date}
-            max={detail.summary.end_date}
-            onChange={(e) => setEndInput(e.target.value)}
-            className="h-7 w-34 font-mono text-xs tabular-nums"
-          />
-          <Button type="submit" size="sm" variant="secondary" className="h-7 px-2.5 text-2xs">
-            应用区间
-          </Button>
-          {period && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="h-7 px-2 text-2xs text-primary"
-              onClick={() => onPeriodChange(undefined)}
-            >
-              恢复全期
+          <form
+            className="flex flex-wrap items-center gap-1.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (startInput && endInput && startInput <= endInput) {
+                onPeriodChange({ start_date: startInput, end_date: endInput });
+              }
+            }}
+          >
+            <Input
+              type="date"
+              aria-label="归因开始日期"
+              value={startInput}
+              min={detail.summary.start_date}
+              max={detail.summary.end_date}
+              onChange={(e) => setStartInput(e.target.value)}
+              className="h-7 w-34 font-mono text-xs tabular-nums"
+            />
+            <span className="text-2xs text-faint">至</span>
+            <Input
+              type="date"
+              aria-label="归因结束日期"
+              value={endInput}
+              min={detail.summary.start_date}
+              max={detail.summary.end_date}
+              onChange={(e) => setEndInput(e.target.value)}
+              className="h-7 w-34 font-mono text-xs tabular-nums"
+            />
+            <Button type="submit" size="sm" variant="secondary" className="h-7 px-2.5 text-2xs">
+              应用区间
             </Button>
-          )}
-        </form>
-      </Card>
+            {period && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2 text-2xs text-primary"
+                onClick={() => onPeriodChange(undefined)}
+              >
+                恢复全期
+              </Button>
+            )}
+          </form>
+        </Card>
 
-      <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-12">
-        <div className="contents">
+        <div className="grid grid-cols-1 gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-12 xl:grid-rows-1">
+          <div className="flex min-h-0 flex-col gap-3 xl:col-span-4">
+            <ContributionCard
+              className="flex-none"
+              title="品种贡献"
+              rows={Object.entries(data.by_asset)}
+              label={(asset) => (asset === "etf" ? "场内 ETF" : "普通股票")}
+            />
+            <ContributionCard
+              className="xl:flex-1"
+              title="单元贡献"
+              rows={data.by_unit.map((r) => [r.unit_id ?? "", r] as const)}
+              label={(unitId) => (
+                <button type="button" className={link} onClick={() => onLedger(range, unitId)}>
+                  {names.get(unitId)}
+                  <LinkArrow />
+                </button>
+              )}
+            />
+          </div>
+
           <ScrollTableCard
-            className="xl:col-span-5"
-            title="品种贡献"
-            columns={["品种", ...compactCols]}
-            data={Object.entries(data.by_asset)}
-            cells={([asset, r]) => [asset === "etf" ? "场内 ETF" : "普通股票", ...compactVals(r)]}
-          />
-          <ScrollTableCard
-            className="xl:col-span-7"
-            title="单元贡献"
-            columns={["单元", ...compactCols]}
-            data={data.by_unit}
+            className="xl:col-span-8"
+            title="证券贡献"
+            aside={<span className="text-2xs text-faint">点击证券查看区间委托</span>}
+            footerNote="净贡献 = 卖出已实现盈亏 + 浮盈变动 + 现金分红。费用已计入盈亏，单位为元。"
+            columns={["证券", ...fullCols]}
+            data={data.by_security}
             cells={(r) => [
-              <button type="button" className={link} onClick={() => onLedger(range, r.unit_id!)}>
-                {names.get(r.unit_id!)}
-                <LinkArrow />
-              </button>,
-              ...compactVals(r),
+              r.security && (
+                <button
+                  type="button"
+                  className={link}
+                  onClick={() =>
+                    onLedger({ ...range, symbol: `${r.security!.market}.${r.security!.code}` })
+                  }
+                >
+                  <SecurityLabel security={r.security} />
+                  <LinkArrow />
+                </button>
+              ),
+              ...fullVals(r),
             ]}
           />
         </div>
-
-        <ScrollTableCard
-          className="xl:col-span-12"
-          title="证券贡献"
-          aside={<span className="text-2xs text-faint">点击证券查看区间委托</span>}
-          footerNote="净贡献 = 卖出已实现盈亏 + 浮盈变动 + 现金分红。费用已计入盈亏，单位为元。"
-          columns={["证券", ...fullCols]}
-          data={data.by_security}
-          cells={(r) => [
-            r.security && (
-              <button
-                type="button"
-                className={link}
-                onClick={() =>
-                  onLedger({ ...range, symbol: `${r.security!.market}.${r.security!.code}` })
-                }
-              >
-                <SecurityLabel security={r.security} />
-                <LinkArrow />
-              </button>
-            ),
-            ...fullVals(r),
-          ]}
-        />
       </div>
     </div>
   );
@@ -821,113 +876,116 @@ export function BacktestTradesView({
 }) {
   const { orders, fills, fees, distributions } = scope.analysis;
   const { analysis, equity_curve: curve } = scope;
+  const stat = "font-mono font-semibold text-foreground tabular-nums";
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="flex flex-col gap-3 p-3.5 sm:p-4">
-        <Card className="overflow-hidden">
+      <div className="flex flex-col gap-3 p-3.5 sm:p-4 xl:h-full xl:min-h-[600px]">
+        <Card className="flex-none overflow-hidden">
           <OrderStatsPanel stats={orders} />
         </Card>
 
-        <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-12">
-          <div className="flex flex-col gap-3 xl:col-span-6">
-            <ScrollTableCard
-              title="卖出平仓统计"
-              columns={["口径", "样本", "胜率", "盈亏比", "利润因子", "均盈亏", "最大盈 / 亏", "连盈 / 亏"]}
-              data={[orders, fills]}
-              cells={(row) => [
-                row === orders ? "卖出原单" : "逐笔成交",
-                row.count,
-                unsignedRatioPercent(row.win_rate),
-                roundDecimal(row.profit_loss_ratio, 2),
-                roundDecimal(row.profit_factor, 2),
-                money(row.avg_pnl),
-                <span className="whitespace-nowrap">
-                  {money(row.best_pnl)} / {money(row.worst_pnl)}
-                </span>,
-                `${row.max_win_streak} / ${row.max_loss_streak}`,
-              ]}
+        <div className="grid flex-none grid-cols-1 gap-3 xl:grid-cols-12">
+          <ScrollTableCard
+            className="xl:col-span-6"
+            title="卖出平仓统计"
+            columns={["口径", "样本", "胜率", "盈亏比", "利润因子", "均盈亏", "最大盈 / 亏", "连盈 / 亏"]}
+            data={[orders, fills]}
+            cells={(row) => [
+              row === orders ? "卖出原单" : "逐笔成交",
+              row.count,
+              unsignedRatioPercent(row.win_rate),
+              roundDecimal(row.profit_loss_ratio, 2),
+              roundDecimal(row.profit_factor, 2),
+              money(row.avg_pnl),
+              <span className="whitespace-nowrap">
+                {money(row.best_pnl)} / {money(row.worst_pnl)}
+              </span>,
+              `${row.max_win_streak} / ${row.max_loss_streak}`,
+            ]}
+          />
+
+          <Card className="flex flex-col overflow-hidden xl:col-span-6">
+            <CardHeader
+              title="交易费用"
+              aside={
+                <span className="font-mono text-2xs text-muted-foreground tabular-nums">
+                  每万元成交费用 {roundDecimal(fees.fee_turnover_bps)} 元 · 费用占毛利 {unsignedRatioPercent(fees.fee_drag_ratio)}
+                </span>
+              }
             />
-
-            <Card className="overflow-hidden">
-              <CardHeader
-                title="交易费用"
-                aside={
-                  <span className="font-mono text-2xs text-muted-foreground tabular-nums">
-                    每万元成交费用 {roundDecimal(fees.fee_turnover_bps)} 元 · 费用占毛利 {unsignedRatioPercent(fees.fee_drag_ratio)}
-                  </span>
-                }
-              />
-              <dl className="flex flex-wrap gap-x-6 gap-y-1.5 border-b border-border-soft bg-inset/35 px-4 py-2 text-2xs">
-                {[
-                  ["双边成交额", `${yuan(fees.total_turnover)} 元`],
-                  ["总费用", `${yuan(fees.total_fees)} 元`],
-                  ["最低佣金触发率", unsignedRatioPercent(fees.min_commission_ratio)],
-                ].map(([label, value]) => (
-                  <div key={label}>
-                    <dt className="text-faint">{label}</dt>
-                    <dd className="font-mono font-semibold text-foreground tabular-nums">{value}</dd>
-                  </div>
+            <DataTable aria-label="品种费用 · 按有成交原单累计计费（元）">
+              <DataTableHeader>
+                <tr>
+                  <DataTableHead>品种</DataTableHead>
+                  <DataTableHead numeric>成交额</DataTableHead>
+                  <DataTableHead numeric>佣金</DataTableHead>
+                  <DataTableHead numeric>印花税</DataTableHead>
+                  <DataTableHead numeric>过户费</DataTableHead>
+                  <DataTableHead numeric>总费用</DataTableHead>
+                  <DataTableHead numeric>最低佣金率</DataTableHead>
+                </tr>
+              </DataTableHeader>
+              <DataTableBody>
+                {scope.analysis.asset_fees.map((row) => (
+                  <DataTableRow key={row.asset}>
+                    <DataTableCell>{row.asset === "etf" ? "场内 ETF" : "普通股票"}</DataTableCell>
+                    <DataTableCell numeric>{yuan(row.fees.total_turnover)}</DataTableCell>
+                    <DataTableCell numeric>{yuan(row.commission)}</DataTableCell>
+                    <DataTableCell numeric>{yuan(row.stamp_tax)}</DataTableCell>
+                    <DataTableCell numeric>{yuan(row.transfer)}</DataTableCell>
+                    <DataTableCell numeric>{yuan(row.fees.total_fees)}</DataTableCell>
+                    <DataTableCell numeric>{unsignedRatioPercent(row.fees.min_commission_ratio)}</DataTableCell>
+                  </DataTableRow>
                 ))}
-              </dl>
-              <DataTable aria-label="品种费用 · 按有成交原单累计计费（元）">
-                <DataTableHeader>
-                  <tr>
-                    <DataTableHead>品种</DataTableHead>
-                    <DataTableHead numeric>成交额</DataTableHead>
-                    <DataTableHead numeric>佣金</DataTableHead>
-                    <DataTableHead numeric>印花税</DataTableHead>
-                    <DataTableHead numeric>过户费</DataTableHead>
-                    <DataTableHead numeric>总费用</DataTableHead>
-                    <DataTableHead numeric>最低佣金率</DataTableHead>
-                  </tr>
-                </DataTableHeader>
-                <DataTableBody>
-                  {scope.analysis.asset_fees.map((row) => (
-                    <DataTableRow key={row.asset}>
-                      <DataTableCell>{row.asset === "etf" ? "场内 ETF" : "普通股票"}</DataTableCell>
-                      <DataTableCell numeric>{yuan(row.fees.total_turnover)}</DataTableCell>
-                      <DataTableCell numeric>{yuan(row.commission)}</DataTableCell>
-                      <DataTableCell numeric>{yuan(row.stamp_tax)}</DataTableCell>
-                      <DataTableCell numeric>{yuan(row.transfer)}</DataTableCell>
-                      <DataTableCell numeric>{yuan(row.fees.total_fees)}</DataTableCell>
-                      <DataTableCell numeric>{unsignedRatioPercent(row.fees.min_commission_ratio)}</DataTableCell>
-                    </DataTableRow>
-                  ))}
-                </DataTableBody>
-              </DataTable>
-            </Card>
-          </div>
-
-          <Card className="overflow-hidden xl:col-span-6">
-            <CardHeader title="平仓分布" />
-            <DistributionPanel distributions={distributions} batching />
-            <p className="border-t border-border-soft bg-inset/35 px-4 py-2 text-2xs text-muted-foreground">
-              每笔卖出按实际匹配的买入批次拆分，净卖出款按数量分配至分。持有天数按交易日计算，买入当日记 0 天。
-            </p>
+                {scope.analysis.asset_fees.length !== 1 && (
+                  <DataTableRow className="bg-inset/35 font-semibold">
+                    <DataTableCell>合计</DataTableCell>
+                    <DataTableCell numeric>{yuan(fees.total_turnover)}</DataTableCell>
+                    <DataTableCell numeric className="text-faint">—</DataTableCell>
+                    <DataTableCell numeric className="text-faint">—</DataTableCell>
+                    <DataTableCell numeric className="text-faint">—</DataTableCell>
+                    <DataTableCell numeric>{yuan(fees.total_fees)}</DataTableCell>
+                    <DataTableCell numeric>{unsignedRatioPercent(fees.min_commission_ratio)}</DataTableCell>
+                  </DataTableRow>
+                )}
+              </DataTableBody>
+            </DataTable>
           </Card>
         </div>
 
-        <Card className="overflow-hidden">
-          <CardHeader
-            title="仓位与集中度"
-            hint="点击曲线任一交易日查看当日持仓"
-          />
-          <dl className="flex flex-wrap gap-x-7 gap-y-1.5 border-b border-border-soft px-4 py-2 text-2xs">
-            {[
-              ["平均仓位", unsignedRatioPercent(analysis.average_position)],
-              ["最高仓位", unsignedRatioPercent(analysis.maximum_position)],
-              ["收盘空仓", `${analysis.cash_days} 日`],
-              ["期末异常估值占总资产", unsignedRatioPercent(analysis.unsettled_ratio)],
-              ["现金核对差异", `${curve.filter((p) => Number(p.cash_flow.difference) !== 0).length} 日`],
-            ].map(([label, value]) => (
-              <div key={label}>
-                <dt className="text-faint">{label}</dt>
-                <dd className="mt-0.5 font-mono text-[13px] font-semibold text-foreground tabular-nums">{value}</dd>
-              </div>
-            ))}
-          </dl>
-          <BacktestPositionChart data={curve} height={200} selectedDate={selectedDate} onSelectDate={onSelectDay} />
-        </Card>
+        <div className="grid grid-cols-1 gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-12 xl:grid-rows-1">
+          <Card className="flex min-h-0 flex-col overflow-hidden xl:col-span-5">
+            <CardHeader title="平仓分布" />
+            <DistributionPanel distributions={distributions} batching fill />
+            <p className="flex-none border-t border-border-soft bg-inset/35 px-4 py-2 text-2xs text-muted-foreground">
+              每笔卖出按实际匹配的买入批次拆分，净卖出款按数量分配至分。持有天数按交易日计算，买入当日记 0 天。
+            </p>
+          </Card>
+
+          <Card className="flex min-h-[320px] flex-col overflow-hidden xl:col-span-7 xl:min-h-0">
+            <CardHeader
+              title="仓位与集中度"
+              hint="点击曲线任一交易日查看当日持仓"
+              aside={
+                <dl className="flex flex-wrap justify-end gap-x-4 gap-y-1 text-2xs">
+                  {[
+                    ["平均仓位", unsignedRatioPercent(analysis.average_position)],
+                    ["最高仓位", unsignedRatioPercent(analysis.maximum_position)],
+                    ["收盘空仓", `${analysis.cash_days} 日`],
+                    ["期末异常估值占总资产", unsignedRatioPercent(analysis.unsettled_ratio)],
+                    ["现金核对差异", `${curve.filter((p) => Number(p.cash_flow.difference) !== 0).length} 日`],
+                  ].map(([label, value]) => (
+                    <div key={label} className="flex items-baseline gap-1.5">
+                      <dt className="text-faint">{label}</dt>
+                      <dd className={stat}>{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              }
+            />
+            <BacktestPositionChart data={curve} fill selectedDate={selectedDate} onSelectDate={onSelectDay} />
+          </Card>
+        </div>
       </div>
     </div>
   );

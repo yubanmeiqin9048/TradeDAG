@@ -76,9 +76,12 @@ export function OrderStatsPanel({ stats }: { stats: OverviewPerformanceSummary["
 export function DistributionPanel({
   distributions,
   batching = false,
+  fill = false,
 }: {
   distributions: OverviewDistributions;
   batching?: boolean;
+  /** 随父级 flex 容器伸缩：分布行均分可用高度（单行不超过 48px），超出时内部滚动。 */
+  fill?: boolean;
 }) {
   const [selectedKind, setKind] = useState<DistKind>("return");
   const showMonthly = !batching && distributions.monthly_pnl.length > 0;
@@ -94,8 +97,8 @@ export function DistributionPanel({
   const maxCount = Math.max(1, ...buckets.map((b) => b.count));
 
   return (
-    <div className="@container flex flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/45 px-4 py-1.5">
+    <div className={cn("@container flex flex-col", fill && "min-h-0 flex-1")}>
+      <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/45 px-4 py-1.5">
         <ToggleGroup<DistKind>
           className="flex-wrap"
           value={[kind]}
@@ -144,13 +147,21 @@ export function DistributionPanel({
       ) : kind === "monthly" ? (
         <MonthlyBreakdownTable rows={distributions.monthly_pnl} />
       ) : (
-        <div className="max-h-[192px] divide-y divide-border-soft overflow-y-auto px-4 py-0.5">
+        <div
+          className={cn(
+            "divide-y divide-border-soft overflow-y-auto px-4 py-0.5",
+            fill ? "flex min-h-0 flex-1 flex-col" : "max-h-[192px]",
+          )}
+        >
           {buckets.map((b) => {
             const widthPct = b.count > 0 ? Math.max(4, Math.round((b.count / maxCount) * 100)) : 0;
             return (
               <div
                 key={b.key}
-                className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-3 gap-y-1 py-1.5 text-xs @[440px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
+                className={cn(
+                  "grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-3 gap-y-1 py-1.5 text-xs @[440px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]",
+                  fill && "max-h-12 flex-1",
+                )}
               >
                 <div className="truncate font-medium text-foreground" title={b.label}>
                   {b.label}
@@ -170,13 +181,13 @@ export function DistributionPanel({
                   </span>
                 </div>
                 <div className="col-span-2 flex items-center justify-between gap-3 font-mono text-2xs tabular-nums @[440px]:col-span-1 @[440px]:justify-end">
-                  <span className="text-muted-foreground">
+                  <span className="text-muted-foreground @[440px]:min-w-[5.5rem] @[440px]:text-right">
                     {batching ? "批次胜率" : "逐笔胜率"} {b.win_rate != null ? unsignedRatioPercent(b.win_rate, 0) : "—"}
                   </span>
-                  <span className={cn("@[440px]:hidden @[560px]:inline", pnlToneClass(b.avg_return))}>
+                  <span className={cn("@[440px]:hidden @[560px]:inline-block @[560px]:min-w-[5.5rem] @[560px]:text-right", pnlToneClass(b.avg_return))}>
                     {batching ? "批均" : "笔均"} {b.avg_return != null ? signedPct(b.avg_return) : "—"}
                   </span>
-                  <span className={cn("min-w-[72px] text-right font-semibold", pnlToneClass(b.total_pnl))}>
+                  <span className={cn("min-w-[88px] text-right font-semibold", pnlToneClass(b.total_pnl))}>
                     {b.count > 0 ? signedYuan(b.total_pnl) : "—"}
                   </span>
                 </div>
