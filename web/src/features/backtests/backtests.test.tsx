@@ -2566,3 +2566,58 @@ it("交易统计持仓周期支持在报告详情中下钻成交明细与直达�
   expect(window.location.hash).toContain("node=node-open-99");
   expect(window.location.hash).toContain("symbol=SZ000001");
 });
+
+it("回测报告概览与四项分析视图在宽屏直接锁定一屏高度而非依赖视口高度媒体查询", async () => {
+  const user = userEvent.setup();
+  mockBaseShell();
+  const detail = makeReportDetailFixture();
+  vi.spyOn(api, "getBacktestReport").mockResolvedValue(detail);
+  vi.spyOn(api, "getBacktestAttribution").mockResolvedValue({
+    start_date: detail.summary.start_date,
+    end_date: detail.summary.end_date,
+    opening_equity: "1500000.00",
+    total_pnl: "276750.00",
+    positive_security_count: 1,
+    negative_security_count: 0,
+    ex_top_one_pnl: "0.00",
+    ex_top_one_return: "0.0000",
+    ex_top_three_pnl: "0.00",
+    ex_top_three_return: "0.0000",
+    by_asset: {},
+    by_unit: [],
+    by_node: [],
+    by_security: [],
+  });
+
+  window.history.replaceState(null, "", "#/backtests/bt-detail-1");
+  const { container } = renderApp();
+
+  const assertOneScreenContainer = () => {
+    const scrollWrap = container.querySelector("div.min-h-0.flex-1.overflow-y-auto");
+    expect(scrollWrap).not.toBeNull();
+    const inner = scrollWrap!.firstElementChild as HTMLElement | null;
+    expect(inner).not.toBeNull();
+    expect(inner!.className.split(/\s+/)).toContain("xl:h-full");
+    expect(inner!.className).not.toContain("min-height:");
+  };
+
+  await screen.findByRole("region", { name: "核心回测绩效指标" });
+  assertOneScreenContainer();
+
+  const reportNav = screen.getByRole("navigation", { name: "回测报告导航" });
+  await user.click(within(reportNav).getByRole("button", { name: "收益与风险" }));
+  await screen.findByText("回撤区间");
+  assertOneScreenContainer();
+
+  await user.click(within(reportNav).getByRole("button", { name: "日历与分期" }));
+  await screen.findByText(/交易日历/);
+  assertOneScreenContainer();
+
+  await user.click(within(reportNav).getByRole("button", { name: "收益归因" }));
+  await screen.findByText("证券贡献");
+  assertOneScreenContainer();
+
+  await user.click(within(reportNav).getByRole("button", { name: "交易统计" }));
+  await screen.findByRole("region", { name: "卖出原单统计" });
+  assertOneScreenContainer();
+});

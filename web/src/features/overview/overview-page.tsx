@@ -535,8 +535,8 @@ export function OverviewPage() {
   const tableContainerClass = cn(
     "min-h-[280px] max-h-[min(520px,62vh)] flex-1 overflow-auto",
     analyticsOpen
-      ? "[@media(min-height:980px)]:@[1020px]:min-h-0 [@media(min-height:980px)]:@[1020px]:max-h-none"
-      : "[@media(min-height:760px)]:@[820px]:min-h-0 [@media(min-height:760px)]:@[820px]:max-h-none",
+      ? "[@media(min-height:800px)]:@[1020px]:min-h-0 [@media(min-height:800px)]:@[1020px]:max-h-none"
+      : "[@media(min-height:600px)]:@[820px]:min-h-0 [@media(min-height:600px)]:@[820px]:max-h-none",
   );
 
   return (
@@ -666,8 +666,8 @@ export function OverviewPage() {
           className={cn(
             "flex min-h-full flex-col gap-2.5 px-3 py-2.5 sm:px-5 sm:py-3",
             analyticsOpen
-              ? "[@media(min-height:980px)]:@[1020px]:h-full"
-              : "[@media(min-height:760px)]:@[820px]:h-full",
+              ? "[@media(min-height:800px)]:@[1020px]:h-full"
+              : "[@media(min-height:600px)]:@[820px]:h-full",
           )}
         >
           {overview.error && <ErrorBanner error={overview.error} className="flex-none" />}
@@ -1166,8 +1166,8 @@ export function OverviewPage() {
             className={cn(
               "flex flex-1 flex-col",
               analyticsOpen
-                ? "[@media(min-height:980px)]:@[1020px]:min-h-0"
-                : "[@media(min-height:760px)]:@[820px]:min-h-0",
+                ? "[@media(min-height:800px)]:@[1020px]:min-h-0"
+                : "[@media(min-height:600px)]:@[820px]:min-h-0",
             )}
           >
             <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">

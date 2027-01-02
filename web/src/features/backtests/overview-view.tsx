@@ -467,8 +467,7 @@ export function BacktestOverviewView({
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      {/* 宽屏按视口高度排成一屏；视口过矮时由最小高度兜底改为滚动，避免图表被裁切。 */}
-      <div className="flex flex-col gap-3 p-3.5 sm:p-4 xl:h-full xl:min-h-[650px]">
+      <div className="flex flex-col gap-3 p-3.5 sm:p-4 xl:h-full xl:min-h-[600px]">
         {detail.assumptions && (
           <BacktestHealthStrip
             assumptions={detail.assumptions}
@@ -527,7 +526,7 @@ export function BacktestOverviewView({
                 </div>
               }
             />
-            <div className="flex min-h-[190px] flex-[2] flex-col">
+            <div className="flex min-h-[170px] flex-[2] flex-col">
               <BacktestNavChart
                 {...chartSync}
                 fill

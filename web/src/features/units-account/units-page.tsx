@@ -184,7 +184,7 @@ export function UnitsPage({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3.5 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4 [@media(min-height:860px)]:min-[900px]:overflow-hidden">
+    <div className="flex h-full min-h-0 flex-col gap-3.5 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4 min-[900px]:overflow-hidden">
       <AccountStrip
         account={account}
         unassigned={unassigned}
@@ -194,7 +194,7 @@ export function UnitsPage({
       />
 
       {viewingUnassigned ? (
-        <section className="flex-none [@media(min-height:860px)]:min-[900px]:min-h-0 [@media(min-height:860px)]:min-[900px]:flex-1 [@media(min-height:860px)]:min-[900px]:overflow-y-auto [@media(min-height:860px)]:min-[900px]:pr-0.5">
+        <section className="flex-none min-[900px]:min-h-0 min-[900px]:flex-1 min-[900px]:overflow-y-auto min-[900px]:pr-0.5">
           <div className="flex flex-col gap-4">
             <UnassignedDetail
               account={account}
@@ -219,7 +219,7 @@ export function UnitsPage({
           </div>
         </section>
       ) : viewingFee ? (
-        <section className="flex-none [@media(min-height:860px)]:min-[900px]:min-h-0 [@media(min-height:860px)]:min-[900px]:flex-1 [@media(min-height:860px)]:min-[900px]:overflow-y-auto [@media(min-height:860px)]:min-[900px]:pr-0.5">
+        <section className="flex-none min-[900px]:min-h-0 min-[900px]:flex-1 min-[900px]:overflow-y-auto min-[900px]:pr-0.5">
           {fee.data || feeMissing ? (
             <FeeCard key={JSON.stringify(fee.data ?? null)} rule={fee.data} onSaved={() => void fee.refetch()} />
           ) : fee.isPending ? (
@@ -255,7 +255,7 @@ export function UnitsPage({
           className={
             compact
               ? "flex min-h-[360px] flex-1 flex-col overflow-hidden"
-              : "grid min-h-[460px] flex-1 grid-cols-[288px_minmax(0,1fr)] gap-4 overflow-hidden xl:grid-cols-[316px_minmax(0,1fr)]"
+              : "grid min-h-0 flex-1 grid-cols-[288px_minmax(0,1fr)] gap-4 overflow-hidden xl:grid-cols-[316px_minmax(0,1fr)]"
           }
         >
           <Card className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">

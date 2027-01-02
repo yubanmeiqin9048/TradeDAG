@@ -908,7 +908,7 @@ export function BacktestRoundTracePanel({
               <div className="flex flex-col lg:min-h-0 lg:flex-1 lg:overflow-hidden xl:flex-row">
                 <div
                   aria-label="报告锁定只读画布"
-                  className="relative h-[300px] min-w-0 flex-none overflow-hidden border-b border-border-soft bg-inset lg:h-auto lg:min-h-[250px] lg:flex-1 xl:min-h-0 xl:border-r xl:border-b-0"
+                  className="relative h-[300px] min-w-0 flex-none overflow-hidden border-b border-border-soft bg-inset lg:h-auto lg:min-h-[220px] lg:flex-1 xl:min-h-0 xl:border-r xl:border-b-0"
                 >
                   <Canvas
                     ref={canvasRef}

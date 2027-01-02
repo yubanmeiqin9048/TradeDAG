@@ -1390,8 +1390,8 @@ it("支持折叠与展开收益曲线及风险剖析面板，并为明细表启�
   const tableScrollContainer = detailSection.querySelector("table")?.parentElement;
   expect(tableScrollContainer?.className).toContain("overflow-auto");
   expect(tableScrollContainer?.className).toContain("min-h-[280px]");
-  expect(tableScrollContainer?.className).toContain("[@media(min-height:980px)]:@[1020px]:max-h-none");
-  expect(detailSection.className).toContain("[@media(min-height:980px)]:@[1020px]:min-h-0");
+  expect(tableScrollContainer?.className).toContain("[@media(min-height:800px)]:@[1020px]:max-h-none");
+  expect(detailSection.className).toContain("[@media(min-height:800px)]:@[1020px]:min-h-0");
 
   const firstBuyTh = detailSection.querySelector("thead th");
   const firstBuyTd = detailSection.querySelector("tbody td");
@@ -1409,7 +1409,7 @@ it("支持折叠与展开收益曲线及风险剖析面板，并为明细表启�
     expect(within(chartSection).queryByRole("img", { name: "累计已实现收益曲线" })).not.toBeInTheDocument(),
   );
   expect(localStorage.getItem("workbench.overview.analytics.collapsed")).toBe("1");
-  expect(detailSection.className).toContain("[@media(min-height:760px)]:@[820px]:min-h-0");
+  expect(detailSection.className).toContain("[@media(min-height:600px)]:@[820px]:min-h-0");
   expect(within(chartSection).getByText("-250.00 元")).toBeInTheDocument();
   expect(within(chartSection).getByText("36.80 元")).toBeInTheDocument();
 
