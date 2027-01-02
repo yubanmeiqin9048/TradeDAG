@@ -87,10 +87,6 @@ from tradedag.kernel.types import HistoricalApproximations, Page, SortOrder, dea
 from tradedag.market.historical_cache import HistoricalMarketCache
 from tradedag.market.models import (
     ApproximationUsageTracker,
-    CloseAuctionMatchingSnapshot,
-    FineMatchingDayContext,
-    MinuteMatchingSnapshot,
-    OpenAuctionMatchingSnapshot,
 )
 from tradedag.market.point_in_time import PointInTimeMarketData, PointInTimeSourceBackend, PointInTimeSources
 from tradedag.sources.models import EphemeralPublications, SourceResult, Sources, Strategy, StrategyGroup
@@ -124,8 +120,6 @@ from tradedag.trading.models import (
 )
 from tradedag.trading.planning.planner import PLANNED_REASON, Planner
 from tradedag.trading.venues.sim_historical import (
-    HistoricalMarketView,
-    HistoricalMatchHost,
     HistoricalTickMatcher,
     build_backtest_matcher,
 )
@@ -753,10 +747,8 @@ class _InMemoryPlanningStore:
     def __init__(self) -> None:
         self.batches: dict[str, Batch] = {}
         self.plans: dict[str, Plan] = {}
-        self.plan_order: list[str] = []
         self.orders: dict[str, Order] = {}
         self.open_orders: dict[str, Order] = {}
-        self.order_order: list[str] = []
         self.order_by_plan: dict[str, str] = {}
         self.decisions_by_batch: dict[str, tuple[PlanningDecision, ...]] = {}
 
@@ -773,8 +765,6 @@ class _InMemoryPlanningStore:
 
     def save_plan(self, tx: WriteTx, plan: Plan) -> None:
         del tx
-        if plan.plan_id not in self.plans:
-            self.plan_order.append(plan.plan_id)
         self.plans[plan.plan_id] = plan
 
     def get_plan(self, tx: ReadTx, plan_id: str) -> Plan:
@@ -795,8 +785,7 @@ class _InMemoryPlanningStore:
     ) -> tuple[Plan, ...]:
         del tx
         out: list[Plan] = []
-        for pid in self.plan_order:
-            plan = self.plans[pid]
+        for plan in self.plans.values():
             if batch_id is not None and plan.batch_id != batch_id:
                 continue
             if status is not None and plan.status != status:
@@ -810,13 +799,11 @@ class _InMemoryPlanningStore:
 
     def list_unsent_plans(self, tx: ReadTx) -> tuple[Plan, ...]:
         del tx
-        return tuple(
-            self.plans[pid] for pid in self.plan_order if self.plans[pid].status in ("preview", "pending", "authorized")
-        )
+        return tuple(plan for plan in self.plans.values() if plan.status in ("preview", "pending", "authorized"))
 
     def list_unreconciled_orders(self, tx: ReadTx) -> tuple[Order, ...]:
         del tx
-        return tuple(self.orders[oid] for oid in self.order_order if self.orders[oid].reconciliation != "reconciled")
+        return tuple(order for order in self.orders.values() if order.reconciliation != "reconciled")
 
     def find_order_by_plan(self, tx: ReadTx, plan_id: str) -> Order | None:
         del tx
@@ -825,8 +812,6 @@ class _InMemoryPlanningStore:
 
     def save_order(self, tx: WriteTx, order: Order) -> None:
         del tx
-        if order.order_id not in self.orders:
-            self.order_order.append(order.order_id)
         self.orders[order.order_id] = order
         self.order_by_plan[order.plan_id] = order.order_id
         if order.termination == "open":
@@ -884,60 +869,6 @@ class _FineDowngradeState:
     order_ids: set[str] = field(default_factory=set)
 
 
-class _HistoricalMarketAdapter:
-    def __init__(self, pit_market: PointInTimeMarketData) -> None:
-        self._pit_market = pit_market
-
-    def open_auction_matching_snapshot(
-        self, security: Security, at: datetime, deadline: datetime
-    ) -> OpenAuctionMatchingSnapshot:
-        return self._pit_market.open_auction_matching_snapshot(security, at, deadline)
-
-    def minute_matching_snapshot(self, security: Security, at: datetime, deadline: datetime) -> MinuteMatchingSnapshot:
-        return self._pit_market.minute_matching_snapshot(security, at, deadline)
-
-    def close_auction_matching_snapshot(
-        self, security: Security, at: datetime, deadline: datetime
-    ) -> CloseAuctionMatchingSnapshot:
-        return self._pit_market.close_auction_matching_snapshot(security, at, deadline)
-
-    def fine_matching_day_context(
-        self, security: Security, trading_date: date, deadline: datetime
-    ) -> FineMatchingDayContext:
-        return self._pit_market.fine_matching_day_context(security, trading_date, deadline)
-
-
-class _HistoricalMatchHostAdapter:
-    def __init__(self, runner: BacktestRunner) -> None:
-        self._runner = runner
-        self._market_view: HistoricalMarketView = _HistoricalMarketAdapter(runner.pit_market)
-
-    @property
-    def pit_market(self) -> HistoricalMarketView:
-        return self._market_view
-
-    def active_orders_before(self, at: datetime) -> tuple[tuple[Plan, Order], ...]:
-        return self._runner.active_orders_before(at)
-
-    def update_order_waiting_reason(self, order_id: str, reason: str) -> None:
-        self._runner.update_order_waiting_reason(order_id, reason)
-
-    def record_order_impediment(self, order_id: str, reason: str, *, at: datetime, detail: str) -> None:
-        self._runner.record_order_impediment(order_id, reason, at=at, detail=detail)
-
-    def record_order_fill(self, order_id: str, *, shares: int, price: Decimal, filled_at: datetime) -> None:
-        self._runner.record_order_fill(order_id, shares=shares, price=price, filled_at=filled_at)
-
-    def fail_order_missing_trades(self, order_id: str, reason: str, *, at: datetime) -> None:
-        self._runner.fail_order_missing_trades(order_id, reason, at=at)
-
-    def record_fine_downgrade(self, security: Security, trading_date: date, order_id: str, reason: str) -> None:
-        self._runner.record_fine_downgrade(security, trading_date, order_id, reason)
-
-    def record_minute_precision_trade_day(self, trading_date: date) -> None:
-        self._runner.record_minute_precision_trade_day(trading_date)
-
-
 @dataclass
 class _ActiveBacktestRound:
     run_id: str
@@ -963,7 +894,6 @@ class _ActiveBacktestRound:
     round_skips: list[tuple[Intent, PlanningSkip]]
     round_trace_skips: list[TracePlanningSkip]
     round_orders: list[Order]
-    watchlist_diffs_sink: deque[tuple[WatchlistDiff, WatchlistWriteOrigin]]
 
 
 class BacktestRunner:
@@ -1043,7 +973,6 @@ class BacktestRunner:
         for meta in prepared.watchlists:
             self.watchlists.register(meta)
 
-        self._match_host: HistoricalMatchHost = _HistoricalMatchHostAdapter(self)
         self._uow = _NoopUnitOfWork()
         self._gate = _BacktestSubmissionGate()
         self._planning_store = _InMemoryPlanningStore()
@@ -1076,6 +1005,7 @@ class BacktestRunner:
         self._portfolio_daily_snapshots: list[BacktestDailySnapshot] = []
         self._daily_positions: list[BacktestDailyPosition] = []
         self._pending_order_notifications: deque[tuple[OrderLifecycleNotification, tuple[str, ...]]] = deque()
+        self._pending_watchlist_diffs: deque[tuple[WatchlistDiff, WatchlistWriteOrigin]] = deque()
         self._seen_entry_events: set[tuple[str, str, str]] = set()
         self._loop_blocked_events: list[EntryEvent] = []
         self._day_orders_submitted: dict[tuple[date, str], int] = Counter()
@@ -1363,6 +1293,12 @@ class BacktestRunner:
         """
         按离散虚拟事件时钟推进全部交易日与同刻度因果事件链，最终合成不可变 BacktestRunArtifact。
         """
+        try:
+            return self._run_sessions()
+        finally:
+            self._active_rounds.clear()
+
+    def _run_sessions(self) -> BacktestRunArtifact:
         sched_times = self.prepared.schedule_plan.scheduled_times
         triggers_by_time = self.prepared.schedule_plan.triggers_by_time
         total_days = len(self.prepared.trading_days)
@@ -1397,7 +1333,7 @@ class BacktestRunner:
                     day_idx,
                     total_days,
                     len(self._rounds),
-                    len(self._planning_store.order_order),
+                    len(self._planning_store.orders),
                     len(self._fill_records),
                 )
 
@@ -1447,8 +1383,7 @@ class BacktestRunner:
 
         self._process_market_and_inflight_orders(virtual_now)
 
-        derived_watchlist_diffs: deque[tuple[WatchlistDiff, WatchlistWriteOrigin]] = deque()
-        self._drain_order_events(virtual_now, derived_watchlist_diffs)
+        self._drain_order_events(virtual_now)
 
         due_rounds = [
             active
@@ -1458,14 +1393,13 @@ class BacktestRunner:
         for active in due_rounds:
             if self._should_stop is not None and self._should_stop():
                 raise BacktestStoppedError
-            active.watchlist_diffs_sink = derived_watchlist_diffs
             step_res = active.engine.step_until_wait()
             if isinstance(step_res, datetime):
                 active.next_wakeup = step_res
             else:
                 self._active_rounds.remove(active)
                 self._finalize_round(active, step_res, ended_at=virtual_now)
-                self._drain_order_events(virtual_now, derived_watchlist_diffs)
+                self._drain_order_events(virtual_now)
 
         for dispatch in scheduled_dispatches:
             if self._should_stop is not None and self._should_stop():
@@ -1477,39 +1411,35 @@ class BacktestRunner:
                 entry_id=dispatch.entry_id,
                 trigger_kind=dispatch.trigger_kind,
                 virtual_now=virtual_now,
-                derived_watchlist_diffs=derived_watchlist_diffs,
                 chain_id=None,
                 chain_path=(f"{dispatch.workflow_id}:{dispatch.entry_id}",),
             )
-            self._drain_order_events(virtual_now, derived_watchlist_diffs)
+            self._drain_order_events(virtual_now)
 
-        self._drain_watchlist_events(virtual_now, derived_watchlist_diffs)
+        self._drain_watchlist_events(virtual_now)
 
     def _process_market_and_inflight_orders(self, virtual_now: datetime) -> None:
         t = virtual_now.time()
         if t == OPEN_AUCTION_TIME:
             if self._matcher is not None:
-                self._matcher.on_open_auction(self._match_host, virtual_now)
+                self._matcher.on_open_auction(self, virtual_now)
             self._flush_deferred_auction_cancels(virtual_now)
         elif (time(9, 30) < t <= time(11, 30)) or (time(13, 0) < t <= time(14, 57)):
             if self._matcher is not None and self.active_orders_before(virtual_now):
-                self._matcher.on_continuous_tick(self._match_host, virtual_now)
+                self._matcher.on_continuous_tick(self, virtual_now)
         elif t == CLOSE_AUCTION_TIME:
             if self._matcher is not None:
-                self._matcher.on_close_auction(self._match_host, virtual_now)
+                self._matcher.on_close_auction(self, virtual_now)
             self._flush_deferred_auction_cancels(virtual_now)
             self._terminate_eod_unfilled_orders(virtual_now)
 
     def _flush_deferred_auction_cancels(self, virtual_now: datetime) -> None:
         if not self._pending_cancel_after_auction:
             return
-        for oid in list(self._planning_store.order_order):
-            if oid in self._pending_cancel_after_auction:
-                order = self._planning_store.orders[oid]
-                if order.termination == "open":
-                    self._confirm_order_cancellation(order, virtual_now)
-                else:
-                    self._pending_cancel_after_auction.discard(oid)
+        for order in tuple(self._planning_store.open_orders.values()):
+            if order.order_id in self._pending_cancel_after_auction:
+                self._confirm_order_cancellation(order, virtual_now)
+        self._pending_cancel_after_auction.clear()
 
     def _terminate_eod_unfilled_orders(self, virtual_now: datetime) -> None:
         for order in tuple(self._planning_store.open_orders.values()):
@@ -1646,11 +1576,7 @@ class BacktestRunner:
                     found.append((wf_idx, spec.workflow_id, node, cfg))
         return found
 
-    def _drain_order_events(
-        self,
-        virtual_now: datetime,
-        derived_watchlist_diffs: deque[tuple[WatchlistDiff, WatchlistWriteOrigin]],
-    ) -> None:
+    def _drain_order_events(self, virtual_now: datetime) -> None:
         if not self._pending_order_notifications:
             return
         order_entries = self._iter_enabled_event_entries("order_event")
@@ -1741,7 +1667,6 @@ class BacktestRunner:
                             securities=(sec,),
                             order_event=facts,
                             watchlist_event=None,
-                            derived_watchlist_diffs=derived_watchlist_diffs,
                         )
             elif isinstance(note, OrderTerminalNotification):
                 order = note.order
@@ -1798,23 +1723,18 @@ class BacktestRunner:
                         securities=(sec,),
                         order_event=facts,
                         watchlist_event=None,
-                        derived_watchlist_diffs=derived_watchlist_diffs,
                     )
 
-    def _drain_watchlist_events(
-        self,
-        virtual_now: datetime,
-        derived_watchlist_diffs: deque[tuple[WatchlistDiff, WatchlistWriteOrigin]],
-    ) -> None:
-        if not derived_watchlist_diffs:
+    def _drain_watchlist_events(self, virtual_now: datetime) -> None:
+        if not self._pending_watchlist_diffs:
             return
         wl_entries = self._iter_enabled_event_entries("watchlist_event")
         if not wl_entries:
-            derived_watchlist_diffs.clear()
+            self._pending_watchlist_diffs.clear()
             return
 
-        while derived_watchlist_diffs:
-            diff, origin = derived_watchlist_diffs.popleft()
+        while self._pending_watchlist_diffs:
+            diff, origin = self._pending_watchlist_diffs.popleft()
             if not diff.joined and not diff.removed:
                 continue
             op_id = identity()
@@ -1857,9 +1777,8 @@ class BacktestRunner:
                         securities=tuple(m.security for m in members),
                         order_event=None,
                         watchlist_event=facts,
-                        derived_watchlist_diffs=derived_watchlist_diffs,
                     )
-                    self._drain_order_events(virtual_now, derived_watchlist_diffs)
+                    self._drain_order_events(virtual_now)
 
     def _dispatch_event_entry_if_allowed(
         self,
@@ -1874,7 +1793,6 @@ class BacktestRunner:
         securities: tuple[Security, ...],
         order_event: OrderEventFacts | None,
         watchlist_event: WatchlistEventFacts | None,
-        derived_watchlist_diffs: deque[tuple[WatchlistDiff, WatchlistWriteOrigin]],
     ) -> None:
         dedup_key = (target_wf_id, entry_node.node_id, event_id)
         if dedup_key in self._seen_entry_events:
@@ -1936,7 +1854,6 @@ class BacktestRunner:
             entry_id=entry_node.node_id,
             trigger_kind=event_type,
             virtual_now=virtual_now,
-            derived_watchlist_diffs=derived_watchlist_diffs,
             chain_id=chain_id,
             chain_path=full_path,
             event_id=event_id,
@@ -1951,7 +1868,6 @@ class BacktestRunner:
         entry_id: str,
         trigger_kind: ReplayTriggerKind,
         virtual_now: datetime,
-        derived_watchlist_diffs: deque[tuple[WatchlistDiff, WatchlistWriteOrigin]],
         chain_id: str | None,
         chain_path: tuple[str, ...],
         event_id: str | None = None,
@@ -1985,7 +1901,6 @@ class BacktestRunner:
         round_trace_skips: list[TracePlanningSkip] = []
         round_orders: list[Order] = []
         nodes_by_id = {n.node_id: n for n in wf_spec.graph.nodes}
-        active_ref: list[_ActiveBacktestRound] = []
 
         def on_watchlist_diff(node_id: str, diff: WatchlistDiff) -> None:
             if diff.joined or diff.removed:
@@ -1997,7 +1912,7 @@ class BacktestRunner:
                     chain_id=resolved_chain_id,
                     chain_path=chain_path,
                 )
-                active_ref[0].watchlist_diffs_sink.append((diff, origin))
+                self._pending_watchlist_diffs.append((diff, origin))
 
         def on_cancel_order(
             node_id: str,
@@ -2192,9 +2107,7 @@ class BacktestRunner:
             round_skips=round_skips,
             round_trace_skips=round_trace_skips,
             round_orders=round_orders,
-            watchlist_diffs_sink=derived_watchlist_diffs,
         )
-        active_ref.append(active)
         step_res = engine.step_until_wait()
         if isinstance(step_res, datetime):
             active.next_wakeup = step_res
@@ -2496,8 +2409,7 @@ class BacktestRunner:
         unit_names = {u.unit_id: u.name for u in self.prepared.units}
         wf_names = {w.workflow_id: (w.workflow_name or w.workflow_id) for w in self.prepared.workflows}
         records: list[BacktestOrderRecord] = []
-        for oid in self._planning_store.order_order:
-            order = self._planning_store.orders[oid]
+        for oid, order in self._planning_store.orders.items():
             plan = self._planning_store.plans[order.plan_id]
             batch = self._planning_store.batches[plan.batch_id]
             submitted_at = order.effective_at or plan.generated_at
@@ -2589,8 +2501,8 @@ class BacktestRunner:
         for p in positions:
             by_unit_pos[p.position.unit_id].append(p)
 
-        all_orders = tuple(self._planning_store.orders[oid] for oid in self._planning_store.order_order)
-        all_plans = tuple(self._planning_store.plans[pid] for pid in self._planning_store.plan_order)
+        all_orders = tuple(self._planning_store.orders.values())
+        all_plans = tuple(self._planning_store.plans.values())
         orders_by_unit: Counter[str] = Counter()
         cancelled_by_unit: Counter[str] = Counter()
         for o in all_orders:

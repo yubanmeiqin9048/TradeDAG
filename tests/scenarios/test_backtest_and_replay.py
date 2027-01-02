@@ -10,6 +10,7 @@ from threading import Event, Thread
 from time import monotonic, sleep
 from typing import Any, cast
 from uuid import uuid4
+from weakref import ref
 
 import pytest
 from starlette.testclient import TestClient
@@ -2457,6 +2458,11 @@ def test_multi_workflow_sandbox_coordinates_shared_units_and_cross_workflow_watc
         )
         artifact = runner.run()
 
+        runner_ref = ref(runner)
+        market_ref = ref(runner.pit_market)
+        del runner
+        assert runner_ref() is None
+        assert market_ref() is None
         assert [(r.workflow_id, r.summary.trigger_kind) for r in artifact.rounds] == [
             (wid_pick, "daily"),
             (wid_exec, "watchlist_event"),

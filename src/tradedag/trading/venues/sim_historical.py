@@ -43,7 +43,7 @@ class HistoricalMarketView(Protocol):
     ) -> OpenAuctionMatchingSnapshot: ...
 
     def minute_matching_snapshot(
-        self, security: Security, at: datetime, deadline: datetime
+        self, security: Security, bar_end: datetime, deadline: datetime
     ) -> MinuteMatchingSnapshot: ...
 
     def close_auction_matching_snapshot(

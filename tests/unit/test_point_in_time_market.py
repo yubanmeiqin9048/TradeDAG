@@ -52,6 +52,7 @@ from tradedag.formula.validation import enrich_definition
 from tradedag.kernel.calendar import XshgCalendar
 from tradedag.kernel.types import BEIJING, PositionKey, Problem, Rejected, Security
 from tradedag.market._sql import MarketHistoryCacheStore
+from tradedag.market.cache import LruCache
 from tradedag.market.historical_cache import HistoricalMarketCache
 from tradedag.market.models import MarketData
 from tradedag.market.point_in_time import (
@@ -644,6 +645,36 @@ def test_opening_fallback_is_confined_to_matching(
             assert [bar.start.date() for bar in history.bars] == [D2]
         pit.set_as_of(at.replace(minute=31))
         assert pit.quote(ident, deadline).last == cap.intraday[(ident, D3)].bars[0].close
+    finally:
+        svc.close()
+        store.close()
+
+
+def test_day_change_releases_minute_data_and_rebuilds_history_from_local_cache(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    cap = _MemoryMarketCapability(_MutableClock(datetime(2026, 12, 26, 16, tzinfo=BEIJING)))
+    sec = Security("SH", "600519")
+    for day in (D2, D3):
+        cap.intraday[sec, day] = HistoricalIntraday(
+            sec, day, cap._stamp(day), "ohlc", Decimal(10), Decimal(10), _minute_bars_for_day(day)
+        )
+    first = datetime.combine(D2, time(9, 31), BEIJING)
+    second = datetime.combine(D3, time(9, 31), BEIJING)
+    deadline = second + timedelta(minutes=1)
+    pit, store, svc = _make_pit_market(tmp_path, cap, as_of=first)
+    try:
+        assert pit.minute_matching_snapshot(sec, first, deadline).bar is not None
+        key = (sec, D2)
+        caches = (pit._intraday_cache, pit._minute_series_cache, pit._matching_frame_cache)
+        pit.set_as_of(first + timedelta(minutes=1))
+        assert all(cache.get(key) is not None for cache in caches)
+        prior_close = cap.intraday.pop(key).bars[-1].close
+        pit.set_as_of(second)
+        assert all(cache.get(key) is None for cache in caches)
+        history = pit.history(sec, InputSpec("1m", "none", False, 2), second, deadline)
+        assert [bar.start.date() for bar in history.bars] == [D2, D3]
+        assert history.bars[0].close == prior_close
     finally:
         svc.close()
         store.close()
@@ -2051,12 +2082,15 @@ def test_pre_open_quote_and_suspended_facts_skip_redundant_intraday_calls(
     ]
     cap.actions[ident] = (CorporateAction(ex_date=D3, bonus_shares_per_10=Decimal(10)),)
 
+    resumed = Security("SZ", "000002")
+    cap.daily[resumed] = [replace(cap.daily[ident][0], trading_date=D3 - timedelta(days=42))]
     t_pre = datetime.combine(D3, time(9, 20), BEIJING)
     pit, store, svc = _make_pit_market(tmp_path / "daily_ok", cap, as_of=t_pre)
     try:
         q_pre = pit.quote(STOCK_SH, t_pre + timedelta(minutes=1))
         assert q_pre.previous_close == Decimal("10.00")
         assert q_pre.last is None
+        assert pit.quote(resumed, t_pre + timedelta(minutes=1)).previous_close == Decimal("20.00")
         assert intraday_calls == []
     finally:
         svc.close()
@@ -2530,8 +2564,9 @@ def test_pit_interval_daily_cache_slices_in_memory_and_fetches_only_uncovered_ta
         store.close()
 
 
+@pytest.mark.parametrize("first_read", ["quote", "history", "history_many"])
 def test_opening_quotes_and_partial_day_do_not_require_continuous_minutes(
-    tmp_path: Path, local_sessions: tuple[date, ...]
+    tmp_path: Path, local_sessions: tuple[date, ...], first_read: str
 ) -> None:
     calls: list[tuple[Security, ...]] = []
 
@@ -2567,6 +2602,12 @@ def test_opening_quotes_and_partial_day_do_not_require_continuous_minutes(
     deadline = at + timedelta(minutes=2)
     pit, store, svc = _make_pit_market(tmp_path, cap, as_of=at)
     try:
+        spec = InputSpec("day", "none", True, 1)
+        if first_read == "history":
+            assert pit.history(matched, spec, at, deadline).bars[-1].open == Decimal("10.20")
+        if first_read == "history_many":
+            first = pit.history_many((matched, missing), spec, at, deadline)[matched]
+            assert isinstance(first, History) and first.bars[-1].amount == Decimal(5100)
         quotes = pit.quote_many((matched, missing), deadline, fields=("open", "auction_amount", "change_rate"))
         quote = quotes[matched]
         assert isinstance(quote, Quote)
@@ -2575,7 +2616,6 @@ def test_opening_quotes_and_partial_day_do_not_require_continuous_minutes(
         assert quote.change_rate == Decimal("0.02") and quote.auction_unmatched_ratio == Decimal("-0.05")
         empty = quotes[missing]
         assert isinstance(empty, Quote) and empty.open is None and empty.last is None
-        spec = InputSpec("day", "none", True, 1)
         histories = pit.history_many((matched, missing), spec, at, deadline)
         current = histories[matched]
         prior = histories[missing]
@@ -2604,6 +2644,60 @@ def test_opening_match_with_only_volume_uses_intraday_open_as_fallback(
     try:
         quote = pit.quote_many((sec,), at + timedelta(minutes=1), fields=("open", "auction_amount"))[sec]
         assert isinstance(quote, Quote) and quote.open == Decimal("10.30") and quote.auction_amount == Decimal(3090)
+    finally:
+        svc.close()
+        store.close()
+
+
+def test_opening_volume_only_batches_price_reads_and_never_uses_future_minute(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    calls: list[tuple[Security, ...]] = []
+
+    class _TrackedMinutes(_MemoryMarketCapability):
+        def intraday_bars(
+            self,
+            securities: tuple[Security, ...],
+            trading_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, HistoricalIntraday | Problem]:
+            calls.append(securities)
+            return super().intraday_bars(securities, trading_date, deadline, stop=stop)
+
+    cap = _TrackedMinutes(_MutableClock(datetime(2026, 12, 26, 16, tzinfo=BEIJING)))
+    secs = (Security("SH", "600519"), Security("SZ", "000001"))
+    for sec in secs:
+        cap.opening_auctions_data[sec, D3] = HistoricalOpeningAuction(
+            sec, D3, cap._stamp(D3), matched_shares=300, unmatched_shares=-30
+        )
+        cap.intraday[sec, D3] = HistoricalIntraday(
+            sec,
+            D3,
+            cap._stamp(D3),
+            "tick_series",
+            Decimal(10),
+            None,
+            _minute_bars_for_day(D3, [Decimal("10.50")] * 240, kind="tick_series")[:1],
+        )
+    cap.intraday[secs[0], D3] = replace(cap.intraday[secs[0], D3], open_price=Decimal("10.20"))
+    at = datetime.combine(D3, time(9, 25), BEIJING)
+    deadline = at + timedelta(minutes=10)
+    pit, store, svc = _make_pit_market(tmp_path, cap, as_of=at)
+    pit._intraday_cache = LruCache(1)
+    try:
+        ratio = pit.quote_many(secs, deadline, fields=("auction_unmatched_ratio",))[secs[0]]
+        assert isinstance(ratio, Quote) and ratio.auction_unmatched_ratio == Decimal("-0.1")
+        assert calls == []
+        quotes = pit.quote_many(secs, deadline, fields=("open", "auction_amount"))
+        assert calls == [secs]
+        priced, missing = quotes[secs[0]], quotes[secs[1]]
+        assert isinstance(priced, Quote) and priced.open == Decimal("10.20") and priced.auction_amount == 3060
+        assert isinstance(missing, Quote) and missing.open is None and missing.auction_amount is None
+        pit.set_as_of(at.replace(minute=31))
+        after = pit.quote_many(secs, deadline, fields=("last",))[secs[1]]
+        assert isinstance(after, Quote) and after.last == Decimal("10.50")
     finally:
         svc.close()
         store.close()

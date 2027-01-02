@@ -736,7 +736,7 @@ class BacktestService:
                     ):
                         self._notify_change()
 
-                runner = BacktestRunner(
+                artifact = BacktestRunner(
                     prepared,
                     market_cache=market_cache,
                     sources_backend=sources_backend,
@@ -747,8 +747,7 @@ class BacktestService:
                     should_stop=_should_stop,
                     on_day_completed=_on_day_completed,
                     advice=pinned_advice,
-                )
-                artifact = runner.run()
+                ).run()
                 if self._shutdown_event.is_set():
                     return
                 if handle.cancel_event.is_set():

@@ -733,30 +733,28 @@ class BacktestStore:
                     return self.get_summary(report_id)
 
                 conn.execute("INSERT INTO backtest_benchmarks VALUES (?, ?)", (report_id, canonical_json(benchmark)))
-                snap_rows = [
-                    (report_id, scope_id, snap.trading_date.isoformat(), canonical_json(snap))
-                    for scope_id, snaps in daily_snapshots_by_scope.items()
-                    for snap in snaps
-                ]
-                if snap_rows:
-                    conn.executemany(
-                        "INSERT INTO backtest_daily_snapshots VALUES (?, ?, ?, ?)",
-                        snap_rows,
-                    )
+                conn.executemany(
+                    "INSERT INTO backtest_daily_snapshots VALUES (?, ?, ?, ?)",
+                    (
+                        (report_id, scope_id, snap.trading_date.isoformat(), canonical_json(snap))
+                        for scope_id, snaps in daily_snapshots_by_scope.items()
+                        for snap in snaps
+                    ),
+                )
 
                 if daily_positions:
                     conn.executemany(
                         "INSERT INTO backtest_daily_positions VALUES (?, ?, ?, ?, ?)",
-                        [
+                        (
                             (report_id, idx, pos.trading_date.isoformat(), pos.unit_id, canonical_json(pos))
                             for idx, pos in enumerate(daily_positions, start=1)
-                        ],
+                        ),
                     )
 
                 if orders:
                     conn.executemany(
                         "INSERT INTO backtest_orders VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                        [
+                        (
                             (
                                 report_id,
                                 idx,
@@ -768,13 +766,13 @@ class BacktestStore:
                                 canonical_json(tuple(booked_fills_by_order.get(rec.order_id, ()))),
                             )
                             for idx, rec in enumerate(orders, start=1)
-                        ],
+                        ),
                     )
 
                 if fills:
                     conn.executemany(
                         "INSERT INTO backtest_fills VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                        [
+                        (
                             (
                                 report_id,
                                 idx,
@@ -786,13 +784,13 @@ class BacktestStore:
                                 canonical_json(f),
                             )
                             for idx, f in enumerate(fills, start=1)
-                        ],
+                        ),
                     )
 
                 if cancels:
                     conn.executemany(
                         "INSERT INTO backtest_cancels VALUES (?, ?, ?, ?, ?)",
-                        [
+                        (
                             (
                                 report_id,
                                 idx,
@@ -801,13 +799,13 @@ class BacktestStore:
                                 canonical_json(c),
                             )
                             for idx, c in enumerate(cancels, start=1)
-                        ],
+                        ),
                     )
 
                 if dividends:
                     conn.executemany(
                         "INSERT INTO backtest_dividends VALUES (?, ?, ?, ?, ?)",
-                        [
+                        (
                             (
                                 report_id,
                                 idx,
@@ -816,13 +814,13 @@ class BacktestStore:
                                 canonical_json(d),
                             )
                             for idx, d in enumerate(dividends, start=1)
-                        ],
+                        ),
                     )
 
                 if rounds:
                     conn.executemany(
                         "INSERT INTO backtest_rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        [
+                        (
                             (
                                 report_id,
                                 bundle.summary.sequence,
@@ -836,7 +834,7 @@ class BacktestStore:
                                 canonical_json(bundle.payload),
                             )
                             for bundle in rounds
-                        ],
+                        ),
                     )
                     conn.executemany(
                         "INSERT INTO backtest_decisions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -857,27 +855,23 @@ class BacktestStore:
                             for seq, item in enumerate(decisions, start=1)
                         ),
                     )
-                    member_rows: list[tuple[str, str, str, str, str, str]] = []
-                    for bundle in rounds:
-                        if bundle.summary.trace_detail_state != "available":
-                            continue
-                        for (node_id, port_id), (delivered, skipped) in bundle.port_members.items():
-                            if delivered or skipped:
-                                member_rows.append(
-                                    (
-                                        report_id,
-                                        bundle.summary.run_id,
-                                        node_id,
-                                        port_id,
-                                        canonical_json(delivered),
-                                        canonical_json(skipped),
-                                    )
-                                )
-                    if member_rows:
-                        conn.executemany(
-                            "INSERT INTO backtest_round_port_members VALUES (?, ?, ?, ?, ?, ?)",
-                            member_rows,
-                        )
+                    conn.executemany(
+                        "INSERT INTO backtest_round_port_members VALUES (?, ?, ?, ?, ?, ?)",
+                        (
+                            (
+                                report_id,
+                                bundle.summary.run_id,
+                                node_id,
+                                port_id,
+                                canonical_json(delivered),
+                                canonical_json(skipped),
+                            )
+                            for bundle in rounds
+                            if bundle.summary.trace_detail_state == "available"
+                            for (node_id, port_id), (delivered, skipped) in bundle.port_members.items()
+                            if delivered or skipped
+                        ),
+                    )
 
                 if promotion_receipt_key is not None:
                     conn.execute(
