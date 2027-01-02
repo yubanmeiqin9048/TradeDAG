@@ -2530,6 +2530,85 @@ def test_pit_interval_daily_cache_slices_in_memory_and_fetches_only_uncovered_ta
         store.close()
 
 
+def test_opening_quotes_and_partial_day_do_not_require_continuous_minutes(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    calls: list[tuple[Security, ...]] = []
+
+    class _NoMinutes(_MemoryMarketCapability):
+        def intraday_bars(
+            self,
+            securities: tuple[Security, ...],
+            trading_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, HistoricalIntraday | Problem]:
+            calls.append(securities)
+            return {sec: Problem("read_failed", "历史分时响应为空。", subject=sec) for sec in securities}
+
+    cap = _NoMinutes(_MutableClock(datetime(2026, 12, 26, 16, tzinfo=BEIJING)))
+    matched = Security("SH", "600519")
+    missing = Security("SZ", "000001")
+    for sec in (matched, missing):
+        cap.daily[sec] = [
+            HistoricalDailyBar(D2, *(Decimal(10),) * 4, Decimal(1000), Decimal(10000)),
+            HistoricalDailyBar(
+                D3, Decimal("10.20"), Decimal(11), Decimal(9), Decimal(11), Decimal(9000), Decimal(95000)
+            ),
+        ]
+    cap.opening_auctions_data[matched, D3] = HistoricalOpeningAuction(
+        matched, D3, cap._stamp(D3), price=Decimal("10.19"), matched_shares=500, unmatched_shares=-25
+    )
+    cap.opening_auctions_data[missing, D3] = HistoricalOpeningAuction(
+        missing, D3, cap._stamp(D3), price=None, matched_shares=None
+    )
+    at = datetime.combine(D3, time(9, 30, 59), BEIJING)
+    deadline = at + timedelta(minutes=2)
+    pit, store, svc = _make_pit_market(tmp_path, cap, as_of=at)
+    try:
+        quotes = pit.quote_many((matched, missing), deadline, fields=("open", "auction_amount", "change_rate"))
+        quote = quotes[matched]
+        assert isinstance(quote, Quote)
+        assert quote.open == quote.high == quote.low == quote.last == Decimal("10.20")
+        assert quote.volume_shares == 500 and quote.amount == quote.auction_amount == Decimal(5100)
+        assert quote.change_rate == Decimal("0.02") and quote.auction_unmatched_ratio == Decimal("-0.05")
+        empty = quotes[missing]
+        assert isinstance(empty, Quote) and empty.open is None and empty.last is None
+        spec = InputSpec("day", "none", True, 1)
+        histories = pit.history_many((matched, missing), spec, at, deadline)
+        current = histories[matched]
+        prior = histories[missing]
+        assert isinstance(current, History) and current.bars[-1].close == quote.open
+        assert isinstance(prior, History) and prior.bars[-1].start.date() == D2
+        assert pit.history(matched, spec, at, deadline).bars == current.bars
+        assert calls == []
+        pit.set_as_of(datetime.combine(D3, time(9, 31), BEIJING))
+        after = pit.quote_many((matched,), deadline, fields=("last",))[matched]
+        assert isinstance(after, Problem) and after.code == "read_failed"
+        assert calls == [(matched,)]
+    finally:
+        svc.close()
+        store.close()
+
+
+def test_opening_match_with_only_volume_uses_intraday_open_as_fallback(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    cap = _MemoryMarketCapability(_MutableClock(datetime(2026, 12, 26, 16, tzinfo=BEIJING)))
+    sec = Security("SH", "600519")
+    cap.opening_auctions_data[sec, D3] = HistoricalOpeningAuction(sec, D3, cap._stamp(D3), matched_shares=300)
+    cap.intraday[sec, D3] = HistoricalIntraday(sec, D3, cap._stamp(D3), "ohlc", Decimal(10), Decimal("10.30"), ())
+    at = datetime.combine(D3, time(9, 25), BEIJING)
+    pit, store, svc = _make_pit_market(tmp_path, cap, as_of=at)
+    try:
+        quote = pit.quote_many((sec,), at + timedelta(minutes=1), fields=("open", "auction_amount"))[sec]
+        assert isinstance(quote, Quote) and quote.open == Decimal("10.30") and quote.auction_amount == Decimal(3090)
+    finally:
+        svc.close()
+        store.close()
+
+
 def test_pit_quote_many_strict_field_pruning_eod_fast_path_and_route_a_open(
     tmp_path: Path, local_sessions: tuple[date, ...]
 ) -> None:

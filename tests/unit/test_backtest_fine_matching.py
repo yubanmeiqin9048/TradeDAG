@@ -6,6 +6,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from threading import Event
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 from starlette.testclient import TestClient
@@ -32,7 +33,9 @@ from tests.support.backtest_helpers import BenchClock as _BenchClock
 from tests.support.backtest_helpers import MemoryBacktestSourcesCap, setup_memory_backtest_plugins
 from tests.support.backtest_helpers import build_minute_bars as _build_minute_bars
 from tradedag.kernel.types import BEIJING, Problem, Rejected, Security, is_etf_security, is_ordinary_stock
+from tradedag.market.models import FineMatchingDayContext
 from tradedag.runtime.workbench import open_workbench
+from tradedag.trading.venues.sim_historical import FineBacktestMatcher
 
 BASE = "http://127.0.0.1:9001"
 STOCK_SH = Security("SH", "600519", "贵州茅台")
@@ -328,6 +331,24 @@ class FineMatchingBench:
             ) as http,
         ):
             yield http
+
+
+def test_fine_matching_reuses_intraday_books_and_drops_previous_session() -> None:
+    matcher = FineBacktestMatcher()
+    sandbox = MagicMock()
+    read = sandbox.pit_market.fine_matching_day_context
+    read.side_effect = [
+        FineMatchingDayContext(sec, day, None, None, None, None, None, suspended=True)
+        for sec, day in ((STOCK_SH, D1), (STOCK_SZ, D1), (STOCK_SH, D2))
+    ]
+    first = datetime.combine(D1, time(10), BEIJING)
+    book = matcher._get_day_book(sandbox, STOCK_SH, D1, first)
+    matcher._get_day_book(sandbox, STOCK_SZ, D1, first)
+    assert matcher._get_day_book(sandbox, STOCK_SH, D1, first + timedelta(hours=1)) is book
+    next_day = matcher._get_day_book(sandbox, STOCK_SH, D2, datetime.combine(D2, time(10), BEIJING))
+    assert next_day.trading_date == D2
+    assert tuple(matcher._day_books.values()) == (next_day,)
+    assert read.call_count == 3
 
 
 def test_fine_matching_lazy_pull_cache_reuse_default_zero_slippage_and_after_hours_exclusion(

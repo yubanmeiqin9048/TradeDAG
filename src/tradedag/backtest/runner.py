@@ -755,6 +755,7 @@ class _InMemoryPlanningStore:
         self.plans: dict[str, Plan] = {}
         self.plan_order: list[str] = []
         self.orders: dict[str, Order] = {}
+        self.open_orders: dict[str, Order] = {}
         self.order_order: list[str] = []
         self.order_by_plan: dict[str, str] = {}
         self.decisions_by_batch: dict[str, tuple[PlanningDecision, ...]] = {}
@@ -828,6 +829,10 @@ class _InMemoryPlanningStore:
             self.order_order.append(order.order_id)
         self.orders[order.order_id] = order
         self.order_by_plan[order.plan_id] = order.order_id
+        if order.termination == "open":
+            self.open_orders[order.order_id] = order
+        else:
+            self.open_orders.pop(order.order_id, None)
 
     def insert_decisions(self, tx: WriteTx, batch_id: str, decisions: Sequence[PlanningDecision]) -> None:
         del tx
@@ -1090,20 +1095,17 @@ class BacktestRunner:
         """
         返回沙箱内当前是否存在未终结的在途委托。
         """
-        return any(self._planning_store.orders[oid].termination == "open" for oid in self._planning_store.order_order)
+        return bool(self._planning_store.open_orders)
 
     def active_orders_before(self, at: datetime) -> tuple[tuple[Plan, Order], ...]:
         """
         按提交先后顺序返回生效时刻严格早于 `at` 的未终结在途委托与对应计划。
         """
-        pairs: list[tuple[Plan, Order]] = []
-        for oid in self._planning_store.order_order:
-            order = self._planning_store.orders[oid]
-            if order.termination != "open":
-                continue
-            if order.effective_at is not None and order.effective_at < at:
-                pairs.append((self._planning_store.plans[order.plan_id], order))
-        return tuple(pairs)
+        return tuple(
+            (self._planning_store.plans[order.plan_id], order)
+            for order in self._planning_store.open_orders.values()
+            if order.effective_at is not None and order.effective_at < at
+        )
 
     def update_order_waiting_reason(self, order_id: str, reason: str) -> None:
         """
@@ -1510,10 +1512,8 @@ class BacktestRunner:
                     self._pending_cancel_after_auction.discard(oid)
 
     def _terminate_eod_unfilled_orders(self, virtual_now: datetime) -> None:
-        for oid in list(self._planning_store.order_order):
-            order = self._planning_store.orders[oid]
-            if order.termination == "open":
-                self._confirm_order_cancellation(order, virtual_now, cancel_state="none")
+        for order in tuple(self._planning_store.open_orders.values()):
+            self._confirm_order_cancellation(order, virtual_now, cancel_state="none")
 
     def _list_open_order_snapshots(
         self,
@@ -1523,10 +1523,7 @@ class BacktestRunner:
     ) -> tuple[OpenOrderSnapshot, ...]:
         unit_filter = set(unit_ids) if unit_ids else None
         out: list[OpenOrderSnapshot] = []
-        for oid in self._planning_store.order_order:
-            order = self._planning_store.orders[oid]
-            if order.termination != "open":
-                continue
+        for order in self._planning_store.open_orders.values():
             plan = self._planning_store.plans[order.plan_id]
             batch = self._planning_store.batches[plan.batch_id]
             if unit_filter is not None and plan.position.unit_id not in unit_filter:

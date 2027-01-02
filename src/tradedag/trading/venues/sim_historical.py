@@ -662,8 +662,9 @@ class FineBacktestMatcher:
     def __init__(self, config: BacktestMatchingConfig | None = None) -> None:
         self._config = config if config is not None else BacktestMatchingConfig(matching_mode="fine")
         self._standard_fallback = StandardBacktestMatcher(self._config)
-        self._day_books: dict[tuple[tuple[str, str], date], _FineDayBook] = {}
-        self._continuous_cursors: dict[tuple[tuple[str, str], date], int] = {}
+        self._trading_date: date | None = None
+        self._day_books: dict[tuple[str, str], _FineDayBook] = {}
+        self._continuous_cursors: dict[tuple[str, str], int] = {}
 
     @property
     def config(self) -> BacktestMatchingConfig:
@@ -727,9 +728,13 @@ class FineBacktestMatcher:
         trading_date: date,
         deadline: datetime,
     ) -> _FineDayBook:
+        # 回测按交易日顺序推进，昨天的分笔和游标不会再参与撮合。
+        if trading_date != self._trading_date:
+            self._day_books.clear()
+            self._continuous_cursors.clear()
+            self._trading_date = trading_date
         sec_key = _security_key(security)
-        cache_key = (sec_key, trading_date)
-        cached = self._day_books.get(cache_key)
+        cached = self._day_books.get(sec_key)
         if cached is not None:
             return cached
 
@@ -761,7 +766,7 @@ class FineBacktestMatcher:
                 continuous_timestamps=(),
                 closing_ticks=(),
             )
-            self._day_books[cache_key] = empty_book
+            self._day_books[sec_key] = empty_book
             return empty_book
 
         opening: list[_PreparedFineTick] = []
@@ -791,7 +796,7 @@ class FineBacktestMatcher:
             continuous_timestamps=continuous_timestamps,
             closing_ticks=tuple(closing),
         )
-        self._day_books[cache_key] = ready_book
+        self._day_books[sec_key] = ready_book
         return ready_book
 
     def _match_checkpoint(
@@ -861,10 +866,9 @@ class FineBacktestMatcher:
             elif mode == "continuous":
                 if book.timestamp_precision == "minute" and book.continuous_ticks:
                     sandbox.record_minute_precision_trade_day(trading_date)
-                cursor_key = (sec_key, trading_date)
-                start_idx = self._continuous_cursors.get(cursor_key, 0)
+                start_idx = self._continuous_cursors.get(sec_key, 0)
                 end_idx = bisect_right(book.continuous_timestamps, at_bj, lo=start_idx)
-                self._continuous_cursors[cursor_key] = end_idx
+                self._continuous_cursors[sec_key] = end_idx
                 effective_times = [
                     order.effective_at.astimezone(BEIJING)
                     for _plan, order in sec_orders
