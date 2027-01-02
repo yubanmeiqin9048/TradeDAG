@@ -1125,6 +1125,20 @@ class BacktestService:
         return StoredBenchmark(valuation_at, nav, available, carried_days)
 
     @staticmethod
+    def _workflow_display_maps(
+        locked_workflows: Sequence[LockedBacktestWorkflowSnapshot],
+        workflow_metas: Sequence[LockedBacktestWorkflowMeta] = (),
+    ) -> tuple[dict[tuple[str, str], str], dict[str, str]]:
+        node_names: dict[tuple[str, str], str] = {}
+        workflow_names: dict[str, str] = {meta.workflow_id: meta.workflow_name for meta in workflow_metas}
+        for wf in locked_workflows:
+            if wf.workflow_name:
+                workflow_names[wf.workflow_id] = wf.workflow_name
+            for node in wf.graph.nodes:
+                node_names[wf.workflow_id, node.node_id] = node_display_name(node)
+        return node_names, workflow_names
+
+    @staticmethod
     def _scope_performance(
         core: StoredReportCore, benchmark: StoredBenchmark, unit: BacktestUnitConfig | None = None
     ) -> tuple[BacktestScopePerformance, ScopeLedger]:
@@ -1138,6 +1152,9 @@ class BacktestService:
             orders = tuple(o for o in orders if o.unit_id == scope_id)
             fills = tuple(f for f in fills if f.position.unit_id == scope_id)
             dividends = tuple(d for d in dividends if d.unit_id == scope_id)
+        node_names, workflow_names = BacktestService._workflow_display_maps(
+            core.locked_workflows, core.locked_config.workflows
+        )
         performance = compute_scope_performance(
             scope_id=scope_id,
             name=unit.name if unit else "组合汇总",
@@ -1153,6 +1170,8 @@ class BacktestService:
             fee_rules_by_unit={u.unit_id: u.fee_rule for u in units},
             holdings=tuple(h for u in units for h in core.terminal_holdings_by_unit.get(u.unit_id, ())),
             unsettled_holdings=tuple(w for u in units for w in core.unsettled_holdings_by_unit.get(u.unit_id, ())),
+            node_names=node_names,
+            workflow_names=workflow_names,
         )
         return performance, (snapshots, orders, fills, dividends)
 
@@ -1310,6 +1329,7 @@ class BacktestService:
         )
         if interval is None:
             raise Rejected(Problem("invalid", "所选单元和区间没有报告交易日"))
+        node_names, workflow_names = self._workflow_display_maps(interval.locked_workflows, summary.workflows)
         return attribution(
             interval.first.trading_date,
             interval.last.trading_date,
@@ -1319,6 +1339,8 @@ class BacktestService:
             interval.positions,
             interval.fills,
             interval.dividends,
+            node_names=node_names,
+            workflow_names=workflow_names,
         )
 
     def list_orders(

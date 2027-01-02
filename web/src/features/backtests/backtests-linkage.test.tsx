@@ -2513,4 +2513,355 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(await within(memberRegion).findByText("测试标的-001")).toBeInTheDocument();
     expect(within(memberRegion).getByText("测试标的-200")).toBeInTheDocument();
   }, 15_000);
+
+  it("多报告对比绩效表支持索提诺比率、对照基线切换与相对差值着色、按本金一致与否区分绝对金额最优值高亮", async () => {
+    const user = userEvent.setup();
+    mockShellAndCatalog();
+
+    const makeCompareReport = (id: string, name: string, initialCapital: string, endingEquity: string) => {
+      const summary = makePromotedSummary({
+        report_id: id,
+        name,
+        origin: "formal",
+        status: "completed",
+        start_date: "2026-09-01",
+        end_date: "2026-10-30",
+        initial_capital: initialCapital,
+        ending_equity: endingEquity,
+      });
+      return {
+        comparison_id: id,
+        scope_id: "portfolio",
+        scope_name: "组合汇总",
+        summary,
+        locked_config: {
+          workflows: summary.workflows,
+          formula_snapshots: [],
+          units: summary.units,
+          manual_schedules: {},
+          matching: summary.matching,
+          approximations: summary.approximations,
+          benchmark_security: summary.benchmark_security,
+          retain_all_node_traces: true,
+        },
+        assumptions: null,
+        metrics: {
+          total_return: "0.1000",
+          cagr: "0.1500",
+          benchmark_total_return: "0.0500",
+          excess_return: "0.0500",
+          max_drawdown: "0.0500",
+          max_drawdown_peak_date: "2026-09-15",
+          max_drawdown_trough_date: "2026-09-20",
+          max_drawdown_recovery_date: "2026-09-30",
+          sharpe_ratio: "1.50",
+          sortino_ratio: "2.10",
+          calmar_ratio: "3.00",
+          daily_win_rate: "0.5500",
+          active_trading_days: 38,
+          positive_trading_days: 21,
+          trade_win_rate: "0.6000",
+          profit_loss_ratio: "1.80",
+          closed_trade_count: 10,
+          win_trade_count: 6,
+          loss_trade_count: 4,
+          annualized_turnover: "2.50",
+          total_fees: "1000.00",
+          commission_fees: "600.00",
+          stamp_tax_fees: "350.00",
+          transfer_fees: "50.00",
+          total_cash_dividend: "0.00",
+        },
+      };
+    };
+
+    const makeResponse = (sameCapital: boolean, reportIds: [string, string, string] = ["bt-m1", "bt-m2", "bt-m3"]): BacktestComparisonResponse => {
+      const [id1, id2, id3] = reportIds;
+      const cap1 = "1000000.00";
+      const cap2 = sameCapital ? "1000000.00" : "500000.00";
+      const cap3 = "1000000.00";
+      const end1 = "1184500.00";
+      const end2 = sameCapital ? "958000.00" : "479000.00";
+      const end3 = "1210000.00";
+      const r1 = makeCompareReport(id1, "策略基线甲", cap1, end1);
+      const r2 = makeCompareReport(id2, "策略对照乙", cap2, end2);
+      const r3 = makeCompareReport(id3, "策略稳健丙", cap3, end3);
+      return {
+        benchmark_security: { market: "SH", code: "000300", name: "沪深300" },
+        benchmark_available: true,
+        reports: [r1, r2, r3],
+        config_diffs: [],
+        aligned_dates: ["2026-09-01", "2026-10-30"],
+        aligned_series: [
+          {
+            trading_date: "2026-09-01",
+            benchmark_nav: "1.000000",
+            nav_by_report: { [id1]: "1.000000", [id2]: "1.000000", [id3]: "1.000000" },
+            drawdown_by_report: { [id1]: "0.0000", [id2]: "0.0000", [id3]: "0.0000" },
+          },
+          {
+            trading_date: "2026-10-30",
+            benchmark_nav: "1.050000",
+            nav_by_report: { [id1]: "1.184500", [id2]: "0.958000", [id3]: "1.210000" },
+            drawdown_by_report: { [id1]: "-0.0640", [id2]: "-0.1150", [id3]: "-0.0310" },
+          },
+        ],
+        metric_rows: [
+          { key: "initial_capital", label: "起始本金", values: { [id1]: cap1, [id2]: cap2, [id3]: cap3 } },
+          { key: "ending_equity", label: "期末总资产", values: { [id1]: end1, [id2]: end2, [id3]: end3 } },
+          { key: "total_return", label: "累计收益率", values: { [id1]: "0.1845", [id2]: "-0.0420", [id3]: "0.2100" } },
+          { key: "benchmark_total_return", label: "基准累计收益率", values: { [id1]: "0.0500", [id2]: "0.0500", [id3]: "0.0500" } },
+          { key: "max_drawdown", label: "最大回撤", values: { [id1]: "0.0640", [id2]: "0.1150", [id3]: "0.0310" } },
+          { key: "sharpe_ratio", label: "夏普比率", values: { [id1]: "1.92", [id2]: "-0.45", [id3]: "2.40" } },
+          { key: "sortino_ratio", label: "索提诺比率", values: { [id1]: "2.854", [id2]: "1.200", [id3]: "3.104" } },
+          { key: "annualized_turnover", label: "年化换手率", values: { [id1]: "3.40", [id2]: "5.10", [id3]: "2.20" } },
+          { key: "total_fees", label: "累计总费用", values: { [id1]: "1245.60", [id2]: "2380.00", [id3]: "615.00" } },
+        ],
+        execution_by_target: {
+          [id1]: scopeAnalysis.analysis.execution,
+          [id2]: scopeAnalysis.analysis.execution,
+          [id3]: scopeAnalysis.analysis.execution,
+        },
+        report_quality: {},
+        common_period: null,
+      };
+    };
+
+    const compareSpy = vi
+      .spyOn(api, "compareBacktests")
+      .mockResolvedValueOnce(makeResponse(false))
+      .mockResolvedValueOnce(makeResponse(true))
+      .mockResolvedValueOnce(makeResponse(true, ["bt-m1", "bt-m4", "bt-m3"]));
+
+    window.history.replaceState(null, "", "#/backtests/compare?ids=bt-m1,bt-m2,bt-m3");
+    renderApp();
+
+    const kpiSection = await screen.findByRole("region", { name: "核心绩效指标并排对比" });
+    const rowByLabel = (label: string) => {
+      const cell = within(kpiSection).getByText(label);
+      return cell.closest("tr")!;
+    };
+
+    // 默认第 1 列带「基线」徽章
+    const headers = within(kpiSection).getAllByRole("columnheader");
+    expect(within(headers[1]!).getByText("基线")).toBeInTheDocument();
+    expect(within(headers[2]!).queryByText("基线")).not.toBeInTheDocument();
+    expect(within(headers[3]!).queryByText("基线")).not.toBeInTheDocument();
+
+    // 索提诺比率 2 位小数格式化、最优值高亮与差值着色
+    const sortinoCells = within(rowByLabel("索提诺比率")).getAllByRole("cell");
+    expect(within(sortinoCells[1]!).getByText("2.85")).toBeInTheDocument();
+    expect(sortinoCells[1]!.querySelector("[data-delta]")).toBeNull();
+    expect(within(sortinoCells[2]!).getByText("1.20")).toBeInTheDocument();
+    const sortinoDelta2 = sortinoCells[2]!.querySelector("[data-delta]")!;
+    expect(sortinoDelta2).toHaveTextContent("Δ -1.65");
+    expect(sortinoDelta2).toHaveClass("text-loss-fg");
+    expect(within(sortinoCells[3]!).getByText("3.10")).toBeInTheDocument();
+    expect(sortinoCells[3]!).toHaveAttribute("data-best", "true");
+    expect(sortinoCells[3]!).toHaveClass("bg-gain/[.06]");
+    const sortinoDelta3 = sortinoCells[3]!.querySelector("[data-delta]")!;
+    expect(sortinoDelta3).toHaveTextContent("Δ +0.25");
+    expect(sortinoDelta3).toHaveClass("text-gain-fg");
+
+    // 最大回撤：越低越优，负差值着 text-gain-fg，正差值着 text-loss-fg
+    const ddCells = within(rowByLabel("最大回撤")).getAllByRole("cell");
+    expect(ddCells[3]!).toHaveAttribute("data-best", "true");
+    const ddDelta2 = ddCells[2]!.querySelector("[data-delta]")!;
+    expect(ddDelta2).toHaveTextContent("Δ +5.10%");
+    expect(ddDelta2).toHaveClass("text-loss-fg");
+    const ddDelta3 = ddCells[3]!.querySelector("[data-delta]")!;
+    expect(ddDelta3).toHaveTextContent("Δ -3.30%");
+    expect(ddDelta3).toHaveClass("text-gain-fg");
+
+    // 基准累计收益率差值为 0 时不展示冗余差值；中性行不标最优
+    const benchCells = within(rowByLabel("基准累计收益率")).getAllByRole("cell");
+    expect(benchCells[2]!.querySelector("[data-delta]")).toBeNull();
+    expect(benchCells[3]!.querySelector("[data-delta]")).toBeNull();
+    expect(rowByLabel("基准累计收益率").querySelector("[data-best='true']")).toBeNull();
+
+    // 年化换手率：中性行，不标最优，差值带「倍」并着 text-faint
+    const turnoverRow = rowByLabel("年化换手率");
+    expect(turnoverRow.querySelector("[data-best='true']")).toBeNull();
+    const turnoverDelta2 = within(turnoverRow).getAllByRole("cell")[2]!.querySelector("[data-delta]")!;
+    expect(turnoverDelta2).toHaveTextContent("Δ +1.70 倍");
+    expect(turnoverDelta2).toHaveClass("text-faint");
+
+    // 不同本金时，期末总资产与费用行不标最优且差值着 text-faint
+    const endingRowDiff = rowByLabel("期末总资产");
+    expect(endingRowDiff.querySelector("[data-best='true']")).toBeNull();
+    const endingDelta3Diff = within(endingRowDiff).getAllByRole("cell")[3]!.querySelector("[data-delta]")!;
+    expect(endingDelta3Diff).toHaveTextContent("Δ +25,500.00");
+    expect(endingDelta3Diff).toHaveClass("text-faint");
+
+    const feesRowDiff = rowByLabel("累计总费用");
+    expect(feesRowDiff.querySelector("[data-best='true']")).toBeNull();
+    const feesDelta3Diff = within(feesRowDiff).getAllByRole("cell")[3]!.querySelector("[data-delta]")!;
+    expect(feesDelta3Diff).toHaveTextContent("Δ -630.60");
+    expect(feesDelta3Diff).toHaveClass("text-faint");
+
+    // 切换对照基线至第 2 列，再切换至「不显示差值」
+    const baselineTrigger = within(kpiSection).getByRole("combobox", { name: "绩效对照基线" });
+    await selectOption(baselineTrigger, "策略对照乙");
+    const headersAfterSwitch = within(kpiSection).getAllByRole("columnheader");
+    expect(within(headersAfterSwitch[1]!).queryByText("基线")).not.toBeInTheDocument();
+    expect(within(headersAfterSwitch[2]!).getByText("基线")).toBeInTheDocument();
+    const ddCellsBase2 = within(rowByLabel("最大回撤")).getAllByRole("cell");
+    expect(ddCellsBase2[2]!.querySelector("[data-delta]")).toBeNull();
+    expect(ddCellsBase2[1]!.querySelector("[data-delta]")).toHaveTextContent("Δ -5.10%");
+    expect(ddCellsBase2[1]!.querySelector("[data-delta]")).toHaveClass("text-gain-fg");
+
+    await selectOption(baselineTrigger, "不显示差值");
+    expect(within(kpiSection).queryByText("基线")).not.toBeInTheDocument();
+    expect(kpiSection.querySelectorAll("[data-delta]")).toHaveLength(0);
+
+    // 切回第 1 列基线，刷新为相同本金数据后验证绝对金额行启用优劣方向与最优值高亮
+    await selectOption(baselineTrigger, "策略基线甲");
+    const refreshBtn = screen.getByRole("button", { name: "刷新回测对比数据" });
+    await user.click(refreshBtn);
+    await waitFor(() => expect(compareSpy).toHaveBeenCalledTimes(2));
+
+    const endingRowSame = rowByLabel("期末总资产");
+    const endingCellsSame = within(endingRowSame).getAllByRole("cell");
+    expect(endingCellsSame[3]!).toHaveAttribute("data-best", "true");
+    expect(endingCellsSame[3]!.querySelector("[data-delta]")).toHaveClass("text-gain-fg");
+    expect(endingCellsSame[2]!.querySelector("[data-delta]")).toHaveClass("text-loss-fg");
+
+    const feesRowSame = rowByLabel("累计总费用");
+    const feesCellsSame = within(feesRowSame).getAllByRole("cell");
+    expect(feesCellsSame[3]!).toHaveAttribute("data-best", "true");
+    expect(feesCellsSame[3]!.querySelector("[data-delta]")).toHaveClass("text-gain-fg");
+    expect(feesCellsSame[2]!.querySelector("[data-delta]")).toHaveClass("text-loss-fg");
+    expect(rowByLabel("起始本金").querySelector("[data-best='true']")).toBeNull();
+
+    // 选中第 2 列（bt-m2）后若对比列集合变化且不再包含 bt-m2，自动回退第 1 列
+    await selectOption(baselineTrigger, "策略对照乙");
+    expect(within(within(kpiSection).getAllByRole("columnheader")[2]!).getByText("基线")).toBeInTheDocument();
+    await waitFor(() => expect(refreshBtn).toBeEnabled());
+    await user.click(refreshBtn);
+    await waitFor(() => expect(compareSpy).toHaveBeenCalledTimes(3));
+    expect(within(within(kpiSection).getAllByRole("columnheader")[1]!).getByText("基线")).toBeInTheDocument();
+  }, 15_000);
+
+  it("多报告对比净值图支持对数坐标切换：仅左侧净值图按 Math.log 映射并保留真实净值刻度，右侧回撤图保持线性", async () => {
+    const user = userEvent.setup();
+    mockShellAndCatalog();
+
+    const r1 = makePromotedSummary({
+      report_id: "bt-log-1",
+      name: "复利高弹性策略",
+      origin: "formal",
+      status: "completed",
+      start_date: "2026-09-01",
+      end_date: "2026-10-30",
+    });
+    const r2 = makePromotedSummary({
+      report_id: "bt-log-2",
+      name: "稳健低波策略",
+      origin: "formal",
+      status: "completed",
+      start_date: "2026-09-01",
+      end_date: "2026-10-30",
+    });
+
+    const baseMetrics = makePromotedDetail(r1).portfolio!.metrics;
+    vi.spyOn(api, "compareBacktests").mockResolvedValue({
+      benchmark_security: { market: "SH", code: "000300", name: "沪深300" },
+      benchmark_available: true,
+      reports: [
+        {
+          comparison_id: r1.report_id,
+          scope_id: "portfolio",
+          scope_name: "组合汇总",
+          summary: r1,
+          locked_config: makePromotedDetail(r1).locked_config,
+          assumptions: null,
+          metrics: baseMetrics,
+        },
+        {
+          comparison_id: r2.report_id,
+          scope_id: "portfolio",
+          scope_name: "组合汇总",
+          summary: r2,
+          locked_config: makePromotedDetail(r2).locked_config,
+          assumptions: null,
+          metrics: baseMetrics,
+        },
+      ],
+      config_diffs: [],
+      aligned_dates: ["2026-09-01", "2026-09-30", "2026-10-30"],
+      aligned_series: [
+        {
+          trading_date: "2026-09-01",
+          benchmark_nav: "1.000000",
+          nav_by_report: { "bt-log-1": "1.000000", "bt-log-2": "1.000000" },
+          drawdown_by_report: { "bt-log-1": "0.0000", "bt-log-2": "0.0000" },
+        },
+        {
+          trading_date: "2026-09-30",
+          benchmark_nav: "1.100000",
+          nav_by_report: { "bt-log-1": "2.000000", "bt-log-2": "1.200000" },
+          drawdown_by_report: { "bt-log-1": "-0.0500", "bt-log-2": "-0.0200" },
+        },
+        {
+          trading_date: "2026-10-30",
+          benchmark_nav: "1.200000",
+          nav_by_report: { "bt-log-1": "4.000000", "bt-log-2": "1.440000" },
+          drawdown_by_report: { "bt-log-1": "-0.1000", "bt-log-2": "-0.0400" },
+        },
+      ],
+      metric_rows: [
+        { key: "total_return", label: "累计收益率", values: { "bt-log-1": "3.0000", "bt-log-2": "0.4400" } },
+      ],
+      execution_by_target: {
+        "bt-log-1": scopeAnalysis.analysis.execution,
+        "bt-log-2": scopeAnalysis.analysis.execution,
+      },
+      report_quality: {},
+      common_period: null,
+    });
+
+    window.history.replaceState(null, "", "#/backtests/compare?ids=bt-log-1,bt-log-2");
+    renderApp();
+
+    const navSvg = await screen.findByRole("img", { name: "净值与基准叠加对比曲线" });
+    const ddSvg = screen.getByRole("img", { name: "回撤叠加对比曲线" });
+    expect(navSvg).toHaveAttribute("data-scale", "linear");
+    expect(ddSvg).toHaveAttribute("data-scale", "linear");
+
+    const parsePathYs = (d: string) =>
+      [...d.matchAll(/[ML]\s+[\d.-]+\s+([\d.-]+)/g)].map((m) => Number(m[1]));
+
+    const navPathsLinear = navSvg.querySelectorAll("path");
+    // paths[0] 是基准线，paths[1] 是第 1 条策略线（1.0 -> 2.0 -> 4.0）
+    const linearYs = parsePathYs(navPathsLinear[1]!.getAttribute("d")!);
+    expect(linearYs).toHaveLength(3);
+    const linearRatio = (linearYs[0]! - linearYs[1]!) / (linearYs[0]! - linearYs[2]!);
+    expect(linearRatio).toBeCloseTo(1 / 3, 2);
+
+    const ddPathsBefore = [...ddSvg.querySelectorAll("path")].map((p) => p.getAttribute("d"));
+
+    const logSwitch = screen.getByRole("switch", { name: "净值曲线对数坐标" });
+    expect(logSwitch).not.toBeChecked();
+    await user.click(logSwitch);
+    expect(logSwitch).toBeChecked();
+
+    expect(navSvg).toHaveAttribute("data-scale", "log");
+    expect(ddSvg).toHaveAttribute("data-scale", "linear");
+
+    // 对数坐标下 1.0 -> 2.0 -> 4.0 呈等比增长，2.0 的 Y 坐标应位于 1.0 与 4.0 的精确中点
+    const navPathsLog = navSvg.querySelectorAll("path");
+    const logYs = parsePathYs(navPathsLog[1]!.getAttribute("d")!);
+    expect(logYs).toHaveLength(3);
+    const logRatio = (logYs[0]! - logYs[1]!) / (logYs[0]! - logYs[2]!);
+    expect(logRatio).toBeCloseTo(0.5, 2);
+
+    // 刻度仍显示真实净值（含 1.00、2.00）
+    const tickLabels = [...navSvg.querySelectorAll("text")].map((el) => el.textContent);
+    expect(tickLabels).toContain("1.00");
+    expect(tickLabels).toContain("2.00");
+
+    // 右侧回撤图保持线性，路径完全不变
+    const ddPathsAfter = [...ddSvg.querySelectorAll("path")].map((p) => p.getAttribute("d"));
+    expect(ddPathsAfter).toEqual(ddPathsBefore);
+  }, 15_000);
 });

@@ -254,6 +254,8 @@ def compute_scope_performance(
     unit_config: BacktestUnitConfig | None = None,
     holdings: Sequence[BacktestHoldingSummary] = (),
     unsettled_holdings: Sequence[UnsettledHoldingWarning] = (),
+    node_names: Mapping[tuple[str, str], str] | None = None,
+    workflow_names: Mapping[str, str] | None = None,
 ) -> BacktestScopePerformance:
     """
     统一核算组合汇总（`scope_id = "portfolio"`）或单个回测单元的日度净值、基准曲线、水下回撤与全套绩效指标。
@@ -346,6 +348,7 @@ def compute_scope_performance(
     max_drawdown = raw_max_dd.quantize(_RATIO_QUANT, rounding=ROUND_HALF_UP)
 
     sharpe_ratio: Decimal | None = None
+    sortino_ratio: Decimal | None = None
     if n_days >= 2:
         mean_r = sum(daily_returns) / n_days
         variance = sum((r - mean_r) ** 2 for r in daily_returns) / (n_days - 1)
@@ -354,6 +357,11 @@ def compute_scope_performance(
             sharpe_val = (mean_r / std_r) * math.sqrt(_TRADING_DAYS_PER_YEAR)
             if math.isfinite(sharpe_val):
                 sharpe_ratio = Decimal(str(sharpe_val)).quantize(_SCORE_QUANT, rounding=ROUND_HALF_UP)
+        downside_dev = math.sqrt(sum(min(r, 0.0) ** 2 for r in daily_returns) / n_days)
+        if downside_dev > 1e-15:
+            sortino_val = (mean_r / downside_dev) * math.sqrt(_TRADING_DAYS_PER_YEAR)
+            if math.isfinite(sortino_val):
+                sortino_ratio = Decimal(str(sortino_val)).quantize(_SCORE_QUANT, rounding=ROUND_HALF_UP)
 
     calmar_ratio: Decimal | None = None
     if raw_cagr is not None and raw_max_dd > Decimal(0):
@@ -373,6 +381,8 @@ def compute_scope_performance(
         unsettled_holdings,
         dividends,
         starts_flat=opening_cash is None,
+        node_names=node_names,
+        workflow_names=workflow_names,
     )
     total_turnover = analysis.fees.total_turnover
     annualized_turnover = Decimal(0)
@@ -411,6 +421,7 @@ def compute_scope_performance(
         stamp_tax_fees=sum((r.stamp_tax for r in analysis.asset_fees), Decimal(0)),
         transfer_fees=sum((r.transfer for r in analysis.asset_fees), Decimal(0)),
         total_cash_dividend=total_cash_div,
+        sortino_ratio=sortino_ratio,
     )
 
     risk = compute_risk(
@@ -512,6 +523,7 @@ _COMPARISON_METRIC_FIELDS: tuple[tuple[str, str], ...] = (
     ("excess_return", "累计超额收益率"),
     ("max_drawdown", "最大回撤"),
     ("sharpe_ratio", "夏普比率"),
+    ("sortino_ratio", "索提诺比率"),
     ("calmar_ratio", "卡玛比率"),
     ("daily_win_rate", "日胜率"),
     ("trade_win_rate", "卖出原单胜率"),
@@ -693,6 +705,7 @@ def _common_period(
             dividends=tuple(div for div in dividends if div.ex_date in common_days),
             opening_cash=opening.cash if opening else None,
             fee_rules_by_unit={unit.unit_id: unit.fee_rule for unit in report.locked_config.units},
+            workflow_names={wf.workflow_id: wf.workflow_name for wf in report.locked_config.workflows},
         )
 
     return BacktestCommonPeriod(

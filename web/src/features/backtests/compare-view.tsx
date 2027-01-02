@@ -32,6 +32,7 @@ import {
   DataTableHeader,
   DataTableRow,
 } from "@/shared/ui/table";
+import { compareDecimal, parseSignedDecimal, subtractDecimal } from "@/shared/lib/decimal";
 import { UNKNOWN, roundDecimal, shares, yuan } from "@/shared/lib/format";
 import { refetchAll, workbenchQueryOptions } from "@/shared/lib/query";
 import { useOrigin } from "@/shared/lib/return-link";
@@ -75,6 +76,23 @@ const PAD_L = 56;
 const PAD_R = 18;
 const PAD_T = 18;
 const PAD_B = 28;
+const LOG_NAV_FLOOR = 0.01;
+
+function logTicks(min: number, max: number): number[] {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min <= 0 || max <= min) return [min];
+  if (max / min < 2.5) return niceTicks(min, max, 5);
+  const ticks: number[] = [];
+  const startExp = Math.floor(Math.log10(min));
+  const endExp = Math.ceil(Math.log10(max));
+  for (let exp = startExp; exp <= endExp; exp += 1) {
+    const base = 10 ** exp;
+    for (const mult of [1, 2, 5]) {
+      const val = mult * base;
+      if (val >= min && val <= max) ticks.push(val);
+    }
+  }
+  return ticks.length >= 2 ? ticks : niceTicks(min, max, 5);
+}
 
 /** 图例优先显示单元名，纯组合对比优先显示区间。重名时用报告名或序号区分。 */
 function reportLabels(reports: readonly ComparedBacktestReport[]): string[] {
@@ -123,6 +141,7 @@ interface ComparisonChartProps {
   series: readonly BacktestAlignedComparisonPoint[];
   benchmarkLabel: string;
   benchmarkAvailable: boolean;
+  logScale?: boolean;
 }
 
 function ComparisonCharts(props: ComparisonChartProps) {
@@ -130,8 +149,8 @@ function ComparisonCharts(props: ComparisonChartProps) {
   const sync = { hoverDate, onHoverDate: setHoverDate };
   return (
     <div className="grid min-w-0 xl:grid-cols-2 xl:grid-rows-[auto_auto] xl:divide-x xl:divide-border-soft">
-      <ComparisonChart {...props} {...sync} mode="nav" />
-      <ComparisonChart {...props} {...sync} mode="drawdown" />
+      <ComparisonChart {...props} {...sync} mode="nav" logScale={props.logScale} />
+      <ComparisonChart {...props} {...sync} mode="drawdown" logScale={false} />
     </div>
   );
 }
@@ -142,6 +161,7 @@ function ComparisonChart({
   series,
   benchmarkLabel,
   benchmarkAvailable,
+  logScale = false,
   mode,
   hoverDate,
   onHoverDate,
@@ -156,6 +176,7 @@ function ComparisonChart({
     onHoverDate,
   });
   const drawdown = mode === "drawdown";
+  const useLog = !drawdown && logScale;
   const field = drawdown ? "drawdown_by_report" : "nav_by_report";
   const baseline = drawdown ? 0 : 1;
   const parsed = useMemo(() => {
@@ -201,19 +222,46 @@ function ComparisonChart({
     }
   }
 
-  const rawMin = Math.min(...allVals);
-  const rawMax = Math.max(...allVals);
-  const span = rawMax - rawMin || 0.04;
-  const pad = span * 0.06;
-  const yMin = drawdown ? Math.max(-1, rawMin - pad) : Math.max(0, rawMin - pad);
-  const yMax = drawdown ? 0 : rawMax + pad;
-  const ySpan = yMax - yMin || 0.04;
+  let yMin: number;
+  let yMax: number;
+  let yOf: (val: number) => number;
+  if (useLog) {
+    const posVals = allVals.filter((v) => v > 0);
+    const rawMin = Math.max(LOG_NAV_FLOOR, Math.min(...posVals));
+    const rawMax = Math.max(LOG_NAV_FLOOR, Math.max(...posVals));
+    const rawLogMin = Math.log(rawMin);
+    const rawLogMax = Math.log(rawMax);
+    const logRange = rawLogMax - rawLogMin;
+    const logPad = logRange > 0 ? logRange * 0.06 : 0.04;
+    yMin = Math.max(LOG_NAV_FLOOR, Math.exp(rawLogMin - logPad));
+    yMax = Math.max(yMin * 1.01, Math.exp(rawLogMax + logPad));
+    const logMin = Math.log(yMin);
+    const logMax = Math.log(yMax);
+    const logSpan = logMax - logMin || 0.04;
+    yOf = (val: number) => PAD_T + ((logMax - Math.log(Math.max(LOG_NAV_FLOOR, val))) / logSpan) * plotH;
+  } else {
+    const rawMin = Math.min(...allVals);
+    const rawMax = Math.max(...allVals);
+    const span = rawMax - rawMin || 0.04;
+    const pad = span * 0.06;
+    yMin = drawdown ? Math.max(-1, rawMin - pad) : Math.max(0, rawMin - pad);
+    yMax = drawdown ? 0 : rawMax + pad;
+    const ySpan = yMax - yMin || 0.04;
+    yOf = (val: number) => PAD_T + ((yMax - val) / ySpan) * plotH;
+  }
 
-  const yOf = (val: number) => PAD_T + ((yMax - val) / ySpan) * plotH;
-  const benchPath = buildSegmentedSvgPath(parsed.benchVals, xOf, yOf);
+  const filterPlotValues = (vals: readonly (number | null)[]) =>
+    useLog ? vals.map((v) => (v != null && Number.isFinite(v) && v > 0 ? v : null)) : vals;
+  const benchPlotVals = filterPlotValues(parsed.benchVals);
+  const benchPath = buildSegmentedSvgPath(benchPlotVals, xOf, yOf);
 
-  const yTicks = [...niceTicks(yMin, yMax, 5).filter((val) => Math.abs(val - baseline) > ySpan * 0.06), baseline];
-  const tickDigits = ySpan < 0.2 ? 3 : 2;
+  const rawTicks = useLog ? logTicks(yMin, yMax) : niceTicks(yMin, yMax, 5);
+  const baseY = yOf(baseline);
+  const yTicks = [
+    ...rawTicks.filter((val) => Math.abs(yOf(val) - baseY) > plotH * 0.06),
+    baseline,
+  ];
+  const tickDigits = yMax - yMin < 0.2 ? 3 : 2;
   const activePoint = series[activeIdx]!;
 
   return (
@@ -252,6 +300,7 @@ function ComparisonChart({
         <svg
           role="img"
           aria-label={drawdown ? "回撤叠加对比曲线" : "净值与基准叠加对比曲线"}
+          data-scale={useLog ? "log" : "linear"}
           viewBox={`0 0 ${chartW} ${CHART_H}`}
           className="w-full select-none overflow-visible"
           onMouseLeave={onMouseLeave}
@@ -300,7 +349,7 @@ function ComparisonChart({
             {reports.map((rep, idx) => {
               const rid = rep.comparison_id;
               const style = REPORT_SERIES_PALETTE[idx % REPORT_SERIES_PALETTE.length]!;
-              const vals = parsed.reportVals.get(rid) ?? [];
+              const vals = filterPlotValues(parsed.reportVals.get(rid) ?? []);
               const pathD = buildSegmentedSvgPath(vals, xOf, yOf);
               const validIndices = vals
                 .map((v, i) => (v != null && Number.isFinite(v) ? i : -1))
@@ -343,10 +392,10 @@ function ComparisonChart({
               strokeDasharray="2 2"
             />
 
-            {parsed.benchVals[activeIdx] != null && (
+            {benchPlotVals[activeIdx] != null && (
               <circle
                 cx={xOf(activeIdx)}
-                cy={yOf(parsed.benchVals[activeIdx]!)}
+                cy={yOf(benchPlotVals[activeIdx]!)}
                 r={3}
                 fill="var(--card)"
                 stroke="var(--info)"
@@ -358,7 +407,7 @@ function ComparisonChart({
               const rid = rep.comparison_id;
               const style = REPORT_SERIES_PALETTE[idx % REPORT_SERIES_PALETTE.length]!;
               const val = parsed.reportVals.get(rid)?.[activeIdx];
-              if (val == null || !Number.isFinite(val)) return null;
+              if (val == null || !Number.isFinite(val) || (useLog && val <= 0)) return null;
               return (
                 <circle
                   key={`dot-${rid}`}
@@ -416,7 +465,12 @@ function formatMetricCell(
       toneClass: "text-foreground",
     };
   }
-  if (key === "sharpe_ratio" || key === "calmar_ratio" || key === "profit_loss_ratio") {
+  if (
+    key === "sharpe_ratio" ||
+    key === "sortino_ratio" ||
+    key === "calmar_ratio" ||
+    key === "profit_loss_ratio"
+  ) {
     return { text: roundDecimal(val, 2), toneClass: "text-foreground" };
   }
   if (key === "annualized_turnover") {
@@ -433,6 +487,166 @@ function formatMetricCell(
     return { text: `${yuan(val)} 元`, toneClass: "text-foreground" };
   }
   return { text: val, toneClass: "text-foreground" };
+}
+
+type MetricDirection = "higher" | "lower" | "neutral";
+
+const ALWAYS_HIGHER_METRIC_KEYS = new Set([
+  "total_return",
+  "cagr",
+  "excess_return",
+  "sharpe_ratio",
+  "sortino_ratio",
+  "calmar_ratio",
+  "daily_win_rate",
+  "trade_win_rate",
+  "profit_loss_ratio",
+]);
+
+const FEE_METRIC_KEYS = new Set([
+  "total_fees",
+  "commission_fees",
+  "stamp_tax_fees",
+  "transfer_fees",
+]);
+
+const PERCENT_DELTA_METRIC_KEYS = new Set([
+  "total_return",
+  "cagr",
+  "benchmark_total_return",
+  "excess_return",
+  "max_drawdown",
+  "daily_win_rate",
+  "trade_win_rate",
+  "average_position",
+  "maximum_position",
+]);
+
+const RATIO_DELTA_METRIC_KEYS = new Set([
+  "sharpe_ratio",
+  "sortino_ratio",
+  "calmar_ratio",
+  "profit_loss_ratio",
+]);
+
+const AMOUNT_DELTA_METRIC_KEYS = new Set([
+  "initial_capital",
+  "ending_equity",
+  "total_fees",
+  "commission_fees",
+  "stamp_tax_fees",
+  "transfer_fees",
+]);
+
+function parseFiniteMetric(raw: string | null | undefined): number | null {
+  if (raw == null || raw.trim() === "") return null;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : null;
+}
+
+function hasSameInitialCapital(
+  rows: readonly BacktestMetricComparisonRow[],
+  reportIds: readonly string[],
+): boolean {
+  if (reportIds.length < 2) return false;
+  const initRow = rows.find((row) => row.key === "initial_capital");
+  if (!initRow) return false;
+  const firstRaw = initRow.values[reportIds[0]!];
+  const firstNum = parseFiniteMetric(firstRaw);
+  if (firstRaw == null || firstNum == null) return false;
+  return reportIds.slice(1).every((rid) => {
+    const raw = initRow.values[rid];
+    const num = parseFiniteMetric(raw);
+    if (raw == null || num == null) return false;
+    return parseSignedDecimal(firstRaw) && parseSignedDecimal(raw)
+      ? compareDecimal(firstRaw, raw) === 0
+      : num === firstNum;
+  });
+}
+
+function metricDirection(key: string, sameInitialCapital: boolean): MetricDirection {
+  if (ALWAYS_HIGHER_METRIC_KEYS.has(key)) return "higher";
+  if (key === "ending_equity") return sameInitialCapital ? "higher" : "neutral";
+  if (key === "max_drawdown") return "lower";
+  if (FEE_METRIC_KEYS.has(key)) return sameInitialCapital ? "lower" : "neutral";
+  return "neutral";
+}
+
+function findBestMetricValue(
+  row: BacktestMetricComparisonRow,
+  reportIds: readonly string[],
+  direction: MetricDirection,
+  benchmarkAvailable: boolean,
+): number | null {
+  if (direction === "neutral") return null;
+  if ((row.key === "benchmark_total_return" || row.key === "excess_return") && !benchmarkAvailable) {
+    return null;
+  }
+  const nums: number[] = [];
+  for (const rid of reportIds) {
+    const num = parseFiniteMetric(row.values[rid]);
+    if (num != null) nums.push(num);
+  }
+  if (nums.length < 2) return null;
+  const minVal = Math.min(...nums);
+  const maxVal = Math.max(...nums);
+  if (minVal === maxVal) return null;
+  return direction === "higher" ? maxVal : minVal;
+}
+
+function signedFixed(value: string, places = 2): string {
+  const rounded = roundDecimal(value, places);
+  if (!/^-?[\d,]+(?:\.\d+)?$/.test(rounded)) return rounded;
+  const isZero = /^0+(?:\.0+)?$/.test(rounded.replace(/,/g, ""));
+  if (isZero || rounded.startsWith("-")) return rounded;
+  return `+${rounded}`;
+}
+
+function formatMetricDelta(
+  key: string,
+  val: string | null | undefined,
+  baseVal: string | null | undefined,
+  direction: MetricDirection,
+  benchmarkAvailable: boolean,
+): { text: string; toneClass: string } | null {
+  if ((key === "benchmark_total_return" || key === "excess_return") && !benchmarkAvailable) {
+    return null;
+  }
+  const num = parseFiniteMetric(val);
+  const baseNum = parseFiniteMetric(baseVal);
+  if (num == null || baseNum == null || val == null || baseVal == null) return null;
+
+  const delta = num - baseNum;
+  if (key === "benchmark_total_return" && delta === 0) return null;
+
+  const diffStr =
+    parseSignedDecimal(val) && parseSignedDecimal(baseVal)
+      ? subtractDecimal(val, baseVal)
+      : String(delta);
+
+  let rawText: string | null = null;
+  if (PERCENT_DELTA_METRIC_KEYS.has(key)) {
+    const formatted = signedRatioPercent(diffStr, 2);
+    if (formatted !== UNKNOWN) rawText = formatted;
+  } else if (RATIO_DELTA_METRIC_KEYS.has(key)) {
+    rawText = signedFixed(diffStr, 2);
+  } else if (key === "annualized_turnover") {
+    rawText = `${signedFixed(diffStr, 2)} 倍`;
+  } else if (AMOUNT_DELTA_METRIC_KEYS.has(key)) {
+    rawText = signedFixed(diffStr, 2);
+  }
+  if (!rawText) return null;
+
+  const isDisplayedZero = !rawText.startsWith("+") && !rawText.startsWith("-");
+  let toneClass = "text-faint";
+  if (!isDisplayedZero && delta !== 0) {
+    if (direction === "higher") {
+      toneClass = delta > 0 ? "text-gain-fg" : "text-loss-fg";
+    } else if (direction === "lower") {
+      toneClass = delta < 0 ? "text-gain-fg" : "text-loss-fg";
+    }
+  }
+  return { text: `Δ ${rawText}`, toneClass };
 }
 
 type CommonPeriod = NonNullable<BacktestComparisonResponse["common_period"]>;
@@ -673,6 +887,8 @@ export function BacktestCompareView({
   const [customEtfError, setCustomEtfError] = useState<string | null>(null);
   const [onlyDiffs, setOnlyDiffs] = useState(false);
   const [useCommonPeriod, setUseCommonPeriod] = useState(false);
+  const [baselineId, setBaselineId] = useState<string | null>(null);
+  const [logScale, setLogScale] = useState(false);
 
   const benchmarkParam = initialBenchmark ?? null;
   const comparisonIdsKey = comparisonIds.join(",");
@@ -837,6 +1053,18 @@ export function BacktestCompareView({
   const resolvedTab: BacktestCompareTab = activeTab === "fills" && !common ? "performance" : activeTab;
 
   const labels = reportLabels(data.reports);
+  const reportIds = data.reports.map((rep) => rep.comparison_id);
+  const effectiveBaselineId =
+    baselineId === "none"
+      ? "none"
+      : baselineId && reportIds.includes(baselineId)
+        ? baselineId
+        : (reportIds[0] ?? "none");
+  const baselineSelectItems: Record<string, string> = { none: "不显示差值" };
+  data.reports.forEach((rep, idx) => {
+    baselineSelectItems[rep.comparison_id] = labels[idx]!;
+  });
+  const sameInitialCapital = hasSameInitialCapital(active.metric_rows, reportIds);
   const sourceReports = [...new Map(data.reports.map((report) => [report.summary.report_id, report])).values()];
   const compareTabs: { id: BacktestCompareTab; label: string; badge?: ReactNode }[] = [
     { id: "performance", label: "净值与绩效" },
@@ -1049,9 +1277,21 @@ export function BacktestCompareView({
                         : "各报告按原区间计算净值和绩效，曲线空缺处为报告未覆盖的交易日。"
                   }
                   aside={
-                    <span className="text-2xs text-muted-foreground">
-                      {active === data ? "各报告原区间" : commonRange} · 基准 {benchmarkLabel}
-                    </span>
+                    <div className="flex flex-wrap items-center justify-end gap-2.5">
+                      <label className="flex items-center gap-1.5 text-2xs text-muted-foreground">
+                        <span>对数</span>
+                        <Switch
+                          size="sm"
+                          aria-label="净值曲线对数坐标"
+                          checked={logScale}
+                          onCheckedChange={setLogScale}
+                        />
+                      </label>
+                      <span aria-hidden className="hidden h-3.5 w-px bg-border-soft sm:inline-block" />
+                      <span className="text-2xs text-muted-foreground">
+                        {active === data ? "各报告原区间" : commonRange} · 基准 {benchmarkLabel}
+                      </span>
+                    </div>
                   }
                 />
                 <ComparisonCharts
@@ -1060,46 +1300,148 @@ export function BacktestCompareView({
                   series={active.aligned_series}
                   benchmarkLabel={benchmarkLabel}
                   benchmarkAvailable={active.benchmark_available}
+                  logScale={logScale}
                 />
               </Card>
 
               <section aria-label="核心绩效指标并排对比">
                 <Card className="overflow-hidden">
-                  <CardHeader title="绩效指标" aside={<span className="text-2xs text-muted-foreground">基准 {benchmarkLabel}</span>} />
+                  <CardHeader
+                    title="绩效指标"
+                    aside={
+                      <div className="flex flex-wrap items-center justify-end gap-2.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-2xs text-muted-foreground">对照基线</span>
+                          <div className="w-auto min-w-[8rem] max-w-[13rem]">
+                            <Select
+                              items={baselineSelectItems}
+                              value={effectiveBaselineId}
+                              onValueChange={(next) => {
+                                if (next) setBaselineId(next);
+                              }}
+                            >
+                              <SelectTrigger size="sm" aria-label="绩效对照基线" className="h-6 text-2xs">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent align="end">
+                                {data.reports.map((rep, idx) => (
+                                  <SelectItem key={rep.comparison_id} value={rep.comparison_id}>
+                                    {labels[idx]}
+                                  </SelectItem>
+                                ))}
+                                <SelectItem value="none">不显示差值</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
+                        <span aria-hidden className="hidden h-3.5 w-px bg-border-soft sm:inline-block" />
+                        <span className="text-2xs text-muted-foreground">基准 {benchmarkLabel}</span>
+                      </div>
+                    }
+                  />
                   <div className="overflow-x-auto">
                     <DataTable>
                       <DataTableHeader>
                         <tr>
                           <DataTableHead className="sticky left-0 z-10 w-44 bg-card">指标</DataTableHead>
-                          {data.reports.map((rep, idx) => (
-                            <DataTableHead key={rep.comparison_id} numeric>
-                              {reportHead(idx, "max-w-[240px] justify-end")}
-                            </DataTableHead>
-                          ))}
+                          {data.reports.map((rep, idx) => {
+                            const isBaseline = effectiveBaselineId === rep.comparison_id;
+                            return (
+                              <DataTableHead key={rep.comparison_id} numeric>
+                                <span className="inline-flex max-w-[260px] items-center justify-end gap-1.5">
+                                  {reportHead(idx, "min-w-0")}
+                                  {isBaseline && (
+                                    <Badge tone="mute" className="h-4 px-1 text-[10px]">
+                                      基线
+                                    </Badge>
+                                  )}
+                                </span>
+                              </DataTableHead>
+                            );
+                          })}
                         </tr>
                       </DataTableHeader>
                       <DataTableBody>
-                        {active.metric_rows.map((row: BacktestMetricComparisonRow) => (
-                          <DataTableRow key={row.key}>
-                            <DataTableCell className="sticky left-0 bg-card font-medium text-foreground">{row.label}</DataTableCell>
-                            {data.reports.map((rep) => {
-                              const cell = formatMetricCell(
-                                row.key,
-                                row.values[rep.comparison_id],
-                                active.benchmark_available,
-                              );
-                              return (
-                                <DataTableCell
-                                  key={rep.comparison_id}
-                                  numeric
-                                  className={cn("tabular-nums", row.key === "total_return" && "font-semibold", cell.toneClass)}
-                                >
-                                  {cell.text}
-                                </DataTableCell>
-                              );
-                            })}
-                          </DataTableRow>
-                        ))}
+                        {active.metric_rows.map((row: BacktestMetricComparisonRow) => {
+                          const direction = metricDirection(row.key, sameInitialCapital);
+                          const bestValue = findBestMetricValue(
+                            row,
+                            reportIds,
+                            direction,
+                            active.benchmark_available,
+                          );
+                          const baseRaw =
+                            effectiveBaselineId !== "none" ? row.values[effectiveBaselineId] : undefined;
+                          return (
+                            <DataTableRow key={row.key}>
+                              <DataTableCell className="sticky left-0 bg-card font-medium text-foreground">
+                                {row.label}
+                              </DataTableCell>
+                              {data.reports.map((rep) => {
+                                const rawVal = row.values[rep.comparison_id];
+                                const cell = formatMetricCell(
+                                  row.key,
+                                  rawVal,
+                                  active.benchmark_available,
+                                );
+                                const numericVal = parseFiniteMetric(rawVal);
+                                const isBest = bestValue != null && numericVal === bestValue;
+                                const delta =
+                                  effectiveBaselineId !== "none" &&
+                                  rep.comparison_id !== effectiveBaselineId
+                                    ? formatMetricDelta(
+                                        row.key,
+                                        rawVal,
+                                        baseRaw,
+                                        direction,
+                                        active.benchmark_available,
+                                      )
+                                    : null;
+                                return (
+                                  <DataTableCell
+                                    key={rep.comparison_id}
+                                    numeric
+                                    data-best={isBest ? "true" : undefined}
+                                    className={cn(
+                                      "align-top tabular-nums",
+                                      isBest && "bg-gain/[.06]",
+                                    )}
+                                  >
+                                    <div className="flex flex-col items-end">
+                                      <div className="inline-flex items-center justify-end gap-1">
+                                        {isBest && (
+                                          <i
+                                            aria-hidden
+                                            className="size-1.5 flex-none rounded-full bg-gain"
+                                          />
+                                        )}
+                                        <span
+                                          className={cn(
+                                            (row.key === "total_return" || isBest) && "font-semibold",
+                                            cell.toneClass,
+                                          )}
+                                        >
+                                          {cell.text}
+                                        </span>
+                                      </div>
+                                      {delta && (
+                                        <span
+                                          data-delta=""
+                                          className={cn(
+                                            "font-mono text-[10px] leading-tight tabular-nums",
+                                            delta.toneClass,
+                                          )}
+                                        >
+                                          {delta.text}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </DataTableCell>
+                                );
+                              })}
+                            </DataTableRow>
+                          );
+                        })}
                       </DataTableBody>
                     </DataTable>
                   </div>

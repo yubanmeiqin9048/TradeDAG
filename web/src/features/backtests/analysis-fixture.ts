@@ -9,6 +9,9 @@ const stats = {
   max_win_streak: 0,
   max_loss_streak: 0,
   current_streak: 0,
+  avg_holding_days: null,
+  avg_win_holding_days: null,
+  avg_loss_holding_days: null,
 };
 
 export const scopeAnalysis = {
@@ -51,7 +54,9 @@ export const scopeAnalysis = {
     worst_month: null,
     drawdowns: [],
     rolling: [],
+    rolling_short: [],
     annualized_volatility: null,
+    downside_volatility: null,
     worst_day_date: null,
     worst_day_return: null,
     worst_day_pnl: null,

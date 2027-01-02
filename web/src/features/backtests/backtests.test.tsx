@@ -636,6 +636,7 @@ function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReport
       max_drawdown_trough_date: "2026-09-28",
       max_drawdown_recovery_date: "2026-10-16",
       sharpe_ratio: "1.92",
+      sortino_ratio: "2.85",
       calmar_ratio: "4.09",
       daily_win_rate: "0.5789",
       active_trading_days: 38,
@@ -733,6 +734,7 @@ function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReport
       max_drawdown_trough_date: "2026-09-25",
       max_drawdown_recovery_date: null,
       sharpe_ratio: "2.38",
+      sortino_ratio: null,
       calmar_ratio: "8.46",
       daily_win_rate: "0.6316",
       active_trading_days: 38,
@@ -1182,6 +1184,13 @@ it("概览按当前基准切换月度和全年超额，保留缺数、部分覆�
     by_unit: [],
     by_asset: {},
     by_security: [],
+    positive_security_count: 0,
+    negative_security_count: 0,
+    ex_top_one_pnl: september.pnl,
+    ex_top_one_return: "0.0333",
+    ex_top_three_pnl: september.pnl,
+    ex_top_three_return: "0.0333",
+    by_node: [],
   });
   window.history.replaceState(null, "", "#/backtests/bt-detail-1?benchmark=SZ399006");
   renderApp();
@@ -1246,6 +1255,13 @@ it("从月度收益下钻至证券账本，并能切换到仓位、平仓和执�
         ending_value: "0",
       },
     ],
+    positive_security_count: 1,
+    negative_security_count: 0,
+    ex_top_one_pnl: "0.00",
+    ex_top_one_return: "0.0000",
+    ex_top_three_pnl: "0.00",
+    ex_top_three_return: "0.0000",
+    by_node: [],
   });
   window.history.replaceState(null, "", "#/backtests/bt-detail-1?tab=risk");
   renderApp();
@@ -2209,4 +2225,344 @@ it("历史回测列表页锁定外层一屏高度并在表内采用统一滚动�
     0,
   );
   expect(loadedSpan).toBe(headerCount);
+});
+
+it("概览展示索提诺比率与净值对数坐标切换，并按对数比例重算曲线路径", async () => {
+  const user = userEvent.setup();
+  mockBaseShell();
+  const detail = makeReportDetailFixture();
+  detail.portfolio!.equity_curve = [
+    { ...detail.portfolio!.equity_curve[0]!, trading_date: "2026-09-01", nav: "1.000000", benchmark_nav: "1.000000" },
+    { ...detail.portfolio!.equity_curve[1]!, trading_date: "2026-09-28", nav: "1.500000", benchmark_nav: "1.100000" },
+    { ...detail.portfolio!.equity_curve[2]!, trading_date: "2026-10-30", nav: "2.250000", benchmark_nav: "1.200000" },
+  ];
+  vi.spyOn(api, "getBacktestReport").mockResolvedValue(detail);
+
+  window.history.replaceState(null, "", "#/backtests/bt-detail-1");
+  renderApp();
+
+  const kpiSection = await screen.findByRole("region", { name: "核心回测绩效指标" });
+  expect(within(kpiSection).getByText("索提诺比率")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("2.85")).toBeInTheDocument();
+
+  const navSvg = screen.getByRole("img", { name: "策略净值与对比基准曲线" });
+  expect(navSvg).toHaveAttribute("data-scale", "linear");
+  const linearPath = navSvg.querySelector("path[stroke='var(--sim)']")!.getAttribute("d");
+
+  const logBtn = screen.getByRole("button", { name: "对数" });
+  expect(logBtn).toHaveAttribute("aria-pressed", "false");
+  await user.click(logBtn);
+  expect(logBtn).toHaveAttribute("aria-pressed", "true");
+  expect(navSvg).toHaveAttribute("data-scale", "log");
+  const logPath = navSvg.querySelector("path[stroke='var(--sim)']")!.getAttribute("d");
+  expect(logPath).not.toBe(linearPath);
+  expect(within(navSvg as unknown as HTMLElement).getByText("1.00")).toBeInTheDocument();
+
+  await selectOption(screen.getByRole("combobox", { name: "统计范围" }), /主攻实盘单元/);
+  expect(within(kpiSection).getByText("索提诺比率").closest("div")!).toHaveTextContent("—");
+});
+
+it("收益与风险页展示下行波动率、20/60日自适应滚动窗口及滚动夏普曲线", async () => {
+  const user = userEvent.setup();
+  mockBaseShell();
+  const detail = makeReportDetailFixture();
+  detail.portfolio!.risk = {
+    ...detail.portfolio!.risk,
+    annualized_volatility: "0.1820",
+    downside_volatility: "0.1145",
+    rolling: [],
+    rolling_short: [
+      { trading_date: "2026-10-15", return_rate: "0.0420", annualized_volatility: "0.1500", sharpe_ratio: "1.2000" },
+      { trading_date: "2026-10-30", return_rate: "0.0680", annualized_volatility: "0.1650", sharpe_ratio: "1.8500" },
+    ],
+  };
+  detail.units[0]!.risk = {
+    ...detail.units[0]!.risk,
+    annualized_volatility: null,
+    downside_volatility: null,
+    rolling: [],
+    rolling_short: [],
+  };
+  vi.spyOn(api, "getBacktestReport").mockResolvedValue(detail);
+
+  window.history.replaceState(null, "", "#/backtests/bt-detail-1?tab=risk");
+  renderApp();
+
+  expect(await screen.findByText("下行波动 11.45%")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "滚动 20 个交易日" })).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "滚动 20 日累计收益率曲线" })).toBeInTheDocument();
+  expect(screen.getByText(/20 日夏普/)).toBeInTheDocument();
+  expect(screen.getByText("1.85")).toBeInTheDocument();
+
+  const metricGroup = screen.getByRole("group", { name: "滚动 20 日指标切换" });
+  await user.click(within(metricGroup).getByRole("button", { name: "夏普" }));
+  const sharpeSvg = await screen.findByRole("img", { name: "滚动 20 日夏普比率曲线" });
+  expect(sharpeSvg.textContent).toContain("0.00");
+
+  const windowGroup = screen.getByRole("group", { name: "滚动窗口切换" });
+  await user.click(within(windowGroup).getByRole("button", { name: "60 日" }));
+  expect(await screen.findByText("已收盘交易日不足 60 天，暂无完整窗口")).toBeInTheDocument();
+
+  await selectOption(screen.getByRole("combobox", { name: "统计范围" }), /主攻实盘单元/);
+  expect(await screen.findByText("下行波动 —")).toBeInTheDocument();
+  expect(screen.getByText("已收盘交易日不足 20 天，暂无完整窗口")).toBeInTheDocument();
+});
+
+it("收益归因页展示收益集中度读数并支持切换节点归因，异常与执行页展示主交易节点名称与已实现盈亏", async () => {
+  const user = userEvent.setup();
+  mockBaseShell();
+  const detail = makeReportDetailFixture();
+  detail.portfolio!.analysis = {
+    ...detail.portfolio!.analysis,
+    nodes: [
+      {
+        workflow_id: "wf-alpha",
+        workflow_name: "早盘竞价主图",
+        node_id: "node-buy-alpha",
+        node_name: "竞价低吸买入",
+        side: "buy",
+        rejected: 0,
+        execution: {
+          submitted_order_count: 4,
+          any_filled_order_count: 4,
+          fully_filled_count: 4,
+          partial_count: 0,
+          unfilled_count: 0,
+          fill_rate: "1.0",
+          order_fill_rate: "1.0",
+          mean_completion_rate: "1.0",
+        },
+        realized: {
+          ...scopeAnalysis.analysis.orders,
+          count: 4,
+          win_count: 3,
+          loss_count: 1,
+          win_rate: "0.75",
+          realized_pnl: "12500.00",
+          avg_holding_days: "3.25",
+        },
+      },
+      {
+        workflow_id: "wf-beta",
+        workflow_name: "午盘止损副图",
+        node_id: "node-sell-beta",
+        node_name: "",
+        side: "sell",
+        rejected: 1,
+        execution: {
+          submitted_order_count: 2,
+          any_filled_order_count: 0,
+          fully_filled_count: 0,
+          partial_count: 0,
+          unfilled_count: 2,
+          fill_rate: "0",
+          order_fill_rate: "0",
+          mean_completion_rate: "0",
+        },
+        realized: null,
+      },
+    ],
+  };
+  vi.spyOn(api, "getBacktestReport").mockResolvedValue(detail);
+  vi.spyOn(api, "getBacktestAttribution").mockResolvedValue({
+    start_date: "2026-09-01",
+    end_date: "2026-10-30",
+    opening_equity: "1500000.00",
+    total_pnl: "120000.00",
+    by_asset: {},
+    by_unit: [],
+    by_security: [],
+    positive_security_count: 5,
+    negative_security_count: 2,
+    ex_top_one_pnl: "45000.00",
+    ex_top_one_return: "0.0300",
+    ex_top_three_pnl: "-15000.00",
+    ex_top_three_return: "-0.0100",
+    by_node: [
+      {
+        workflow_id: "wf-alpha",
+        workflow_name: "早盘竞价主图",
+        node_id: "node-buy-alpha",
+        node_name: "竞价低吸买入",
+        side: "buy",
+        cost_removed: "200000.00",
+        contribution: "0.0083",
+        stats: {
+          ...scopeAnalysis.analysis.orders,
+          count: 4,
+          win_count: 3,
+          loss_count: 1,
+          win_rate: "0.75",
+          realized_pnl: "12500.00",
+          avg_holding_days: "3.25",
+        },
+      },
+      {
+        workflow_id: "wf-beta",
+        workflow_name: "午盘止损副图",
+        node_id: "node-sell-beta",
+        node_name: "跌破均线卖出",
+        side: "sell",
+        cost_removed: "100000.00",
+        contribution: "-0.0020",
+        stats: {
+          ...scopeAnalysis.analysis.orders,
+          count: 2,
+          win_count: 0,
+          loss_count: 2,
+          win_rate: "0",
+          realized_pnl: "-3000.00",
+          avg_holding_days: "1.50",
+        },
+      },
+    ],
+  });
+
+  window.history.replaceState(null, "", "#/backtests/bt-detail-1?tab=attribution");
+  renderApp();
+
+  expect(await screen.findByText("5 / 2 只")).toBeInTheDocument();
+  expect(screen.getByText("+45,000.00")).toBeInTheDocument();
+  expect(screen.getByText("+3.00%")).toBeInTheDocument();
+  expect(screen.getByText("-15,000.00")).toBeInTheDocument();
+  expect(screen.getByText("-1.00%")).toBeInTheDocument();
+
+  const dimGroup = screen.getByRole("group", { name: "归因维度切换" });
+  await user.click(within(dimGroup).getByRole("button", { name: "节点归因" }));
+  const nodeList = await screen.findByRole("list", { name: "节点归因" });
+  expect(within(nodeList).getByText("早盘竞价主图 / 竞价低吸买入")).toBeInTheDocument();
+  expect(within(nodeList).getByText("买入")).toBeInTheDocument();
+  expect(within(nodeList).getByText("+12,500.00")).toBeInTheDocument();
+  expect(within(nodeList).getByText("+0.83%")).toBeInTheDocument();
+  expect(within(nodeList).getByText("样本 4 笔")).toBeInTheDocument();
+  expect(within(nodeList).getByText("胜率 75.00%")).toBeInTheDocument();
+  expect(within(nodeList).getByText("均持有 3.25 日")).toBeInTheDocument();
+  expect(within(nodeList).getByText("午盘止损副图 / 跌破均线卖出")).toBeInTheDocument();
+  expect(within(nodeList).getByText("卖出")).toBeInTheDocument();
+
+  const reportNav = screen.getByRole("navigation", { name: "回测报告导航" });
+  await user.click(within(reportNav).getByRole("button", { name: /运行排查/ }));
+  await user.click(await within(reportNav).findByRole("button", { name: "异常与执行" }));
+  const nodesTable = await screen.findByRole("table", { name: "主交易节点执行" });
+  expect(within(nodesTable).getByRole("columnheader", { name: "已实现盈亏" })).toBeInTheDocument();
+  expect(within(nodesTable).getByRole("columnheader", { name: "平仓胜率" })).toBeInTheDocument();
+
+  const buyRow = within(nodesTable).getByRole("row", { name: /早盘竞价主图 \/ 竞价低吸买入/ });
+  expect(within(buyRow).getByTitle("node-buy-alpha")).toBeInTheDocument();
+  expect(buyRow).toHaveTextContent("+12,500.00");
+  expect(buyRow).toHaveTextContent("75.00%");
+
+  const sellRow = within(nodesTable).getByRole("row", { name: /午盘止损副图 \/ node-sell-beta/ });
+  expect(within(sellRow).getByTitle("node-sell-beta")).toBeInTheDocument();
+  expect(within(sellRow).getAllByText("—")).toHaveLength(2);
+});
+
+it("交易统计持仓周期支持在报告详情中下钻成交明细与直达开平仓轮次追溯", async () => {
+  const user = userEvent.setup();
+  mockBaseShell();
+  const detail = makeReportDetailFixture();
+  const cycleAnalysis = {
+    stats: { ...scopeAnalysis.analysis.orders, count: 1, win_count: 1, win_rate: "1", realized_pnl: "1200" },
+    closed: [
+      {
+        position: { unit_id: "u-live", security: { market: "SZ" as const, code: "000001", name: "平安银行" } },
+        unit_name: "主攻实盘单元",
+        opened_at: "2026-09-05T10:00:00+08:00",
+        closed_at: "2026-09-12T14:30:00+08:00",
+        held_days: 5,
+        bought_shares: 1000,
+        added_shares: 0,
+        sold_shares: 1000,
+        remaining_shares: 0,
+        buy_fees: "5.00",
+        sell_fees: "10.00",
+        dividends: "0.00",
+        net_pnl: "1200.00",
+        return_rate: "0.1000",
+        open_run_id: "run-open-99",
+        open_node_id: "node-open-99",
+        close_run_id: "run-close-99",
+        close_node_id: "node-close-99",
+      },
+    ],
+    holding: [],
+  };
+  detail.portfolio!.analysis = {
+    ...detail.portfolio!.analysis,
+    position_cycles: cycleAnalysis,
+  };
+  detail.units[0]!.analysis = {
+    ...detail.units[0]!.analysis,
+    position_cycles: cycleAnalysis,
+  };
+  vi.spyOn(api, "getBacktestReport").mockResolvedValue(detail);
+  const fillsSpy = vi.spyOn(api, "listBacktestFills").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "listBacktestRuns").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  const runDetailSpy = vi.spyOn(api, "getBacktestRun").mockResolvedValue({
+    report_id: "bt-detail-1",
+    workflow_id: "wf-alpha",
+    workflow_name: "早盘竞价主图",
+    revision_id: "a1b2c3d4e5f6",
+    source_kind: "revision",
+    trace_detail_state: "available",
+    trigger_kind: "daily",
+    run: {
+      run_id: "run-open-99",
+      workflow_id: "wf-alpha",
+      revision_id: "a1b2c3d4e5f6",
+      entry_id: "entry-1",
+      node_ids: [],
+      run_seconds: 1,
+      result_seconds: 60,
+      plan_seconds: 60,
+      trigger_id: "entry-1",
+      started_at: "2026-09-05T02:00:00+00:00",
+      deadline: "2026-09-05T02:01:00+00:00",
+      ended_at: "2026-09-05T02:00:01+00:00",
+      status: "succeeded",
+      chain_path: [],
+      details_pruned: false,
+    },
+    graph: { nodes: [], edges: [], annotations: [] },
+    formula_snapshots: [],
+    node_results: [],
+    plans: [],
+    skips: [],
+    orders: [],
+    fills: [],
+    cancels: [],
+    watchlist_diffs: [],
+  });
+
+  window.history.replaceState(null, "", "#/backtests/bt-detail-1?tab=trades");
+  renderApp();
+
+  await user.click(await screen.findByRole("button", { name: "持仓周期" }));
+  const cyclesTable = await screen.findByRole("table", { name: "持仓周期" });
+  await user.click(within(cyclesTable).getByRole("button", { name: "SZ000001" }));
+  await waitFor(() => {
+    expect(fillsSpy).toHaveBeenCalledWith(
+      "bt-detail-1",
+      expect.objectContaining({
+        unit_id: "u-live",
+        symbol: "SZ.000001",
+        start_date: "2026-09-05",
+        end_date: "2026-09-12",
+      }),
+      expect.anything(),
+    );
+  });
+
+  const reportNav = screen.getByRole("navigation", { name: "回测报告导航" });
+  await user.click(within(reportNav).getByRole("button", { name: "交易统计" }));
+  await user.click(await screen.findByRole("button", { name: "持仓周期" }));
+  const cyclesTableAgain = await screen.findByRole("table", { name: "持仓周期" });
+  await user.click(within(cyclesTableAgain).getByRole("button", { name: /追溯开仓轮次/ }));
+  await waitFor(() => {
+    expect(runDetailSpy).toHaveBeenCalledWith("bt-detail-1", "run-open-99", expect.anything());
+  });
+  expect(window.location.hash).toContain("tab=trace");
+  expect(window.location.hash).toContain("run=run-open-99");
+  expect(window.location.hash).toContain("node=node-open-99");
+  expect(window.location.hash).toContain("symbol=SZ000001");
 });

@@ -1516,6 +1516,9 @@ class TradeStats(Form):
     max_win_streak: int = Field(description="最大连续盈利样本数")
     max_loss_streak: int = Field(description="最大连续亏损样本数")
     current_streak: int = Field(default=0, description="当前连续盈亏数，正数为连盈，负数为连亏，持平或无样本为零")
+    avg_holding_days: Decimal | None = Field(default=None, description="有持有天数记录的样本平均持有交易日数")
+    avg_win_holding_days: Decimal | None = Field(default=None, description="盈利样本中可计算的平均持有交易日数")
+    avg_loss_holding_days: Decimal | None = Field(default=None, description="亏损样本中可计算的平均持有交易日数")
 
 
 class FeeStats(Form):

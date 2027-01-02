@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -190,6 +191,71 @@ def test_empty_single_day_and_flat_curve(days: tuple[date, ...]) -> None:
     assert not flat.drawdowns and flat.annualized_volatility == 0
     assert len(flat.rolling) == 1 and flat.rolling[0].annualized_volatility == 0
     assert flat.worst_day_date == days[0] and flat.worst_day_return == 0
+    assert flat.downside_volatility == 0
+    assert len(flat.rolling_short) == 41
+    assert flat.rolling[0].sharpe_ratio is None
+    assert flat.rolling_short[0].sharpe_ratio is None
+
+
+def test_sortino_downside_volatility_and_dual_rolling_windows(days: tuple[date, ...]) -> None:
+    all_up = _performance(days, [101, 102, 103, 104, 105])
+    assert all_up.metrics.sortino_ratio is None
+    assert all_up.risk.downside_volatility == Decimal("0.000000")
+    assert all_up.risk.rolling_short == ()
+
+    single = _performance(days, [95])
+    assert single.metrics.sortino_ratio is None
+    assert single.risk.downside_volatility is None
+
+    equities = [95, 100, 96, 104, 102]
+    perf = _performance(days, equities)
+    returns = [equity / prev - 1.0 for prev, equity in pairwise((100, *equities))]
+    mean_r = sum(returns) / len(returns)
+    downside_dev = math.sqrt(sum(min(r, 0.0) ** 2 for r in returns) / len(returns))
+    expected_sortino = Decimal(str((mean_r / downside_dev) * math.sqrt(250))).quantize(
+        Decimal("0.0001"), rounding=ROUND_HALF_UP
+    )
+    expected_downside_vol = Decimal(str(downside_dev * math.sqrt(250))).quantize(
+        Decimal("0.000001"), rounding=ROUND_HALF_UP
+    )
+    assert perf.metrics.sortino_ratio == expected_sortino
+    assert perf.risk.downside_volatility == expected_downside_vol
+
+    intraday_perf = _performance(days, equities, complete_through=days[3])
+    closed_returns = returns[:4]
+    closed_downside = math.sqrt(sum(min(r, 0.0) ** 2 for r in closed_returns) / len(closed_returns) * 250)
+    assert intraday_perf.risk.downside_volatility == Decimal(str(closed_downside)).quantize(
+        Decimal("0.000001"), rounding=ROUND_HALF_UP
+    )
+
+    series = [100 + (i % 5) - (2 if i % 4 == 0 else 0) for i in range(61)]
+    assert not _performance(days, series[:19]).risk.rolling_short
+    short_only = _performance(days, series[:20]).risk
+    assert len(short_only.rolling_short) == 1 and not short_only.rolling
+    assert short_only.rolling_short[0].trading_date == days[19]
+
+    full_risk = _performance(days, series).risk
+    assert len(full_risk.rolling) == 2
+    assert len(full_risk.rolling_short) == 42
+    assert full_risk.rolling_short[0].trading_date == days[19]
+    assert full_risk.rolling_short[-1].trading_date == days[60]
+    series_returns = [equity / prev - 1.0 for prev, equity in pairwise((100, *series))]
+    for window, sample in (
+        (full_risk.rolling_short[0], series_returns[:20]),
+        (full_risk.rolling_short[-1], series_returns[41:61]),
+        (full_risk.rolling[0], series_returns[:60]),
+        (full_risk.rolling[1], series_returns[1:61]),
+    ):
+        sample_mean = sum(sample) / len(sample)
+        sample_std = math.sqrt(sum((r - sample_mean) ** 2 for r in sample) / (len(sample) - 1))
+        expected_sharpe = Decimal(str((sample_mean / sample_std) * math.sqrt(250))).quantize(
+            Decimal("0.0001"), rounding=ROUND_HALF_UP
+        )
+        assert window.sharpe_ratio == expected_sharpe
+
+    cutoff_risk = _performance(days, series, complete_through=days[59]).risk
+    assert len(cutoff_risk.rolling) == 1 and cutoff_risk.rolling[-1].trading_date == days[59]
+    assert len(cutoff_risk.rolling_short) == 41 and cutoff_risk.rolling_short[-1].trading_date == days[59]
 
 
 def test_overview_uses_realized_pnl_and_counts_only_observed_days(days: tuple[date, ...]) -> None:

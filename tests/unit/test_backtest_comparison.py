@@ -219,6 +219,12 @@ def test_compare_rebases_previous_equity_benchmark_and_carries_buy_lots(count: i
     assert period.aligned_series[0].nav_by_report["first"] == Decimal("0.99")
     assert period.aligned_series[0].drawdown_by_report["first"] == Decimal("-0.01")
     metrics = {row.key: row.values for row in period.metric_rows}
+    metric_keys = [row.key for row in period.metric_rows]
+    assert metric_keys[metric_keys.index("sharpe_ratio") + 1] == "sortino_ratio"
+    full_metric_keys = [row.key for row in result.metric_rows]
+    assert full_metric_keys[full_metric_keys.index("sharpe_ratio") + 1] == "sortino_ratio"
+    assert metrics["sortino_ratio"]["first"] is not None
+    assert metrics["sortino_ratio"]["1"] is None
     assert metrics["initial_capital"]["first"] == Decimal(10500)
     assert metrics["initial_capital"]["1"] == UNIT.initial_capital
     assert metrics["ending_equity"]["first"] == Decimal("9889.53")

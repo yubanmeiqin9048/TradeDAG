@@ -1995,6 +1995,24 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
         assert Decimal(port["analysis"]["fees"]["fee_turnover_bps"]) == Decimal("12.97")
         assert Decimal(port["analysis"]["orders"]["realized_pnl"]) == Decimal("1835.80")
         assert port["analysis"]["orders"]["count"] == 2
+        assert Decimal(port["analysis"]["orders"]["avg_holding_days"]) == Decimal("2.50")
+        assert Decimal(port["analysis"]["orders"]["avg_win_holding_days"]) == Decimal("2.00")
+        assert Decimal(port["analysis"]["orders"]["avg_loss_holding_days"]) == Decimal("3.00")
+        sell_nodes = [n for n in port["analysis"]["nodes"] if n["side"] == "sell" and n["realized"] is not None]
+        assert sum(Decimal(n["realized"]["realized_pnl"]) for n in sell_nodes) == Decimal("1835.80")
+        assert all(n["node_name"] for n in port["analysis"]["nodes"])
+        buy_500_node = next(n for n in port["analysis"]["nodes"] if n["node_id"] == "buy_500" and n["side"] == "buy")
+        assert buy_500_node["realized"] is not None
+        assert Decimal(buy_500_node["realized"]["realized_pnl"]) == Decimal("1835.80")
+        (closed_cycle,) = port["analysis"]["position_cycles"]["closed"]
+        assert closed_cycle["open_node_id"] == "buy_500"
+        assert closed_cycle["close_node_id"] == "sell_all"
+        assert closed_cycle["open_run_id"] is not None and closed_cycle["close_run_id"] is not None
+        (holding_cycle,) = port["analysis"]["position_cycles"]["holding"]
+        assert holding_cycle["open_node_id"] == "buy_etf"
+        assert holding_cycle["close_node_id"] is None and holding_cycle["close_run_id"] is None
+        assert port["risk"]["downside_volatility"] is not None
+        assert port["risk"]["rolling_short"] == []
         fees_by_asset = {r["asset"]: r for r in port["analysis"]["asset_fees"]}
         assert Decimal(fees_by_asset["etf"]["commission"]) == 20
         assert Decimal(fees_by_asset["stock"]["stamp_tax"]) == 52
@@ -2005,6 +2023,14 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
         full = http.get(f"{url}/attribution").json()
         assert Decimal(full["by_asset"]["stock"]["total_pnl"]) == Decimal("1835.80")
         assert Decimal(full["by_asset"]["etf"]["total_pnl"]) == Decimal("-2020.00")
+        assert full["positive_security_count"] == 1
+        assert full["negative_security_count"] == 1
+        assert Decimal(full["ex_top_one_pnl"]) == Decimal("-2020.00")
+        assert Decimal(full["ex_top_three_pnl"]) == Decimal("-2020.00")
+        assert Decimal(full["ex_top_one_return"]) == Decimal("-0.010100")
+        by_node_sell = [r for r in full["by_node"] if r["side"] == "sell"]
+        assert sum(Decimal(r["stats"]["realized_pnl"]) for r in by_node_sell) == Decimal("1835.80")
+        assert any(r["node_id"] == "buy_500" and r["workflow_name"] == "股票分批止盈止损图" for r in full["by_node"])
         for dimension in ("by_unit", "by_security"):
             assert sum(Decimal(r["total_pnl"]) for r in full[dimension]) == Decimal("-184.20")
             assert sum(Decimal(r["fees"]) for r in full[dimension]) == Decimal("184.20")
@@ -2050,6 +2076,7 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
         assert m1["max_drawdown_trough_date"] == D2.isoformat()
         assert m1["max_drawdown_recovery_date"] == D3.isoformat()
         assert Decimal(m1["sharpe_ratio"]) == Decimal("1.4419")
+        assert m1["sortino_ratio"] is not None
         assert Decimal(m1["calmar_ratio"]) == Decimal("41.8855")
         assert m1["active_trading_days"] == 4
         assert m1["positive_trading_days"] == 1
@@ -2155,6 +2182,8 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
         assert diffs_by_key["approximations"]["has_diff"] is True
 
         metrics_by_key = {row["key"]: row for row in cmp_body["metric_rows"]}
+        metric_keys = [row["key"] for row in cmp_body["metric_rows"]]
+        assert metric_keys[metric_keys.index("sharpe_ratio") + 1] == "sortino_ratio"
         assert Decimal(metrics_by_key["total_return"]["values"][rep1_id]) == Decimal("-0.000921")
         assert Decimal(metrics_by_key["total_fees"]["values"][rep1_id]) == Decimal("184.20")
 
@@ -2224,6 +2253,7 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
         m_one = det_one["portfolio"]["metrics"]
         assert m_one["cagr"] is None
         assert m_one["sharpe_ratio"] is None
+        assert m_one["sortino_ratio"] is None
         assert m_one["calmar_ratio"] is None
         assert m_one["daily_win_rate"] is None
         assert m_one["trade_win_rate"] is None

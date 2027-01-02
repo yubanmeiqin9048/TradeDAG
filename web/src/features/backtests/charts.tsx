@@ -142,6 +142,7 @@ function ChartSvg({
   width,
   height,
   fill = false,
+  scale,
   onMouseLeave,
   children,
 }: {
@@ -149,6 +150,7 @@ function ChartSvg({
   width: number;
   height: number;
   fill?: boolean;
+  scale?: "linear" | "log";
   onMouseLeave: () => void;
   children: ReactNode;
 }) {
@@ -156,6 +158,7 @@ function ChartSvg({
     <svg
       role="img"
       aria-label={label}
+      data-scale={scale}
       viewBox={`0 0 ${width} ${height}`}
       width="100%"
       height={height}
@@ -178,9 +181,12 @@ export function BacktestNavChart({
   fill = false,
   readout = true,
   dateLabels = true,
+  logScale = false,
   readoutExtra,
 }: ChartProps & {
   benchmarkLabel: string;
+  /** 启用对数纵轴坐标（仅对有效正净值生效）。 */
+  logScale?: boolean;
   /** 读数条末尾追加内容（如选中交易日后的下钻按钮）。 */
   readoutExtra?: ReactNode;
 }) {
@@ -227,16 +233,22 @@ export function BacktestNavChart({
     if (Number.isFinite(p.nav)) allVals.push(p.nav);
     if (p.bench != null && Number.isFinite(p.bench)) allVals.push(p.bench);
   }
+  const useLog = Boolean(logScale && allVals.every((v) => v > 0));
   const rawMin = Math.min(...allVals);
   const rawMax = Math.max(...allVals);
   const span = rawMax - rawMin || 0.04;
-  const yMin = Math.max(0, rawMin - span * 0.06);
-  const yMax = rawMax + span * 0.06;
+  const yMin = useLog ? Math.max(0.01, rawMin - span * 0.06) : Math.max(0, rawMin - span * 0.06);
+  const yMax = useLog ? Math.max(yMin * 1.04, rawMax + span * 0.06) : rawMax + span * 0.06;
   const ySpan = yMax - yMin || 0.04;
-  const yOf = (val: number) => PAD_T + ((yMax - val) / ySpan) * plotH;
-  const ticks = [...new Set([...niceTicks(yMin, yMax, Math.max(3, Math.round(plotH / 50))), 1])].sort(
-    (a, b) => a - b,
-  );
+  const logMin = Math.log(Math.max(0.01, yMin));
+  const logMax = Math.log(Math.max(0.0101, yMax));
+  const logSpan = logMax - logMin || 0.04;
+  const yOf = useLog
+    ? (val: number) => PAD_T + ((logMax - Math.log(Math.max(0.01, val))) / logSpan) * plotH
+    : (val: number) => PAD_T + ((yMax - val) / ySpan) * plotH;
+  const ticks = [...new Set([...niceTicks(yMin, yMax, Math.max(3, Math.round(plotH / 50))), 1])]
+    .filter((t) => !useLog || t > 0)
+    .sort((a, b) => a - b);
   const digits = ySpan < 0.2 ? 3 : 2;
 
   const active = data[activeIdx]!;
@@ -304,7 +316,14 @@ export function BacktestNavChart({
       )}
 
       <div ref={ref} className={cn("px-1 pt-1", fill && "relative min-h-0 flex-1 p-0")}>
-        <ChartSvg label="策略净值与对比基准曲线" width={width} height={height} fill={fill} onMouseLeave={onMouseLeave}>
+        <ChartSvg
+          label="策略净值与对比基准曲线"
+          scale={useLog ? "log" : "linear"}
+          width={width}
+          height={height}
+          fill={fill}
+          onMouseLeave={onMouseLeave}
+        >
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--sim)" stopOpacity="0.16" />
@@ -746,15 +765,17 @@ export function BacktestDailyPnlChart({
 
 export function BacktestRollingChart({
   data,
+  windowDays = 60,
   height: heightProp = 220,
   fill = false,
 }: {
   data: BacktestScopePerformance["risk"]["rolling"];
+  windowDays?: 20 | 60;
   height?: number;
   /** 高度随父级 flex 容器伸缩，`height` 同时作为最小高度。 */
   fill?: boolean;
 }) {
-  const [mode, setMode] = useState<"return" | "volatility">("return");
+  const [mode, setMode] = useState<"return" | "volatility" | "sharpe">("return");
   const [ref, size] = useChartSize(FALLBACK_W, heightProp);
   const width = size.width;
   const height = fill ? Math.max(heightProp, size.height) : heightProp;
@@ -768,27 +789,39 @@ export function BacktestRollingChart({
   const values = useMemo(
     () =>
       data.map((r) => {
+        if (mode === "sharpe") {
+          return r.sharpe_ratio != null ? Number(r.sharpe_ratio) : null;
+        }
         const raw = mode === "return" ? r.return_rate : r.annualized_volatility;
         return raw != null ? Number(raw) * 100 : null;
       }),
     [data, mode],
   );
 
+  if (data.length === 0) return null;
+
   const validVals = values.filter((v): v is number => v != null && Number.isFinite(v));
-  if (data.length === 0 || validVals.length === 0) return null;
+  const safeIdx = Math.min(activeIdx, data.length - 1);
+  const active = data[safeIdx]!;
+  const stroke =
+    mode === "return" ? "var(--sim)" : mode === "volatility" ? "var(--chart-series-2)" : "var(--info)";
 
   const plotH = height - PAD_T - PAD_B;
-  const rawMin = Math.min(mode === "return" ? 0 : validVals[0]!, ...validVals);
-  const rawMax = Math.max(mode === "return" ? 0 : validVals[0]!, ...validVals);
-  const span = rawMax - rawMin || 2;
+  const rawMin = validVals.length > 0 ? Math.min(mode === "volatility" ? validVals[0]! : 0, ...validVals) : 0;
+  const rawMax = validVals.length > 0 ? Math.max(mode === "volatility" ? validVals[0]! : 0, ...validVals) : 1;
+  const span = rawMax - rawMin || (mode === "sharpe" ? 1 : 2);
   const yMin = mode === "volatility" ? Math.max(0, rawMin - span * 0.08) : rawMin - span * 0.08;
   const yMax = rawMax + span * 0.08;
-  const ySpan = yMax - yMin || 2;
+  const ySpan = yMax - yMin || (mode === "sharpe" ? 1 : 2);
   const yOf = (val: number) => PAD_T + ((yMax - val) / ySpan) * plotH;
   const ticks = niceTicks(yMin, yMax, Math.max(3, Math.round(plotH / 50)));
   const path = linePath(values, xOf, yOf);
-  const active = data[activeIdx]!;
-  const stroke = mode === "return" ? "var(--sim)" : "var(--chart-series-2)";
+  const chartLabel =
+    mode === "return"
+      ? `滚动 ${windowDays} 日累计收益率曲线`
+      : mode === "volatility"
+        ? `滚动 ${windowDays} 日年化波动率曲线`
+        : `滚动 ${windowDays} 日夏普比率曲线`;
 
   return (
     <div className={cn("flex flex-col", fill && "min-h-0 flex-1")}>
@@ -796,7 +829,7 @@ export function BacktestRollingChart({
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-2xs text-muted-foreground tabular-nums">
           <span className="font-semibold text-foreground">{active.trading_date}</span>
           <span>
-            60 日收益{" "}
+            {windowDays} 日收益{" "}
             <b className={cn("font-semibold", pnlToneClass(active.return_rate, "text-foreground"))}>
               {signedRatioPercent(active.return_rate)}
             </b>
@@ -805,14 +838,20 @@ export function BacktestRollingChart({
             年化波动率{" "}
             <b className="font-semibold text-foreground">{unsignedRatioPercent(active.annualized_volatility)}</b>
           </span>
+          <span>
+            {windowDays} 日夏普{" "}
+            <b className="font-semibold text-foreground">
+              {active.sharpe_ratio != null ? roundDecimal(active.sharpe_ratio, 2) : "—"}
+            </b>
+          </span>
         </div>
         <ToggleGroup
           value={[mode]}
           onValueChange={(vals) => {
-            const next = vals[0] as "return" | "volatility" | undefined;
+            const next = vals[0] as "return" | "volatility" | "sharpe" | undefined;
             if (next) setMode(next);
           }}
-          aria-label="滚动 60 日指标切换"
+          aria-label={`滚动 ${windowDays} 日指标切换`}
         >
           <ToggleGroupItem value="return" className="h-6 px-2 text-2xs">
             收益率
@@ -820,46 +859,57 @@ export function BacktestRollingChart({
           <ToggleGroupItem value="volatility" className="h-6 px-2 text-2xs">
             年化波动率
           </ToggleGroupItem>
+          <ToggleGroupItem value="sharpe" className="h-6 px-2 text-2xs">
+            夏普
+          </ToggleGroupItem>
         </ToggleGroup>
       </div>
-      <div
-        ref={ref}
-        className={cn("px-1 pt-1", fill && "relative min-h-0 flex-1 p-0")}
-        style={fill ? { minHeight: heightProp } : undefined}
-      >
-        <ChartSvg
-          label={mode === "return" ? "滚动 60 日累计收益率曲线" : "滚动 60 日年化波动率曲线"}
-          width={width}
-          height={height}
-          fill={fill}
-          onMouseLeave={onMouseLeave}
+      {validVals.length === 0 ? (
+        <p className="px-4 py-5 text-xs text-muted-foreground">当前窗口暂无可计算的滚动指标序列。</p>
+      ) : (
+        <div
+          ref={ref}
+          className={cn("px-1 pt-1", fill && "relative min-h-0 flex-1 p-0")}
+          style={fill ? { minHeight: heightProp } : undefined}
         >
-          <YGrid
-            ticks={ticks}
-            yOf={yOf}
+          <ChartSvg
+            label={chartLabel}
             width={width}
-            baseline={mode === "return" ? 0 : undefined}
-            format={(v) => `${v.toFixed(Math.abs(ySpan) < 10 ? 1 : 0)}%`}
-          />
-          <g className="pointer-events-none">
-            {path && (
-              <path d={path} fill="none" stroke={stroke} strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" />
-            )}
-            <Cursor x={xOf(activeIdx)} plotH={plotH} />
-            {values[activeIdx] != null && (
-              <circle
-                cx={xOf(activeIdx)}
-                cy={yOf(values[activeIdx]!)}
-                r={3.5}
-                fill={stroke}
-                stroke="var(--card)"
-                strokeWidth={1.5}
-              />
-            )}
-          </g>
-          {axis}
-        </ChartSvg>
-      </div>
+            height={height}
+            fill={fill}
+            onMouseLeave={onMouseLeave}
+          >
+            <YGrid
+              ticks={ticks}
+              yOf={yOf}
+              width={width}
+              baseline={mode === "volatility" ? undefined : 0}
+              format={
+                mode === "sharpe"
+                  ? (v) => v.toFixed(2)
+                  : (v) => `${v.toFixed(Math.abs(ySpan) < 10 ? 1 : 0)}%`
+              }
+            />
+            <g className="pointer-events-none">
+              {path && (
+                <path d={path} fill="none" stroke={stroke} strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" />
+              )}
+              <Cursor x={xOf(safeIdx)} plotH={plotH} />
+              {values[safeIdx] != null && (
+                <circle
+                  cx={xOf(safeIdx)}
+                  cy={yOf(values[safeIdx]!)}
+                  r={3.5}
+                  fill={stroke}
+                  stroke="var(--card)"
+                  strokeWidth={1.5}
+                />
+              )}
+            </g>
+            {axis}
+          </ChartSvg>
+        </div>
+      )}
     </div>
   );
 }

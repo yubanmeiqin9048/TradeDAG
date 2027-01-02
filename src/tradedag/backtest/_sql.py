@@ -307,6 +307,7 @@ class StoredInterval:
     positions: tuple[BacktestDailyPosition, ...]
     fills: tuple[BacktestFillRecord, ...]
     dividends: tuple[BacktestDividendRecord, ...]
+    locked_workflows: tuple[LockedBacktestWorkflowSnapshot, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1269,6 +1270,15 @@ class BacktestStore:
                 """,
                 (report_id, unit_id, unit_id, first, last),
             )
+            wf_row = conn.execute(
+                "SELECT locked_workflows_json FROM backtest_reports WHERE report_id = ?",
+                (report_id,),
+            ).fetchone()
+            locked_workflows = (
+                load_json(tuple[LockedBacktestWorkflowSnapshot, ...], str(wf_row[0]))
+                if wf_row is not None and wf_row[0] is not None
+                else ()
+            )
             return StoredInterval(
                 first=load_json(BacktestDailySnapshot, str(rows[0][0])),
                 last=load_json(BacktestDailySnapshot, str(rows[-1][0])),
@@ -1276,6 +1286,7 @@ class BacktestStore:
                 positions=tuple(load_json(BacktestDailyPosition, str(row[0])) for row in positions),
                 fills=tuple(load_json(BacktestFillRecord, str(row[0])) for row in fills),
                 dividends=tuple(load_json(BacktestDividendRecord, str(row[0])) for row in dividends),
+                locked_workflows=locked_workflows,
             )
 
     def query_orders(

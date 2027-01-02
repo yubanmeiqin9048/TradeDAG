@@ -21,7 +21,9 @@ if TYPE_CHECKING:
     from tradedag.backtest.models import BacktestDailySnapshot, BacktestEquityPoint
 
 _RATIO_QUANT = Decimal("0.000001")
+_SCORE_QUANT = Decimal("0.0001")
 _ROLLING_DAYS = 60
+_ROLLING_SHORT_DAYS = 20
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -64,12 +66,16 @@ class BacktestPeriodReturn:
 @dataclass(frozen=True)
 class BacktestRollingRisk:
     """
-    截至当日（含）的完整 60 个交易日窗口。
+    截至当日（含）的完整滚动交易日窗口。
     """
 
     trading_date: Annotated[date, Field(description="窗口末个交易日")]
-    return_rate: Annotated[Decimal, Field(description="窗口内 60 个交易日的累计收益率比例")]
+    return_rate: Annotated[Decimal, Field(description="窗口内累计收益率比例")]
     annualized_volatility: Annotated[Decimal, Field(ge=0, description="窗口内日收益率样本标准差乘以 √250")]
+    sharpe_ratio: Annotated[
+        Decimal | None,
+        Field(description="窗口内日收益率夏普比率（无风险利率 0%，样本标准差 × √250）；标准差为 0 时为空"),
+    ] = None
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -100,6 +106,14 @@ class BacktestRisk:
     worst_day_pnl: Annotated[
         Decimal | None, Field(description="最差完整交易日的总资产变动盈亏（元），无完整交易日时为空")
     ]
+    rolling_short: Annotated[
+        tuple[BacktestRollingRisk, ...],
+        Field(description="按交易日升序排列的完整 20 日滚动窗口"),
+    ] = ()
+    downside_volatility: Annotated[
+        Decimal | None,
+        Field(ge=0, description="已收盘日收益率对零目标的下行偏差乘以 √250，少于两个完整交易日时为空"),
+    ] = None
 
 
 def _ratio(value: Decimal) -> Decimal:
@@ -218,6 +232,51 @@ def _annualized_volatility(returns: Sequence[float], trading_days_per_year: int)
     return _ratio(Decimal(str(math.sqrt(variance * trading_days_per_year))))
 
 
+def _downside_volatility(returns: Sequence[float], trading_days_per_year: int) -> Decimal:
+    downside_sq = sum(min(value, 0.0) ** 2 for value in returns) / len(returns)
+    return _ratio(Decimal(str(math.sqrt(downside_sq * trading_days_per_year))))
+
+
+def _rolling_sharpe(returns: Sequence[float], trading_days_per_year: int) -> Decimal | None:
+    count = len(returns)
+    if count < 2:
+        return None
+    mean = sum(returns) / count
+    variance = sum((value - mean) ** 2 for value in returns) / (count - 1)
+    std = math.sqrt(variance) if variance > 0.0 else 0.0
+    if std <= 1e-15:
+        return None
+    sharpe = (mean / std) * math.sqrt(trading_days_per_year)
+    if not math.isfinite(sharpe):
+        return None
+    return Decimal(str(sharpe)).quantize(_SCORE_QUANT, rounding=ROUND_HALF_UP)
+
+
+def _rolling_windows(
+    curve: Sequence[BacktestEquityPoint],
+    initial_capital: Decimal,
+    daily_returns: Sequence[float],
+    closed_count: int,
+    window_days: int,
+    trading_days_per_year: int,
+) -> tuple[BacktestRollingRisk, ...]:
+    windows: list[BacktestRollingRisk] = []
+    for end in range(window_days, closed_count + 1):
+        last = curve[end - 1]
+        start = end - window_days
+        base = curve[start - 1].total_equity if start else initial_capital
+        window_returns = daily_returns[start:end]
+        windows.append(
+            BacktestRollingRisk(
+                trading_date=last.trading_date,
+                return_rate=_ratio(_return_rate(last.total_equity, base)),
+                annualized_volatility=_annualized_volatility(window_returns, trading_days_per_year),
+                sharpe_ratio=_rolling_sharpe(window_returns, trading_days_per_year),
+            )
+        )
+    return tuple(windows)
+
+
 def compute_risk(
     *,
     curve: Sequence[BacktestEquityPoint],
@@ -235,18 +294,6 @@ def compute_risk(
     positive_months = sum(month.pnl > 0 for month in complete_months)
     closed_count = bisect_right(curve, complete_through, key=lambda point: point.trading_date)
     closed_returns = daily_returns[:closed_count]
-    rolling: list[BacktestRollingRisk] = []
-    for end in range(_ROLLING_DAYS, closed_count + 1):
-        last = curve[end - 1]
-        start = end - _ROLLING_DAYS
-        base = curve[start - 1].total_equity if start else initial_capital
-        rolling.append(
-            BacktestRollingRisk(
-                trading_date=last.trading_date,
-                return_rate=_ratio(_return_rate(last.total_equity, base)),
-                annualized_volatility=_annualized_volatility(daily_returns[start:end], trading_days_per_year),
-            )
-        )
     worst_index = min(range(closed_count), key=closed_returns.__getitem__, default=None)
     worst = curve[worst_index] if worst_index is not None else None
     return BacktestRisk(
@@ -257,11 +304,19 @@ def compute_risk(
         monthly_win_rate=rate(positive_months, len(complete_months), _RATIO_QUANT),
         worst_month=min(complete_months, key=lambda month: month.return_rate, default=None),
         yearly_returns=_period_returns(curve, initial_capital, complete_through, yearly=True),
-        rolling=tuple(rolling),
+        rolling=_rolling_windows(
+            curve, initial_capital, daily_returns, closed_count, _ROLLING_DAYS, trading_days_per_year
+        ),
         annualized_volatility=(
             _annualized_volatility(closed_returns, trading_days_per_year) if closed_count >= 2 else None
         ),
         worst_day_date=worst.trading_date if worst else None,
         worst_day_return=_ratio(Decimal(str(daily_returns[worst_index]))) if worst_index is not None else None,
         worst_day_pnl=worst.daily_pnl if worst else None,
+        rolling_short=_rolling_windows(
+            curve, initial_capital, daily_returns, closed_count, _ROLLING_SHORT_DAYS, trading_days_per_year
+        ),
+        downside_volatility=(
+            _downside_volatility(closed_returns, trading_days_per_year) if closed_count >= 2 else None
+        ),
     )

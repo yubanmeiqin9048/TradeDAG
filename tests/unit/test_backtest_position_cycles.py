@@ -4,16 +4,20 @@ from decimal import Decimal
 
 from tradedag_sdk.types import BEIJING, PositionKey, Security
 
+from tradedag.backtest.analysis import attribution
 from tradedag.backtest.metrics import compute_scope_performance
 from tradedag.backtest.models import (
+    BacktestDailyPosition,
     BacktestDailySnapshot,
     BacktestDividendRecord,
     BacktestExposure,
     BacktestFillRecord,
     BacktestLotMatch,
+    BacktestOrderRecord,
     BacktestTradingAnalysis,
 )
-from tradedag.trading.models import DEFAULT_SIMULATION_FEE
+from tradedag.trading.analytics.trades import TradeSample, by_order, trade_stats
+from tradedag.trading.models import DEFAULT_SIMULATION_FEE, Order
 
 SESSIONS = tuple(date(2026, 3, day) for day in (6, 9, 10, 11))
 FRIDAY, MONDAY, TUESDAY, WEDNESDAY = SESSIONS
@@ -196,3 +200,269 @@ def test_comparison_with_opening_position_keeps_sell_statistics_without_creating
     analysis = _analysis((_sell(carried, TUESDAY),), opening_cash=Decimal(8995))
     assert analysis.position_cycles is None
     assert analysis.orders.count == 1 and analysis.orders.realized_pnl == 90
+
+
+def test_holding_days_stats_and_by_order_preserves_first_non_null_days() -> None:
+    merged = by_order(
+        (
+            TradeSample("o1", Decimal("10.00"), Decimal("100.00"), None, None, None),
+            TradeSample("o1", Decimal("20.00"), Decimal("100.00"), None, None, 3),
+            TradeSample("o1", Decimal("5.00"), Decimal("100.00"), None, None, 7),
+            TradeSample("o2", Decimal("-15.00"), Decimal("100.00"), None, None, 0),
+            TradeSample("o2", Decimal("-5.00"), Decimal("100.00"), None, None, 4),
+            TradeSample("o3", Decimal("-10.00"), Decimal("100.00"), None, None, 2),
+        )
+    )
+    assert [sample.holding_trading_days for sample in merged] == [3, 0, 2]
+    stats = trade_stats(merged)
+    assert stats.avg_holding_days == Decimal("1.67")
+    assert stats.avg_win_holding_days == Decimal("3.00")
+    assert stats.avg_loss_holding_days == Decimal("1.00")
+
+    no_days = trade_stats((TradeSample("o4", Decimal("10.00"), Decimal("100.00"), None, None, None),))
+    assert no_days.avg_holding_days is None
+    assert no_days.avg_win_holding_days is None
+    assert no_days.avg_loss_holding_days is None
+
+
+def test_position_cycles_record_open_and_close_run_and_node_ids() -> None:
+    open_buy = replace(_buy("open", FRIDAY), run_id="run-open", main_node_id="node-buy-open")
+    add_buy = replace(_buy("add", MONDAY, price=11), run_id="run-add", main_node_id="node-buy-add")
+    partial_sell = replace(_sell(open_buy, MONDAY, price=12), run_id="run-part", main_node_id="node-sell-part")
+    close_sell = replace(
+        _sell(add_buy, TUESDAY, price=12, removed="1105.00"), run_id="run-close", main_node_id="node-sell-close"
+    )
+    still_open = replace(
+        _buy("hold", TUESDAY, position=PositionKey("a", Security("SZ", "000001"))),
+        run_id="run-hold",
+        main_node_id="node-buy-hold",
+    )
+    cycles = _analysis((open_buy, add_buy, partial_sell, close_sell, still_open)).position_cycles
+    assert cycles is not None
+    (closed,) = cycles.closed
+    assert closed.open_run_id == "run-open"
+    assert closed.open_node_id == "node-buy-open"
+    assert closed.close_run_id == "run-close"
+    assert closed.close_node_id == "node-sell-close"
+    assert cycles.stats.avg_holding_days == Decimal("2.00")
+    assert cycles.stats.avg_win_holding_days == Decimal("2.00")
+    assert cycles.stats.avg_loss_holding_days is None
+
+    (holding,) = cycles.holding
+    assert holding.open_run_id == "run-hold"
+    assert holding.open_node_id == "node-buy-hold"
+    assert holding.close_run_id is None
+    assert holding.close_node_id is None
+
+
+def test_node_attribution_identities_and_concentration_without_inflation() -> None:
+    buy_a = replace(_buy("buy-a", FRIDAY, price=10), workflow_id="wf-entry", main_node_id="n-buy-a")
+    buy_b = replace(
+        _buy("buy-b", FRIDAY, position=PositionKey("a", Security("SZ", "000001")), price=10),
+        workflow_id="wf-entry",
+        main_node_id="n-buy-b",
+    )
+    sell_a1 = replace(
+        _sell(buy_a, MONDAY, shares=40, price=12, removed="402.00", fee=5),
+        fill_id="sell-a-1",
+        order_id="ord-sell-a1",
+        workflow_id="wf-exit",
+        main_node_id="n-sell-tp",
+    )
+    sell_a2 = replace(
+        _sell(buy_a, TUESDAY, shares=60, price=13, removed="603.00", fee=5),
+        fill_id="sell-a-2",
+        order_id="ord-sell-a2",
+        workflow_id="wf-exit",
+        main_node_id="n-sell-tp",
+    )
+    sell_b = replace(
+        _sell(buy_b, WEDNESDAY, shares=100, price=8, removed="1005.00", fee=5),
+        fill_id="sell-b-1",
+        order_id="ord-sell-b",
+        workflow_id="wf-exit",
+        main_node_id="n-sell-sl",
+    )
+
+    def _order_rec(fill: BacktestFillRecord, wf_name: str) -> BacktestOrderRecord:
+        assert fill.filled_at is not None
+        return BacktestOrderRecord(
+            order_id=fill.order_id,
+            plan_id=fill.plan_id,
+            batch_id=fill.batch_id,
+            workflow_id=fill.workflow_id,
+            workflow_name=wf_name,
+            run_id=fill.run_id,
+            node_id=fill.main_node_id,
+            unit_id=fill.position.unit_id,
+            unit_name="单元A",
+            security=fill.position.security,
+            side=fill.side,
+            trading_date=fill.trading_date,
+            submitted_at=fill.filled_at,
+            limit_price=fill.price,
+            shares=fill.shares,
+            estimated_fee=fill.fee,
+            impediments=None,
+            order=Order(
+                order_id=fill.order_id,
+                plan_id=fill.plan_id,
+                external_order_id=None,
+                send_state="terminal_received",
+                acceptance="accepted",
+                termination="filled",
+                cancel_state="none",
+                filled_shares=fill.shares,
+                filled_amount=fill.amount,
+                calculated_fee=fill.fee,
+                reconciliation="reconciled",
+                environment="simulated",
+            ),
+        )
+
+    snapshots = tuple(
+        BacktestDailySnapshot(
+            trading_date=day,
+            cash=Decimal(10_000),
+            reserved_cash=ZERO,
+            market_value=ZERO,
+            total_equity=Decimal(10_000),
+            nav=Decimal(1),
+            daily_pnl=ZERO,
+            daily_return=ZERO,
+            holding_count=0,
+            exposure=BacktestExposure(ZERO, ZERO, ZERO, ZERO, None, None, 0, 0),
+            order_count=0,
+            fill_count=0,
+            turnover_amount=ZERO,
+            fee_amount=ZERO,
+        )
+        for day in SESSIONS
+    )
+    node_names = {
+        ("wf-entry", "n-buy-a"): "趋势突破买入",
+        ("wf-exit", "n-sell-tp"): "分批止盈卖出",
+        ("wf-exit", "n-sell-sl"): "止损清仓卖出",
+    }
+    workflow_names = {"wf-entry": "开仓工作流", "wf-exit": "平仓工作流"}
+    perf = compute_scope_performance(
+        scope_id="portfolio",
+        name="组合汇总",
+        initial_capital=Decimal(10_000),
+        daily_snapshots=snapshots,
+        complete_through=WEDNESDAY,
+        benchmark_nav_by_day={},
+        benchmark_available=False,
+        orders=(_order_rec(sell_a1, "平仓工作流"), _order_rec(sell_a2, "平仓工作流"), _order_rec(sell_b, "平仓工作流")),
+        fills=(sell_a1, sell_a2, sell_b),
+        dividends=(),
+        fee_rules_by_unit={"a": DEFAULT_SIMULATION_FEE},
+        opening_cash=Decimal(7_990),
+        node_names=node_names,
+        workflow_names=workflow_names,
+    )
+    nodes = {(n.workflow_id, n.node_id, n.side): n for n in perf.analysis.nodes}
+    assert ("wf-entry", "n-buy-a", "buy") in nodes
+    assert ("wf-entry", "n-buy-b", "buy") in nodes
+    buy_a_node = nodes["wf-entry", "n-buy-a", "buy"]
+    assert buy_a_node.node_name == "趋势突破买入"
+    assert buy_a_node.workflow_name == "开仓工作流"
+    assert buy_a_node.execution.submitted_order_count == 0 and buy_a_node.rejected == 0
+    assert buy_a_node.realized is not None and buy_a_node.realized.count == 1
+    assert buy_a_node.realized.realized_pnl == Decimal("245.00")
+    buy_b_node = nodes["wf-entry", "n-buy-b", "buy"]
+    assert buy_b_node.node_name == "n-buy-b"
+    assert buy_b_node.realized is not None and buy_b_node.realized.realized_pnl == Decimal("-210.00")
+
+    sell_realized_sum = sum(
+        (n.realized.realized_pnl for n in perf.analysis.nodes if n.side == "sell" and n.realized is not None),
+        ZERO,
+    )
+    buy_realized_sum = sum(
+        (n.realized.realized_pnl for n in perf.analysis.nodes if n.side == "buy" and n.realized is not None),
+        ZERO,
+    )
+    assert sell_realized_sum == perf.analysis.orders.realized_pnl == Decimal("35.00")
+    assert buy_realized_sum == perf.analysis.orders.realized_pnl
+
+    attr = attribution(
+        MONDAY,
+        WEDNESDAY,
+        Decimal(10_000),
+        Decimal("10035.00"),
+        ("a",),
+        (),
+        (sell_a1, sell_a2, sell_b),
+        (),
+        node_names=node_names,
+        workflow_names=workflow_names,
+    )
+    assert attr.positive_security_count == 1
+    assert attr.negative_security_count == 1
+    assert attr.ex_top_one_pnl == Decimal("-210.00")
+    assert attr.ex_top_one_return == Decimal("-0.021000")
+    assert attr.ex_top_three_pnl == Decimal("-210.00")
+    assert attr.ex_top_three_return == Decimal("-0.021000")
+    assert [row.stats.realized_pnl for row in attr.by_node] == [
+        Decimal("245.00"),
+        Decimal("245.00"),
+        Decimal("-210.00"),
+        Decimal("-210.00"),
+    ]
+    assert {(row.node_id, row.side): row.node_name for row in attr.by_node} == {
+        ("n-buy-a", "buy"): "趋势突破买入",
+        ("n-sell-tp", "sell"): "分批止盈卖出",
+        ("n-buy-b", "buy"): "n-buy-b",
+        ("n-sell-sl", "sell"): "止损清仓卖出",
+    }
+
+    all_loss = attribution(
+        WEDNESDAY,
+        WEDNESDAY,
+        Decimal(10_000),
+        Decimal("9790.00"),
+        ("a",),
+        (),
+        (sell_b,),
+        (),
+    )
+    assert all_loss.positive_security_count == 0
+    assert all_loss.negative_security_count == 1
+    assert all_loss.ex_top_one_pnl == all_loss.total_pnl == Decimal("-210.00")
+    assert all_loss.ex_top_three_pnl == all_loss.total_pnl == Decimal("-210.00")
+
+    four_winners_positions = tuple(
+        BacktestDailyPosition(
+            trading_date=WEDNESDAY,
+            unit_id="a",
+            unit_name="单元A",
+            security=Security("SH", f"60000{idx}"),
+            shares=100,
+            sellable_shares=100,
+            cost_price=Decimal(10),
+            valuation_price=Decimal(10) + Decimal(gain) / 100,
+            market_value=Decimal(1000 + gain),
+            unrealized_pnl=Decimal(gain),
+            return_rate=Decimal(gain) / 1000,
+            weight=Decimal("0.1"),
+            earliest_buy_date=MONDAY,
+            held_days=2,
+        )
+        for idx, gain in ((1, 400), (2, 300), (3, 200), (4, 100), (5, -50))
+    )
+    conc = attribution(
+        MONDAY,
+        WEDNESDAY,
+        Decimal(10_000),
+        Decimal(10_950),
+        ("a",),
+        four_winners_positions,
+        (),
+        (),
+    )
+    assert conc.positive_security_count == 4
+    assert conc.negative_security_count == 1
+    assert conc.ex_top_one_pnl == Decimal(550)
+    assert conc.ex_top_one_return == Decimal("0.055000")
+    assert conc.ex_top_three_pnl == Decimal(50)
+    assert conc.ex_top_three_return == Decimal("0.005000")

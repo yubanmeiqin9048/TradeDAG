@@ -192,6 +192,10 @@ export function BacktestKpiGrid({
             primary={m.sharpe_ratio != null ? roundDecimal(m.sharpe_ratio, 2) : "—"}
             rows={[
               {
+                label: "索提诺比率",
+                value: m.sortino_ratio != null ? roundDecimal(m.sortino_ratio, 2) : "—",
+              },
+              {
                 label: "卡玛比率",
                 value: m.calmar_ratio != null ? roundDecimal(m.calmar_ratio, 2) : "—",
               },
@@ -418,6 +422,7 @@ export function BacktestOverviewView({
   onSelectUnit: (unitId: string) => void;
 }) {
   const [auxMode, setAuxMode] = useState<AuxChartMode>("drawdown");
+  const [logScale, setLogScale] = useState(false);
   const [hoverDate, setHoverDate] = useState<string | null>(null);
   const showUnitsTab = scope.scope_id === "portfolio" && detail.units.length > 1;
   const [sideMode, setSideMode] = useState<SidePanelMode>("monthly");
@@ -490,30 +495,43 @@ export function BacktestOverviewView({
                 </>
               }
               aside={
-                <ToggleGroup
-                  value={[auxMode]}
-                  onValueChange={(vals) => {
-                    const next = vals[0] as AuxChartMode | undefined;
-                    if (next) setAuxMode(next);
-                  }}
-                  aria-label="图表切换"
-                >
-                  <ToggleGroupItem value="drawdown" className="h-6 px-2 text-2xs">
-                    水下回撤
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="position" className="h-6 px-2 text-2xs">
-                    每日仓位
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="daily_pnl" className="h-6 px-2 text-2xs">
-                    每日盈亏
-                  </ToggleGroupItem>
-                </ToggleGroup>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={logScale ? "secondary" : "ghost"}
+                    aria-pressed={logScale}
+                    className={cn("h-6 px-2 text-2xs", logScale && "ring-1 ring-border")}
+                    onClick={() => setLogScale((prev) => !prev)}
+                  >
+                    对数
+                  </Button>
+                  <ToggleGroup
+                    value={[auxMode]}
+                    onValueChange={(vals) => {
+                      const next = vals[0] as AuxChartMode | undefined;
+                      if (next) setAuxMode(next);
+                    }}
+                    aria-label="图表切换"
+                  >
+                    <ToggleGroupItem value="drawdown" className="h-6 px-2 text-2xs">
+                      水下回撤
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="position" className="h-6 px-2 text-2xs">
+                      每日仓位
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="daily_pnl" className="h-6 px-2 text-2xs">
+                      每日盈亏
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                </div>
               }
             />
             <div className="flex min-h-[190px] flex-[2] flex-col">
               <BacktestNavChart
                 {...chartSync}
                 fill
+                logScale={logScale}
                 benchmarkLabel={benchmarkLabel}
                 height={230}
                 dateLabels={false}

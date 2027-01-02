@@ -134,6 +134,59 @@ function ScrollTableCard<T>({
 }
 
 type ContributionRow = BacktestAttribution["by_unit"][number];
+type NodeContributionRow = BacktestAttribution["by_node"][number];
+
+function ContributionList({
+  ariaLabel,
+  rows,
+  label,
+}: {
+  ariaLabel: string;
+  rows: readonly (readonly [key: string, row: ContributionRow])[];
+  label: (key: string, row: ContributionRow) => ReactNode;
+}) {
+  const maxAbs = Math.max(0, ...rows.map(([, r]) => Math.abs(Number(r.total_pnl) || 0)));
+  if (rows.length === 0) return <p className={note}>暂无记录</p>;
+  return (
+    <ul aria-label={ariaLabel} className="min-h-0 flex-1 divide-y divide-border-soft overflow-y-auto">
+      {rows.map(([key, r]) => {
+        const v = Number(r.total_pnl) || 0;
+        const width = maxAbs > 0 ? Math.max(2, (Math.abs(v) / maxAbs) * 100) : 0;
+        return (
+          <li key={key} className="px-4 py-2.5">
+            <div className="flex items-baseline justify-between gap-3 text-xs">
+              <span className="min-w-0 truncate font-medium text-foreground">{label(key, r)}</span>
+              <span className="flex flex-none items-baseline gap-2.5 font-mono tabular-nums">
+                <span className="font-semibold">{money(r.total_pnl)}</span>
+                <span className="min-w-16 text-right text-2xs">{percent(r.contribution)}</span>
+              </span>
+            </div>
+            <div aria-hidden className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
+              <div
+                className={cn("h-full rounded-full", v >= 0 ? "bg-gain/75" : "bg-loss/75")}
+                style={{ width: `${width}%` }}
+              />
+            </div>
+            <dl className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-2xs text-faint">
+              {(
+                [
+                  ["已实现", money(r.realized_pnl)],
+                  ["浮盈变动", money(r.unrealized_change)],
+                  ["期末市值", yuan(r.ending_value)],
+                ] as const
+              ).map(([name, value]) => (
+                <div key={name} className="flex items-baseline gap-1.5">
+                  <dt>{name}</dt>
+                  <dd className="font-mono text-muted-foreground tabular-nums">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 /** 分组贡献：每行一个净贡献读数与占比条，下方一行列出已实现、浮盈变动和期末市值。 */
 function ContributionCard({
@@ -147,52 +200,61 @@ function ContributionCard({
   label: (key: string, row: ContributionRow) => ReactNode;
   className?: string;
 }) {
-  const maxAbs = Math.max(0, ...rows.map(([, r]) => Math.abs(Number(r.total_pnl) || 0)));
   return (
     <Card className={cn("flex min-h-0 flex-col overflow-hidden", className)}>
       <CardHeader title={title} aside={<span className="text-2xs text-faint">净贡献（元） · 占期初资产</span>} />
-      {rows.length === 0 ? (
-        <p className={note}>暂无记录</p>
-      ) : (
-        <ul aria-label={title} className="min-h-0 flex-1 divide-y divide-border-soft overflow-y-auto">
-          {rows.map(([key, r]) => {
-            const v = Number(r.total_pnl) || 0;
-            const width = maxAbs > 0 ? Math.max(2, (Math.abs(v) / maxAbs) * 100) : 0;
-            return (
-              <li key={key} className="px-4 py-2.5">
-                <div className="flex items-baseline justify-between gap-3 text-xs">
-                  <span className="min-w-0 truncate font-medium text-foreground">{label(key, r)}</span>
-                  <span className="flex flex-none items-baseline gap-2.5 font-mono tabular-nums">
-                    <span className="font-semibold">{money(r.total_pnl)}</span>
-                    <span className="min-w-16 text-right text-2xs">{percent(r.contribution)}</span>
-                  </span>
-                </div>
-                <div aria-hidden className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
-                  <div
-                    className={cn("h-full rounded-full", v >= 0 ? "bg-gain/75" : "bg-loss/75")}
-                    style={{ width: `${width}%` }}
-                  />
-                </div>
-                <dl className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-2xs text-faint">
-                  {(
-                    [
-                      ["已实现", money(r.realized_pnl)],
-                      ["浮盈变动", money(r.unrealized_change)],
-                      ["期末市值", yuan(r.ending_value)],
-                    ] as const
-                  ).map(([name, value]) => (
-                    <div key={name} className="flex items-baseline gap-1.5">
-                      <dt>{name}</dt>
-                      <dd className="font-mono text-muted-foreground tabular-nums">{value}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      <ContributionList ariaLabel={title} rows={rows} label={label} />
     </Card>
+  );
+}
+
+function NodeContributionList({ rows }: { rows: readonly NodeContributionRow[] }) {
+  const maxAbs = Math.max(0, ...rows.map((r) => Math.abs(Number(r.stats.realized_pnl) || 0)));
+  if (rows.length === 0) return <p className={note}>暂无已实现节点归因记录</p>;
+  return (
+    <ul aria-label="节点归因" className="min-h-0 flex-1 divide-y divide-border-soft overflow-y-auto">
+      {rows.map((row) => {
+        const v = Number(row.stats.realized_pnl) || 0;
+        const width = maxAbs > 0 ? Math.max(2, (Math.abs(v) / maxAbs) * 100) : 0;
+        const nodeLabel = `${row.workflow_name} / ${row.node_name || row.node_id}`;
+        const winRateText = row.stats.win_rate != null ? unsignedRatioPercent(row.stats.win_rate) : "—";
+        const avgHoldingText =
+          row.stats.avg_holding_days != null ? `${roundDecimal(row.stats.avg_holding_days, 2)} 日` : "—";
+        return (
+          <li key={`${row.workflow_id}:${row.node_id}:${row.side}`} className="px-4 py-2.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <Badge tone={row.side === "buy" ? "live" : "warn"} className="shrink-0 px-1.5 py-0 text-[10px]">
+                  {row.side === "buy" ? "买入" : "卖出"}
+                </Badge>
+                <span className="truncate font-medium text-foreground" title={nodeLabel}>
+                  {nodeLabel}
+                </span>
+              </span>
+              <span className="flex flex-none items-baseline gap-2.5 font-mono tabular-nums">
+                <span className="font-semibold">{money(row.stats.realized_pnl)}</span>
+                <span className="min-w-16 text-right text-2xs">
+                  {row.contribution != null ? percent(row.contribution) : "—"}
+                </span>
+              </span>
+            </div>
+            <div aria-hidden className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
+              <div
+                className={cn("h-full rounded-full", v >= 0 ? "bg-gain/75" : "bg-loss/75")}
+                style={{ width: `${width}%` }}
+              />
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-2xs text-faint tabular-nums">
+              <span>样本 {row.stats.count} 笔</span>
+              <span aria-hidden>·</span>
+              <span>胜率 {winRateText}</span>
+              <span aria-hidden>·</span>
+              <span>均持有 {avgHoldingText}</span>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -441,11 +503,24 @@ export function BacktestRiskView({
   onPeriod: (period: AnalysisPeriod) => void;
 }) {
   const { risk, metrics } = scope;
+  const rolling60 = risk.rolling;
+  const rolling20 = risk.rolling_short ?? [];
+  const defaultRollingWindow: 20 | 60 = rolling60.length === 0 ? 20 : 60;
+  const [rollingWindow, setRollingWindow] = useState<20 | 60 | null>(null);
+  useEffect(() => {
+    setRollingWindow(null);
+  }, [detail.summary.report_id, scope.scope_id]);
+  const activeRollingWindow: 20 | 60 = rollingWindow ?? defaultRollingWindow;
+  const activeRollingData = activeRollingWindow === 20 ? rolling20 : rolling60;
   const worstMonth = risk.worst_month;
   const lastPoint = scope.equity_curve.at(-1);
   const longest = risk.drawdowns.find((d) => d.is_longest);
   const open = risk.drawdowns.find((d) => d.recovery_date == null);
   const currentDd = lastPoint ? Number(lastPoint.drawdown) : NaN;
+  const downsideText =
+    risk.downside_volatility != null && risk.downside_volatility !== ""
+      ? unsignedRatioPercent(risk.downside_volatility)
+      : "—";
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
@@ -485,7 +560,11 @@ export function BacktestRiskView({
                 ? `${longest.start_date.slice(5)} → ${longest.recovery_date ? longest.recovery_date.slice(5) : "未修复"}`
                 : "未出现回撤",
             },
-            { label: "年化波动率", value: unsignedRatioPercent(risk.annualized_volatility) },
+            {
+              label: "年化波动率",
+              value: unsignedRatioPercent(risk.annualized_volatility),
+              sub: `下行波动 ${downsideText}`,
+            },
             {
               label: "完整月份胜率",
               value: risk.complete_months > 0 ? unsignedRatioPercent(risk.monthly_win_rate) : "暂无完整月份",
@@ -538,12 +617,32 @@ export function BacktestRiskView({
             onPeriod={onPeriod}
           />
           <Card className="flex min-h-0 flex-col overflow-hidden xl:col-span-5">
-            <CardHeader title="滚动 60 个交易日" hint="每个点为截至当日的 60 个交易日窗口" />
-            {risk.rolling.length === 0 ? (
-              <p className={note}>已收盘交易日不足 60 天，暂无完整窗口</p>
+            <CardHeader
+              title={`滚动 ${activeRollingWindow} 个交易日`}
+              hint={`每个点为截至当日的 ${activeRollingWindow} 个交易日窗口`}
+              aside={
+                <ToggleGroup
+                  value={[String(activeRollingWindow)]}
+                  onValueChange={(vals) => {
+                    const next = vals[0];
+                    if (next === "20" || next === "60") setRollingWindow(Number(next) as 20 | 60);
+                  }}
+                  aria-label="滚动窗口切换"
+                >
+                  <ToggleGroupItem value="20" className="h-6 px-2 text-2xs">
+                    20 日
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="60" className="h-6 px-2 text-2xs">
+                    60 日
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              }
+            />
+            {activeRollingData.length === 0 ? (
+              <p className={note}>已收盘交易日不足 {activeRollingWindow} 天，暂无完整窗口</p>
             ) : (
               <div className="flex h-[260px] flex-col xl:h-auto xl:min-h-0 xl:flex-1">
-                <BacktestRollingChart data={risk.rolling} fill />
+                <BacktestRollingChart data={activeRollingData} windowDays={activeRollingWindow} fill />
               </div>
             )}
           </Card>
@@ -681,6 +780,7 @@ export function BacktestAttributionView({
   const unit = scope.unit_config?.unit_id;
   const [startInput, setStartInput] = useState(period?.start_date ?? detail.summary.start_date);
   const [endInput, setEndInput] = useState(period?.end_date ?? detail.summary.end_date);
+  const [groupMode, setGroupMode] = useState<"unit" | "node">("unit");
 
   useEffect(() => {
     setStartInput(period?.start_date ?? detail.summary.start_date);
@@ -718,7 +818,7 @@ export function BacktestAttributionView({
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="flex flex-col gap-3 p-3.5 sm:p-4 [@media(min-height:860px)]:xl:h-full xl:min-h-[520px]">
         <Card className="flex flex-none flex-wrap items-center justify-between gap-3 px-4 py-2.5">
-          <dl className="flex flex-wrap gap-x-6 gap-y-1.5 text-xs">
+          <dl className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs">
             <div>
               <dt className="text-2xs text-muted-foreground">归因区间</dt>
               <dd className="mt-0.5 font-mono text-[13px] font-semibold tabular-nums">
@@ -735,6 +835,30 @@ export function BacktestAttributionView({
               <dt className="text-2xs text-muted-foreground">区间盈亏（元）</dt>
               <dd className="mt-0.5 font-mono text-[13px] font-semibold tabular-nums">
                 {money(data.total_pnl)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-2xs text-muted-foreground">盈 / 亏证券</dt>
+              <dd className="mt-0.5 font-mono text-[13px] font-semibold tabular-nums">
+                {data.positive_security_count ?? 0} / {data.negative_security_count ?? 0} 只
+              </dd>
+            </div>
+            <div>
+              <dt className="text-2xs text-muted-foreground">剔除首只盈利股</dt>
+              <dd className="mt-0.5 flex items-baseline gap-1.5 font-mono text-[13px] font-semibold tabular-nums">
+                {money(data.ex_top_one_pnl)}
+                <span className="text-2xs font-medium">
+                  {data.ex_top_one_return != null ? percent(data.ex_top_one_return) : "—"}
+                </span>
+              </dd>
+            </div>
+            <div>
+              <dt className="text-2xs text-muted-foreground">剔除前三盈利股</dt>
+              <dd className="mt-0.5 flex items-baseline gap-1.5 font-mono text-[13px] font-semibold tabular-nums">
+                {money(data.ex_top_three_pnl)}
+                <span className="text-2xs font-medium">
+                  {data.ex_top_three_return != null ? percent(data.ex_top_three_return) : "—"}
+                </span>
               </dd>
             </div>
           </dl>
@@ -792,17 +916,42 @@ export function BacktestAttributionView({
               rows={Object.entries(data.by_asset)}
               label={(asset) => (asset === "etf" ? "场内 ETF" : "普通股票")}
             />
-            <ContributionCard
-              className="xl:flex-1"
-              title="单元贡献"
-              rows={data.by_unit.map((r) => [r.unit_id ?? "", r] as const)}
-              label={(unitId) => (
-                <button type="button" className={link} onClick={() => onLedger(range, unitId)}>
-                  {names.get(unitId)}
-                  <LinkArrow />
-                </button>
+            <Card className="flex min-h-0 flex-col overflow-hidden xl:flex-1">
+              <CardHeader
+                title={groupMode === "unit" ? "单元贡献" : "节点归因"}
+                aside={
+                  <ToggleGroup
+                    value={[groupMode]}
+                    onValueChange={(vals) => {
+                      const next = vals[0] as "unit" | "node" | undefined;
+                      if (next) setGroupMode(next);
+                    }}
+                    aria-label="归因维度切换"
+                  >
+                    <ToggleGroupItem value="unit" className="h-6 px-2 text-2xs">
+                      单元贡献
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="node" className="h-6 px-2 text-2xs">
+                      节点归因
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                }
+              />
+              {groupMode === "unit" ? (
+                <ContributionList
+                  ariaLabel="单元贡献"
+                  rows={data.by_unit.map((r) => [r.unit_id ?? "", r] as const)}
+                  label={(unitId) => (
+                    <button type="button" className={link} onClick={() => onLedger(range, unitId)}>
+                      {names.get(unitId)}
+                      <LinkArrow />
+                    </button>
+                  )}
+                />
+              ) : (
+                <NodeContributionList rows={data.by_node ?? []} />
               )}
-            />
+            </Card>
           </div>
 
           <ScrollTableCard
@@ -840,18 +989,62 @@ const tradeTable = cn(
   "max-2xl:[&_td]:px-1 max-2xl:[&_th]:px-1 max-2xl:[&_td]:text-2xs",
 );
 
-function cycleTime(value: string | null) {
+function cycleTime(value: string | null, onTrace?: () => void, traceLabel?: string) {
   if (!value) return "持有中";
-  if (!value.includes("T")) return value;
-  const time = beijingTime(value);
-  return (
-    <span title={value.slice(0, 10) + " " + time}>
-      {value.slice(2, 10)} {time.slice(0, 5)}<span className="max-2xl:hidden">{time.slice(5)}</span>
-    </span>
+  const isIso = value.includes("T");
+  const time = isIso ? beijingTime(value) : "";
+  const fullText = isIso ? `${value.slice(0, 10)} ${time}` : value;
+  const content = isIso ? (
+    <>
+      {value.slice(2, 10)} {time.slice(0, 5)}
+      <span className="max-2xl:hidden">{time.slice(5)}</span>
+    </>
+  ) : (
+    value
   );
+  if (onTrace) {
+    return (
+      <button
+        type="button"
+        className={cn(link, "font-mono")}
+        title={fullText}
+        aria-label={traceLabel ? `${traceLabel} ${fullText}` : fullText}
+        onClick={onTrace}
+      >
+        {content}
+      </button>
+    );
+  }
+  return <span title={fullText}>{content}</span>;
 }
 
-function TradeBreakdown({ analysis }: { analysis: BacktestScopePerformance["analysis"] }) {
+function formatHoldingDays(days: string | null | undefined): string {
+  return days != null && days !== "" ? roundDecimal(days, 2) : "—";
+}
+
+function holdingDaysPair(winDays: string | null | undefined, lossDays: string | null | undefined): string {
+  if ((winDays == null || winDays === "") && (lossDays == null || lossDays === "")) {
+    return "—";
+  }
+  return `${formatHoldingDays(winDays)} / ${formatHoldingDays(lossDays)}`;
+}
+
+export interface CycleFillsTarget {
+  unitId: string;
+  symbol: string;
+  startDate: string;
+  endDate: string | null;
+}
+
+function TradeBreakdown({
+  analysis,
+  onOpenCycleFills,
+  onOpenRunTrace,
+}: {
+  analysis: BacktestScopePerformance["analysis"];
+  onOpenCycleFills?: (target: CycleFillsTarget) => void;
+  onOpenRunTrace?: (runId: string, node?: string, symbol?: string) => void;
+}) {
   const [view, setView] = useState<"distribution" | "closed" | "holding">("distribution");
   const cycles = analysis.position_cycles;
   if (view === "distribution" || !cycles) {
@@ -902,24 +1095,63 @@ function TradeBreakdown({ analysis }: { analysis: BacktestScopePerformance["anal
       leftColumns={2}
       data={cycles[view]}
       empty={view === "closed" ? "暂无已结束的持仓周期" : "期末空仓"}
-      cells={(row) => [
-        pair(
-          <div className="font-mono font-semibold" title={securityText(row.position)}>
-            {row.position.security.market}{row.position.security.code}
-          </div>,
-          <div className="max-w-16 truncate 2xl:max-w-24" title={row.unit_name}>{row.unit_name}</div>,
-        ),
-        pair(cycleTime(row.opened_at), cycleTime(row.closed_at)),
-        pair(
-          `${row.held_days} 日`,
-          <span title={`买入 ${shares(row.bought_shares)} + 送转 ${shares(row.added_shares)} − 卖出 ${shares(row.sold_shares)}`}>
-            {shares(row.remaining_shares)}
-          </span>,
-        ),
-        pair(yuan(row.buy_fees), yuan(row.sell_fees)),
-        pair(yuan(row.dividends), shares(row.added_shares)),
-        pair(money(row.net_pnl), row.return_rate == null ? "—" : percent(row.return_rate)),
-      ]}
+      cells={(row) => {
+        const sec = row.position.security;
+        const secCode = `${sec.market}${sec.code}`;
+        const openRunId = row.open_run_id;
+        const closeRunId = row.close_run_id;
+        return [
+          pair(
+            onOpenCycleFills ? (
+              <button
+                type="button"
+                className={cn(link, "font-mono font-semibold")}
+                title={`${securityText(row.position)}，点击查看该周期成交明细`}
+                onClick={() =>
+                  onOpenCycleFills({
+                    unitId: row.position.unit_id,
+                    symbol: `${sec.market}.${sec.code}`,
+                    startDate: row.opened_at.slice(0, 10),
+                    endDate: row.closed_at ? row.closed_at.slice(0, 10) : null,
+                  })
+                }
+              >
+                {secCode}
+              </button>
+            ) : (
+              <div className="font-mono font-semibold" title={securityText(row.position)}>
+                {secCode}
+              </div>
+            ),
+            <div className="max-w-16 truncate 2xl:max-w-24" title={row.unit_name}>{row.unit_name}</div>,
+          ),
+          pair(
+            cycleTime(
+              row.opened_at,
+              openRunId && onOpenRunTrace
+                ? () => onOpenRunTrace(openRunId, row.open_node_id ?? undefined, secCode)
+                : undefined,
+              "追溯开仓轮次",
+            ),
+            cycleTime(
+              row.closed_at,
+              closeRunId && onOpenRunTrace
+                ? () => onOpenRunTrace(closeRunId, row.close_node_id ?? undefined, secCode)
+                : undefined,
+              "追溯清仓轮次",
+            ),
+          ),
+          pair(
+            `${row.held_days} 日`,
+            <span title={`买入 ${shares(row.bought_shares)} + 送转 ${shares(row.added_shares)} − 卖出 ${shares(row.sold_shares)}`}>
+              {shares(row.remaining_shares)}
+            </span>,
+          ),
+          pair(yuan(row.buy_fees), yuan(row.sell_fees)),
+          pair(yuan(row.dividends), shares(row.added_shares)),
+          pair(money(row.net_pnl), row.return_rate == null ? "—" : percent(row.return_rate)),
+        ];
+      }}
       footerNote="按单元和证券从空仓起算，开仓日记 0 日。已实现净收益含分红，已扣已售份额的双边费用。"
     />
   );
@@ -929,10 +1161,14 @@ export function BacktestTradesView({
   scope,
   selectedDate,
   onSelectDay,
+  onOpenCycleFills,
+  onOpenRunTrace,
 }: {
   scope: BacktestScopePerformance;
   selectedDate: string | null;
   onSelectDay: (date: string) => void;
+  onOpenCycleFills?: (target: CycleFillsTarget) => void;
+  onOpenRunTrace?: (runId: string, node?: string, symbol?: string) => void;
 }) {
   const { orders, fills, fees, position_cycles: cycles } = scope.analysis;
   const { analysis, equity_curve: curve } = scope;
@@ -948,7 +1184,7 @@ export function BacktestTradesView({
           <ScrollTableCard
             className={cn(tradeTable, "xl:col-span-6")}
             title="卖出平仓统计"
-            columns={["口径", "样本", "胜率", "盈亏比", "利润因子", "均盈亏", "最大盈 / 亏", "连盈 / 亏"]}
+            columns={["口径", "样本", "胜率", "盈亏比", "利润因子", "均盈亏", "最大盈 / 亏", "连盈 / 亏", "均持有日（盈/亏）"]}
             data={cycles ? [orders, fills, cycles.stats] : [orders, fills]}
             cells={(row) => [
               row === orders ? "卖出原单" : row === fills ? "逐笔成交" : "完整周期",
@@ -961,6 +1197,9 @@ export function BacktestTradesView({
                 {money(row.best_pnl)}<span className="max-2xl:hidden"> / </span>{money(row.worst_pnl)}
               </span>,
               `${row.max_win_streak} / ${row.max_loss_streak}`,
+              <span className="whitespace-nowrap">
+                {holdingDaysPair(row.avg_win_holding_days, row.avg_loss_holding_days)}
+              </span>,
             ]}
           />
 
@@ -1024,7 +1263,12 @@ export function BacktestTradesView({
         </div>
 
         <div className="grid grid-cols-1 gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-12 xl:grid-rows-1">
-          <TradeBreakdown key={scope.scope_id} analysis={analysis} />
+          <TradeBreakdown
+            key={scope.scope_id}
+            analysis={analysis}
+            onOpenCycleFills={onOpenCycleFills}
+            onOpenRunTrace={onOpenRunTrace}
+          />
 
           <Card className="flex min-h-[320px] flex-col overflow-hidden xl:col-span-7 xl:min-h-0">
             <CardHeader

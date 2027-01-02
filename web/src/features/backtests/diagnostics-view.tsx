@@ -19,7 +19,8 @@ import {
   DataTableRow,
 } from "@/shared/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
-import { STATIC_FACTS_LABEL } from "@/shared/lib/backtest-trace";
+import { STATIC_FACTS_LABEL, pnlToneClass } from "@/shared/lib/backtest-trace";
+import { signedYuan } from "@/shared/lib/decimal";
 import { formatPrice, shares, unsignedRatioPercent, yuan } from "@/shared/lib/format";
 import { cn } from "@/shared/lib/utils";
 
@@ -30,6 +31,7 @@ import { UNSETTLED_STATUS_LABEL } from "./helpers";
 import { SourceCoverage } from "./source-coverage";
 
 const dense = "max-2xl:[&_td]:h-8 max-2xl:[&_td]:px-2 max-2xl:[&_th]:px-2";
+const nodeDense = cn(dense, "max-2xl:[&_td]:px-1.5 max-2xl:[&_th]:px-1.5 max-2xl:[&_td]:text-2xs");
 
 export interface DiagnosticsCounts {
   planningSkips: number;
@@ -567,7 +569,7 @@ export function BacktestDiagnosticsView({
                   nodesData.length === 0 ? (
                     <p className="px-4 py-4 text-xs text-muted-foreground">暂无主交易节点执行记录</p>
                   ) : (
-                    <DataTable aria-label="主交易节点执行" containerClassName="overflow-visible" className={dense}>
+                    <DataTable aria-label="主交易节点执行" containerClassName="overflow-visible" className={nodeDense}>
                       <DataTableHeader>
                         <tr>
                           <DataTableHead>工作流 / 节点</DataTableHead>
@@ -579,26 +581,53 @@ export function BacktestDiagnosticsView({
                           <DataTableHead numeric>拒绝或未发</DataTableHead>
                           <DataTableHead numeric>数量成交率</DataTableHead>
                           <DataTableHead numeric>原单成交率</DataTableHead>
+                          <DataTableHead numeric>已实现盈亏</DataTableHead>
+                          <DataTableHead numeric>平仓胜率</DataTableHead>
                         </tr>
                       </DataTableHeader>
                       <DataTableBody>
-                        {paginateItems(nodesData, nodePage.page, nodePage.pageSize).map((n, i) => (
-                          <DataTableRow key={`${n.workflow_name}:${n.node_id}:${n.side}:${i}`}>
-                            <DataTableCell>{`${n.workflow_name} / ${n.node_id}`}</DataTableCell>
-                            <DataTableCell numeric>{n.side === "buy" ? "买入" : "卖出"}</DataTableCell>
-                            <DataTableCell numeric>{n.execution.submitted_order_count}</DataTableCell>
-                            <DataTableCell numeric>{n.execution.fully_filled_count}</DataTableCell>
-                            <DataTableCell numeric>{n.execution.partial_count}</DataTableCell>
-                            <DataTableCell numeric>{n.execution.unfilled_count}</DataTableCell>
-                            <DataTableCell numeric>{n.rejected}</DataTableCell>
-                            <DataTableCell numeric>
-                              {unsignedRatioPercent(n.execution.fill_rate)}
-                            </DataTableCell>
-                            <DataTableCell numeric>
-                              {unsignedRatioPercent(n.execution.order_fill_rate)}
-                            </DataTableCell>
-                          </DataTableRow>
-                        ))}
+                        {paginateItems(nodesData, nodePage.page, nodePage.pageSize).map((n, i) => {
+                          const hasRealized = Boolean(n.realized && n.realized.count > 0);
+                          return (
+                            <DataTableRow key={`${n.workflow_name}:${n.node_id}:${n.side}:${i}`}>
+                              <DataTableCell title={n.node_id}>
+                                {`${n.workflow_name} / ${n.node_name || n.node_id}`}
+                              </DataTableCell>
+                              <DataTableCell numeric>{n.side === "buy" ? "买入" : "卖出"}</DataTableCell>
+                              <DataTableCell numeric>{n.execution.submitted_order_count}</DataTableCell>
+                              <DataTableCell numeric>{n.execution.fully_filled_count}</DataTableCell>
+                              <DataTableCell numeric>{n.execution.partial_count}</DataTableCell>
+                              <DataTableCell numeric>{n.execution.unfilled_count}</DataTableCell>
+                              <DataTableCell numeric>{n.rejected}</DataTableCell>
+                              <DataTableCell numeric>
+                                {unsignedRatioPercent(n.execution.fill_rate)}
+                              </DataTableCell>
+                              <DataTableCell numeric>
+                                {unsignedRatioPercent(n.execution.order_fill_rate)}
+                              </DataTableCell>
+                              <DataTableCell
+                                numeric
+                                className={
+                                  hasRealized
+                                    ? cn("font-semibold", pnlToneClass(n.realized!.realized_pnl))
+                                    : "text-faint"
+                                }
+                              >
+                                {hasRealized ? signedYuan(n.realized!.realized_pnl) : "—"}
+                              </DataTableCell>
+                              <DataTableCell
+                                numeric
+                                className={
+                                  hasRealized && n.realized!.win_rate != null ? undefined : "text-faint"
+                                }
+                              >
+                                {hasRealized && n.realized!.win_rate != null
+                                  ? unsignedRatioPercent(n.realized!.win_rate)
+                                  : "—"}
+                              </DataTableCell>
+                            </DataTableRow>
+                          );
+                        })}
                       </DataTableBody>
                     </DataTable>
                   )

@@ -19,6 +19,8 @@ from tradedag.backtest.models import (
     BacktestDividendRecord,
     BacktestFillRecord,
     BacktestImpedimentGroup,
+    BacktestLotMatch,
+    BacktestNodeContribution,
     BacktestOrderGroup,
     BacktestOrderRecord,
     BacktestPositionCycle,
@@ -52,21 +54,119 @@ def _execution(orders: Sequence[BacktestOrderRecord]) -> ExecutionStats:
     return execution_stats(ExecutionSample(o.shares, o.order.filled_shares) for o in orders)
 
 
-def _order_groups(orders: Sequence[BacktestOrderRecord]) -> tuple[BacktestOrderGroup, ...]:
+def _sell_fill_portions(fill: BacktestFillRecord) -> list[tuple[int, BacktestLotMatch, Decimal]]:
+    remaining = fill.shares
+    proceeds = fill.amount - fill.fee
+    result: list[tuple[int, BacktestLotMatch, Decimal]] = []
+    for idx, match in enumerate(fill.matches):
+        net = proportional_lot_cost(proceeds, match.shares, remaining, remaining - match.shares)
+        result.append((idx, match, net))
+        remaining -= match.shares
+        proceeds -= net
+    return result
+
+
+def _node_trade_samples(fills: Sequence[BacktestFillRecord]) -> dict[tuple[str, str, Side], list[TradeSample]]:
+    grouped: defaultdict[tuple[str, str, Side], list[TradeSample]] = defaultdict(list)
+    for fill in fills:
+        if fill.side != "sell":
+            continue
+        for idx, match, net in _sell_fill_portions(fill):
+            if match.buy_workflow_id and match.buy_node_id:
+                grouped[match.buy_workflow_id, match.buy_node_id, "buy"].append(
+                    TradeSample(
+                        match.buy_fill_id or f"{fill.fill_id}:{idx}",
+                        net - match.cost,
+                        match.cost,
+                        match.buy_at,
+                        match.buy_date,
+                        match.held_days,
+                    )
+                )
+        first = fill.matches[0] if fill.matches else None
+        grouped[fill.workflow_id, fill.main_node_id, "sell"].append(
+            TradeSample(
+                fill.order_id,
+                _realized(fill),
+                fill.cost_removed,
+                first.buy_at if first else None,
+                first.buy_date if first else None,
+                first.held_days if first else None,
+            )
+        )
+    return grouped
+
+
+def _order_groups(
+    orders: Sequence[BacktestOrderRecord],
+    fills: Sequence[BacktestFillRecord],
+    node_names: Mapping[tuple[str, str], str],
+    workflow_names: Mapping[str, str],
+) -> tuple[BacktestOrderGroup, ...]:
     groups: defaultdict[tuple[str, str, Side], list[BacktestOrderRecord]] = defaultdict(list)
+    resolved_wf_names = dict(workflow_names)
     for order in orders:
         groups[order.workflow_id, order.node_id, order.side].append(order)
-    return tuple(
+        if order.workflow_name:
+            resolved_wf_names.setdefault(order.workflow_id, order.workflow_name)
+    realized_by_node = {
+        key: trade_stats(by_order(samples), rate_quant=_RATIO, score_quant=_SCORE)
+        for key, samples in _node_trade_samples(fills).items()
+    }
+    rows: list[BacktestOrderGroup] = [
         BacktestOrderGroup(
             workflow_id=workflow,
-            workflow_name=items[0].workflow_name,
+            workflow_name=items[0].workflow_name or resolved_wf_names.get(workflow, workflow),
             node_id=node,
             side=side,
             rejected=sum(item.order.termination in ("rejected", "not_sent") for item in items),
             execution=_execution(items),
+            node_name=node_names.get((workflow, node)) or node,
+            realized=realized_by_node.get((workflow, node, side)),
         )
         for (workflow, node, side), items in groups.items()
-    )
+    ]
+    for (workflow, node, side), stats in realized_by_node.items():
+        if (workflow, node, side) in groups:
+            continue
+        rows.append(
+            BacktestOrderGroup(
+                workflow_id=workflow,
+                workflow_name=resolved_wf_names.get(workflow, workflow),
+                node_id=node,
+                side=side,
+                rejected=0,
+                execution=execution_stats(()),
+                node_name=node_names.get((workflow, node)) or node,
+                realized=stats,
+            )
+        )
+    return tuple(rows)
+
+
+def _node_contributions(
+    fills: Sequence[BacktestFillRecord],
+    opening: Decimal,
+    node_names: Mapping[tuple[str, str], str],
+    workflow_names: Mapping[str, str],
+) -> tuple[BacktestNodeContribution, ...]:
+    rows: list[BacktestNodeContribution] = []
+    for (workflow_id, node_id, side), raw_samples in _node_trade_samples(fills).items():
+        merged = by_order(raw_samples)
+        stats = trade_stats(merged, rate_quant=_RATIO, score_quant=_SCORE)
+        rows.append(
+            BacktestNodeContribution(
+                workflow_id=workflow_id,
+                workflow_name=workflow_names.get(workflow_id) or workflow_id,
+                node_id=node_id,
+                node_name=node_names.get((workflow_id, node_id)) or node_id,
+                side=side,
+                stats=stats,
+                cost_removed=sum((sample.cost for sample in merged), ZERO),
+                contribution=rate(stats.realized_pnl, opening, _RATIO),
+            )
+        )
+    return tuple(sorted(rows, key=lambda row: (-row.stats.realized_pnl, row.side, row.workflow_id, row.node_id)))
 
 
 type _Asset = Literal["stock", "etf"]
@@ -185,6 +285,10 @@ class _PositionCycle:
             dividends=self.dividends,
             net_pnl=net,
             return_rate=rate(net, self.cost_removed, _RATIO) if sale else None,
+            open_run_id=self.first.run_id or None,
+            open_node_id=self.first.main_node_id or None,
+            close_run_id=(sale.run_id or None) if sale else None,
+            close_node_id=(sale.main_node_id or None) if sale else None,
         )
 
 
@@ -255,11 +359,15 @@ def trading_analysis(
     dividends: Sequence[BacktestDividendRecord] = (),
     *,
     starts_flat: bool = True,
+    node_names: Mapping[tuple[str, str], str] | None = None,
+    workflow_names: Mapping[str, str] | None = None,
 ) -> BacktestTradingAnalysis:
     """
     由账本的成交移除成本生成逐笔和原单统计。分布按实际匹配批次分摊净回款，末批承接分币尾差。
     空仓起步时按盘前权益、当日实际入账先后划分持仓周期，只有完成清仓的周期计入胜率。
     """
+    resolved_node_names = node_names or {}
+    resolved_workflow_names = workflow_names or {}
     by_security: defaultdict[Security, list[BacktestOrderRecord]] = defaultdict(list)
     by_asset: defaultdict[_Asset, list[BacktestOrderRecord]] = defaultdict(list)
     for order in orders:
@@ -274,15 +382,10 @@ def trading_analysis(
         fees[asset].append(_fee_sample(fill, fee_rules[fill.position.unit_id]))
         if fill.side != "sell":
             continue
-        remaining = fill.shares
-        proceeds = fill.amount - fill.fee
-        for match in fill.matches:
-            net = proportional_lot_cost(proceeds, match.shares, remaining, remaining - match.shares)
+        for _, match, net in _sell_fill_portions(fill):
             portions.append(
                 TradeSample(fill.order_id, net - match.cost, match.cost, match.buy_at, match.buy_date, match.held_days)
             )
-            remaining -= match.shares
-            proceeds -= net
         first = fill.matches[0]
         samples.append(
             TradeSample(
@@ -306,7 +409,7 @@ def trading_analysis(
         ),
         execution_by_asset={asset: _execution(items) for asset, items in by_asset.items()},
         impediments=_impediments(orders),
-        nodes=_order_groups(orders),
+        nodes=_order_groups(orders, fills, resolved_node_names, resolved_workflow_names),
         average_position=rate(sum(ratios, ZERO), len(ratios), _RATIO),
         maximum_position=max(ratios, default=None),
         cash_days=sum(s.holding_count == 0 for s in snapshots),
@@ -382,10 +485,15 @@ def attribution(
     positions: Sequence[BacktestDailyPosition],
     fills: Sequence[BacktestFillRecord],
     dividends: Sequence[BacktestDividendRecord],
+    *,
+    node_names: Mapping[tuple[str, str], str] | None = None,
+    workflow_names: Mapping[str, str] | None = None,
 ) -> BacktestAttribution:
     """
     用区间两端的持仓快照与区间内的账本流水解释权益变化。每笔流水分别进入一个单元和一只证券。
     """
+    resolved_node_names = node_names or {}
+    resolved_workflow_names = workflow_names or {}
     by_unit = {uid: _Contribution() for uid in units}
     by_asset: defaultdict[_Asset, _Contribution] = defaultdict(_Contribution)
     by_security: defaultdict[Security, _Contribution] = defaultdict(_Contribution)
@@ -408,18 +516,31 @@ def attribution(
     for div in dividends:
         for group in (by_unit[div.unit_id], by_security[div.security], by_asset[_asset(div.security)]):
             group.dividends += div.cash_payout
+    total_pnl = closing - opening
+    by_security_rows = tuple(
+        sorted(
+            (group.row(opening, security=sec) for sec, group in by_security.items()),
+            key=lambda row: -row.total_pnl,
+        )
+    )
+    winners = [row.total_pnl for row in by_security_rows if row.total_pnl > ZERO]
+    ex_top_one_pnl = total_pnl - (winners[0] if winners else ZERO)
+    ex_top_three_pnl = total_pnl - sum(winners[:3], ZERO)
     return BacktestAttribution(
         start_date=start,
         end_date=end,
         opening_equity=opening,
-        total_pnl=closing - opening,
+        total_pnl=total_pnl,
         by_asset={asset: group.row(opening) for asset, group in by_asset.items()},
         by_unit=tuple(
             sorted((group.row(opening, unit_id=uid) for uid, group in by_unit.items()), key=lambda row: -row.total_pnl)
         ),
-        by_security=tuple(
-            sorted(
-                (group.row(opening, security=sec) for sec, group in by_security.items()), key=lambda row: -row.total_pnl
-            )
-        ),
+        by_security=by_security_rows,
+        positive_security_count=len(winners),
+        negative_security_count=sum(1 for row in by_security_rows if row.total_pnl < ZERO),
+        ex_top_one_pnl=ex_top_one_pnl,
+        ex_top_one_return=rate(ex_top_one_pnl, opening, _RATIO),
+        ex_top_three_pnl=ex_top_three_pnl,
+        ex_top_three_return=rate(ex_top_three_pnl, opening, _RATIO),
+        by_node=_node_contributions(fills, opening, resolved_node_names, resolved_workflow_names),
     )

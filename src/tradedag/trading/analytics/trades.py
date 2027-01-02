@@ -89,13 +89,27 @@ def by_order(samples: Sequence[TradeSample]) -> tuple[TradeSample, ...]:
         if previous is None:
             orders[sample.order_id] = sample
         else:
-            orders[sample.order_id] = replace(previous, pnl=previous.pnl + sample.pnl, cost=previous.cost + sample.cost)
+            orders[sample.order_id] = replace(
+                previous,
+                pnl=previous.pnl + sample.pnl,
+                cost=previous.cost + sample.cost,
+                holding_trading_days=(
+                    previous.holding_trading_days
+                    if previous.holding_trading_days is not None
+                    else sample.holding_trading_days
+                ),
+            )
     return tuple(orders.values())
 
 
 def _average_return(samples: Sequence[TradeSample], quant: Decimal) -> Decimal | None:
     returns = [value for sample in samples if (value := sample.return_rate(quant)) is not None]
     return rate(sum(returns, ZERO), len(returns), quant)
+
+
+def _average_holding_days(samples: Sequence[TradeSample]) -> Decimal | None:
+    days = [sample.holding_trading_days for sample in samples if sample.holding_trading_days is not None]
+    return rate(sum(days), len(days), CENT)
 
 
 def _streaks(samples: Sequence[TradeSample]) -> tuple[int, int, int]:
@@ -148,6 +162,9 @@ def trade_stats(
         max_win_streak=max_win,
         max_loss_streak=max_loss,
         current_streak=current,
+        avg_holding_days=_average_holding_days(samples),
+        avg_win_holding_days=_average_holding_days(wins),
+        avg_loss_holding_days=_average_holding_days(losses),
     )
 
 

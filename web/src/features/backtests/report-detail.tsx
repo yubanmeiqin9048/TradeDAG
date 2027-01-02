@@ -698,6 +698,19 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
             scope={activeScope}
             selectedDate={selectedDate}
             onSelectDay={(date) => openDayLedger(date, "positions")}
+            onOpenCycleFills={({ unitId, symbol, startDate, endDate }) =>
+              updateSearch({
+                tab: "fills",
+                date: undefined,
+                unit: scopeId === "portfolio" ? unitId : search.unit,
+                symbol,
+                start: startDate,
+                end: endDate ?? detail.summary.end_date,
+                side: undefined,
+                status: undefined,
+              })
+            }
+            onOpenRunTrace={handleOpenRunTrace}
           />
         )}
 

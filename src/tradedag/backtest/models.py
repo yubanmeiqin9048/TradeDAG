@@ -929,6 +929,10 @@ class BacktestMetrics:
     total_cash_dividend: Annotated[Decimal, Field(ge=0, description="区间累计除权现金分红入账总额（元）")] = Decimal(
         "0.00"
     )
+    sortino_ratio: Annotated[
+        Decimal | None,
+        Field(description="日收益率索提诺比率（目标收益率 0%，全样本下行偏差 × sqrt(250)）；N < 2 或无下行波动时为空"),
+    ] = None
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -944,6 +948,30 @@ class BacktestOrderGroup:
     side: Annotated[Side, Field(description="买卖方向")]
     rejected: Annotated[int, Field(description="被拒绝或未发的原单数，可能与零成交重叠")]
     execution: Annotated[ExecutionStats, Field(description="该节点和方向的原单执行统计")]
+    node_name: Annotated[str, Field(description="主交易节点展示名称，未知时回退节点标识")] = ""
+    realized: Annotated[
+        TradeStats | None,
+        Field(
+            description="卖出节点按有成交卖出原单归并、买入节点按已平仓买入成交归并的已实现扣费盈亏统计；无已平仓样本时为空"
+        ),
+    ] = None
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestNodeContribution:
+    """
+    区间内按工作流主交易节点与方向汇总的已实现扣费盈亏与收益贡献统计。
+    """
+
+    workflow_id: Annotated[str, Field(description="来源工作流标识")]
+    workflow_name: Annotated[str, Field(description="来源工作流展示名称")]
+    node_id: Annotated[str, Field(description="主交易节点标识")]
+    node_name: Annotated[str, Field(description="主交易节点展示名称，未知时回退节点标识")]
+    side: Annotated[Side, Field(description="节点角色方向：buy 表示开仓节点归因，sell 表示平仓节点归因")]
+    stats: Annotated[TradeStats, Field(description="该节点已平仓样本的扣费盈亏、胜率与持有时长统计")]
+    cost_removed: Annotated[Decimal, Field(description="该节点对应已平仓样本的含费买入成本合计（元）")]
+    contribution: Annotated[Decimal | None, Field(description="已实现净盈亏占选定视角区间期初总资产的比例")]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -993,6 +1021,10 @@ class BacktestPositionCycle:
     dividends: Annotated[Decimal, Field(description="已入账现金分红（元）")]
     net_pnl: Annotated[Decimal, Field(description="卖出已实现净盈亏加现金分红，持有中仅计已实现部分（元）")]
     return_rate: Annotated[Decimal | None, Field(description="已结束周期净收益占累计含费买入成本的比例，持有中为空")]
+    open_run_id: Annotated[str | None, Field(description="首次买入成交所属工作流轮次标识")] = None
+    open_node_id: Annotated[str | None, Field(description="首次买入成交所属主交易节点标识")] = None
+    close_run_id: Annotated[str | None, Field(description="清仓卖出成交所属工作流轮次标识，持有中为空")] = None
+    close_node_id: Annotated[str | None, Field(description="清仓卖出成交所属主交易节点标识，持有中为空")] = None
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -1097,6 +1129,24 @@ class BacktestAttribution:
     ]
     by_unit: Annotated[tuple[BacktestContribution, ...], Field(description="按单元的净贡献排行")]
     by_security: Annotated[tuple[BacktestContribution, ...], Field(description="合并同一证券后的净贡献排行")]
+    positive_security_count: Annotated[int, Field(ge=0, description="区间净贡献大于零的证券只数")] = 0
+    negative_security_count: Annotated[int, Field(ge=0, description="区间净贡献小于零的证券只数")] = 0
+    ex_top_one_pnl: Annotated[
+        Decimal, Field(description="剔除净贡献最高一只盈利证券后的区间盈亏（元）；无盈利证券时等于区间总盈亏")
+    ] = Decimal("0.00")
+    ex_top_one_return: Annotated[
+        Decimal | None, Field(description="剔除净贡献最高一只盈利证券后的区间盈亏占期初资产比例")
+    ] = None
+    ex_top_three_pnl: Annotated[
+        Decimal, Field(description="剔除净贡献最高前三只盈利证券后的区间盈亏（元）；无盈利证券时等于区间总盈亏")
+    ] = Decimal("0.00")
+    ex_top_three_return: Annotated[
+        Decimal | None, Field(description="剔除净贡献最高前三只盈利证券后的区间盈亏占期初资产比例")
+    ] = None
+    by_node: Annotated[
+        tuple[BacktestNodeContribution, ...],
+        Field(description="区间内卖出平仓按开仓节点与卖出节点汇总的已实现盈亏排行"),
+    ] = ()
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -1631,6 +1681,7 @@ __all__ = [
     "BacktestMatchingMode",
     "BacktestMetricComparisonRow",
     "BacktestMetrics",
+    "BacktestNodeContribution",
     "BacktestOrderGroup",
     "BacktestOrderImpediments",
     "BacktestOrderRecord",

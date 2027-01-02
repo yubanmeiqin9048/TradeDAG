@@ -21,6 +21,10 @@ const closed = {
   dividends: "20.00",
   net_pnl: "20.00",
   return_rate: "0.009479",
+  open_run_id: "run-open-1",
+  open_node_id: "node-buy-1",
+  close_run_id: "run-close-1",
+  close_node_id: "node-sell-1",
 } as const;
 
 const scope: BacktestScopePerformance = {
@@ -59,8 +63,25 @@ const scope: BacktestScopePerformance = {
   },
   analysis: {
     ...scopeAnalysis.analysis,
+    orders: {
+      ...scopeAnalysis.analysis.orders,
+      count: 2,
+      win_count: 1,
+      loss_count: 1,
+      win_rate: "0.5",
+      avg_win_holding_days: "3.50",
+      avg_loss_holding_days: "1.25",
+    },
     position_cycles: {
-      stats: { ...scopeAnalysis.analysis.orders, count: 1, win_count: 1, win_rate: "1", realized_pnl: "20" },
+      stats: {
+        ...scopeAnalysis.analysis.orders,
+        count: 1,
+        win_count: 1,
+        win_rate: "1",
+        realized_pnl: "20",
+        avg_win_holding_days: "2.00",
+        avg_loss_holding_days: null,
+      },
       closed: [closed],
       holding: [{
         ...closed,
@@ -76,6 +97,10 @@ const scope: BacktestScopePerformance = {
         dividends: "0",
         net_pnl: "0",
         return_rate: null,
+        open_run_id: "run-open-2",
+        open_node_id: "node-buy-2",
+        close_run_id: null,
+        close_node_id: null,
       }],
     },
     fees: { total_fees: "27.5", total_turnover: "14220", fee_turnover_bps: "19.34", min_commission_ratio: "0.8" },
@@ -120,4 +145,52 @@ it("交易统计原位查看已结束和持有中周期，显示各品种的每�
   expect(active.getByText("—")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "平仓分布" }));
   expect(screen.getByText(/FIFO 匹配批次 ·/)).toBeInTheDocument();
+});
+
+it("卖出平仓统计展示盈亏均持有交易日数，持仓周期支持点击证券下钻成交与点击开平仓时刻追溯轮次", () => {
+  const onOpenCycleFills = vi.fn();
+  const onOpenRunTrace = vi.fn();
+  render(
+    <BacktestTradesView
+      scope={scope}
+      selectedDate={null}
+      onSelectDay={vi.fn()}
+      onOpenCycleFills={onOpenCycleFills}
+      onOpenRunTrace={onOpenRunTrace}
+    />,
+  );
+
+  const statsTable = within(screen.getByRole("table", { name: "卖出平仓统计" }));
+  expect(statsTable.getByRole("columnheader", { name: "均持有日（盈/亏）" })).toBeInTheDocument();
+  expect(statsTable.getByRole("row", { name: /卖出原单/ })).toHaveTextContent("3.50 / 1.25");
+  expect(statsTable.getByRole("row", { name: /逐笔成交/ })).toHaveTextContent("—");
+  expect(statsTable.getByRole("row", { name: /完整周期/ })).toHaveTextContent("2.00 / —");
+
+  fireEvent.click(screen.getByRole("button", { name: "持仓周期" }));
+  const finished = within(screen.getByRole("table", { name: "持仓周期" }));
+  fireEvent.click(finished.getByRole("button", { name: "SH518880" }));
+  expect(onOpenCycleFills).toHaveBeenCalledWith({
+    unitId: "a",
+    symbol: "SH.518880",
+    startDate: "2026-03-06",
+    endDate: "2026-03-10",
+  });
+
+  fireEvent.click(finished.getByRole("button", { name: /追溯开仓轮次 2026-03-06 10:00:00/ }));
+  expect(onOpenRunTrace).toHaveBeenCalledWith("run-open-1", "node-buy-1", "SH518880");
+
+  fireEvent.click(finished.getByRole("button", { name: /追溯清仓轮次 2026-03-10 14:00:00/ }));
+  expect(onOpenRunTrace).toHaveBeenCalledWith("run-close-1", "node-sell-1", "SH518880");
+
+  fireEvent.click(screen.getByRole("button", { name: "持有中 1" }));
+  const active = within(screen.getByRole("table", { name: "持仓周期" }));
+  fireEvent.click(active.getByRole("button", { name: "SH518880" }));
+  expect(onOpenCycleFills).toHaveBeenLastCalledWith({
+    unitId: "a",
+    symbol: "SH.518880",
+    startDate: "2026-03-10",
+    endDate: null,
+  });
+  fireEvent.click(active.getByRole("button", { name: /追溯开仓轮次 2026-03-10 14:05:00/ }));
+  expect(onOpenRunTrace).toHaveBeenLastCalledWith("run-open-2", "node-buy-2", "SH518880");
 });
