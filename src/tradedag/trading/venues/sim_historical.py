@@ -50,6 +50,8 @@ class HistoricalMarketView(Protocol):
         self, security: Security, at: datetime, deadline: datetime
     ) -> CloseAuctionMatchingSnapshot: ...
 
+    def has_matching_activity(self, security: Security, at: datetime, deadline: datetime) -> bool: ...
+
     def fine_matching_day_context(
         self, security: Security, trading_date: date, deadline: datetime
     ) -> FineMatchingDayContext: ...
@@ -64,6 +66,8 @@ class HistoricalMatchHost(Protocol):
     def pit_market(self) -> HistoricalMarketView: ...
 
     def active_orders_before(self, at: datetime) -> tuple[tuple[Plan, Order], ...]: ...
+
+    def is_matching_step_end(self, at: datetime) -> bool: ...
 
     def update_order_waiting_reason(self, order_id: str, reason: str) -> None: ...
 
@@ -244,8 +248,6 @@ class StandardBacktestMatcher:
     """
 
     def __init__(self, config: BacktestMatchingConfig | None = None) -> None:
-        self._first_minute_consumed: Counter[tuple[str, tuple[str, str], Side]] = Counter()
-        self._first_minute_at: datetime | None = None
         self._config = config if config is not None else BacktestMatchingConfig()
 
     @property
@@ -287,10 +289,6 @@ class StandardBacktestMatcher:
         if not candidates:
             return
         deadline = at + _READ_DEADLINE_BUFFER
-        first_minute_at = at.replace(hour=9, minute=31)
-        if self._first_minute_at != first_minute_at:
-            self._first_minute_consumed.clear()
-            self._first_minute_at = first_minute_at
         snapshots: dict[tuple[str, str], OpenAuctionMatchingSnapshot] = {}
         consumed: Counter[tuple[str, tuple[str, str], Side]] = Counter()
 
@@ -311,15 +309,17 @@ class StandardBacktestMatcher:
 
             if snap.volume_shares == 0:
                 sandbox.record_order_impediment(order.order_id, "无成交量", at=at, detail="开盘集合竞价成交量为零")
-            elif snap.suspended:
-                sandbox.record_order_impediment(order.order_id, "停牌或无行情", at=at, detail="开盘集合竞价无有效行情")
-            if snap.suspended or snap.price is None or snap.price <= Decimal(0):
-                sandbox.update_order_waiting_reason(
-                    order.order_id, "开盘集合竞价无有效定盘价或证券停牌，余量转入连续竞价"
-                )
+                sandbox.update_order_waiting_reason(order.order_id, "开盘集合竞价成交量为零，余量转入连续竞价")
                 continue
-            if snap.volume_shares is None or snap.volume_shares <= 0:
-                sandbox.update_order_waiting_reason(order.order_id, "开盘集合竞价无有效成交量，余量转入连续竞价")
+            if snap.suspended or snap.price is None or snap.price <= 0 or not snap.volume_shares:
+                if snap.problem is not None:
+                    detail = f"开盘集合竞价读取失败（{snap.problem.message}）"
+                elif snap.price is None or snap.price <= 0 or snap.suspended:
+                    detail = "开盘集合竞价无有效定盘价或证券停牌"
+                else:
+                    detail = "开盘集合竞价无有效成交量"
+                sandbox.record_order_impediment(order.order_id, "停牌或无行情", at=at, detail=detail)
+                sandbox.update_order_waiting_reason(order.order_id, f"{detail}，余量转入连续竞价")
                 continue
 
             auction_price = snap.price
@@ -345,8 +345,6 @@ class StandardBacktestMatcher:
                 )
                 continue
 
-            if snap.volume_from_first_minute:
-                self._first_minute_consumed[cap_key] += fill_shares
             consumed[cap_key] += fill_shares
             sandbox.record_order_fill(
                 order.order_id,
@@ -397,8 +395,7 @@ class StandardBacktestMatcher:
                 snapshots[sec_key] = snap
 
             if snap.suspended or snap.bar is None:
-                if snap.suspended:
-                    sandbox.record_order_impediment(order.order_id, "停牌或无行情", at=at_bj, detail="无有效分钟行情")
+                sandbox.record_order_impediment(order.order_id, "停牌或无行情", at=at_bj, detail="无有效分钟行情")
                 sandbox.update_order_waiting_reason(order.order_id, "证券停牌或缺少当前分钟行情，未成交")
                 continue
 
@@ -445,8 +442,7 @@ class StandardBacktestMatcher:
 
             cap_key = (plan.position.unit_id, sec_key, plan.side)
             step_cap = _step_capacity(market_volume, self._config.volume_participation_cap)
-            prior = self._first_minute_consumed[cap_key] if at_bj == self._first_minute_at else 0
-            available = max(0, step_cap - consumed[cap_key] - prior)
+            available = max(0, step_cap - consumed[cap_key])
             fill_shares = _match_volume(
                 sandbox, order, plan, at=at_bj, source="当前分钟", available=available, remaining=remaining
             )
@@ -549,7 +545,6 @@ class _PreparedFineTick:
 class _FineDayBook:
     security: Security
     trading_date: date
-    status: Literal["ready", "suspended", "missing_trades"]
     missing_reason: str | None
     timestamp_precision: HistoricalTradeTimePrecision
     upper_limit: Decimal | None
@@ -665,6 +660,7 @@ class FineBacktestMatcher:
         self._trading_date: date | None = None
         self._day_books: dict[tuple[str, str], _FineDayBook] = {}
         self._continuous_cursors: dict[tuple[str, str], int] = {}
+        self._seen_in_step: set[str] = set()
 
     @property
     def config(self) -> BacktestMatchingConfig:
@@ -732,6 +728,7 @@ class FineBacktestMatcher:
         if trading_date != self._trading_date:
             self._day_books.clear()
             self._continuous_cursors.clear()
+            self._seen_in_step.clear()
             self._trading_date = trading_date
         sec_key = _security_key(security)
         cached = self._day_books.get(sec_key)
@@ -750,32 +747,15 @@ class FineBacktestMatcher:
             key=lambda item: item.index,
         )
 
-        if not regular_raw:
-            status: Literal["suspended", "missing_trades"] = "suspended" if ctx.suspended else "missing_trades"
-            reason = ctx.missing_reason or "历史分笔成交明细为空"
-            empty_book = _FineDayBook(
-                security=ctx.security,
-                trading_date=trading_date,
-                status=status,
-                missing_reason=None if status == "suspended" else reason,
-                timestamp_precision=precision,
-                upper_limit=ctx.upper_limit,
-                lower_limit=ctx.lower_limit,
-                opening_ticks=(),
-                continuous_ticks=(),
-                continuous_timestamps=(),
-                closing_ticks=(),
-            )
-            self._day_books[sec_key] = empty_book
-            return empty_book
-
         opening: list[_PreparedFineTick] = []
         closing: list[_PreparedFineTick] = []
         raw_continuous: list[tuple[HistoricalTradeTick, datetime]] = []
 
         for t in regular_raw:
             ts_bj = t.timestamp.astimezone(BEIJING)
-            if t.kind == "opening_match":
+            if ts_bj.date() != trading_date or ts_bj.time() > _CLOSE_AUCTION_TIME:
+                continue
+            if t.kind == "opening_match" and ts_bj.time() == time(9, 25):
                 opening.append(_PreparedFineTick(tick=t, effective_timestamp_bj=ts_bj))
             elif _is_close_auction_tick(t, ts_bj):
                 closing.append(_PreparedFineTick(tick=t, effective_timestamp_bj=ts_bj))
@@ -783,11 +763,13 @@ class FineBacktestMatcher:
                 raw_continuous.append((t, ts_bj))
 
         continuous_ticks, continuous_timestamps = _prepare_continuous_ticks(raw_continuous, precision)
-        ready_book = _FineDayBook(
+        missing_reason = None
+        if not (opening or continuous_ticks or closing):
+            missing_reason = ctx.missing_reason or "历史分笔成交明细为空"
+        book = _FineDayBook(
             security=ctx.security,
             trading_date=trading_date,
-            status="ready",
-            missing_reason=None,
+            missing_reason=missing_reason,
             timestamp_precision=precision,
             upper_limit=ctx.upper_limit,
             lower_limit=ctx.lower_limit,
@@ -796,8 +778,8 @@ class FineBacktestMatcher:
             continuous_timestamps=continuous_timestamps,
             closing_ticks=tuple(closing),
         )
-        self._day_books[sec_key] = ready_book
-        return ready_book
+        self._day_books[sec_key] = book
+        return book
 
     def _match_checkpoint(
         self,
@@ -809,6 +791,7 @@ class FineBacktestMatcher:
     ) -> None:
         trading_date = at_bj.date()
         deadline = at_bj + _READ_DEADLINE_BUFFER
+        step_end = mode != "continuous" or sandbox.is_matching_step_end(at_bj)
 
         by_sec: dict[tuple[str, str], list[tuple[Plan, Order]]] = defaultdict(list)
         sec_order: list[tuple[str, str]] = []
@@ -823,7 +806,11 @@ class FineBacktestMatcher:
             sample_sec = sec_orders[0][0].position.security
             book = self._get_day_book(sandbox, sample_sec, trading_date, deadline)
 
-            if book.status == "suspended":
+            if book.missing_reason is not None and not step_end:
+                continue
+            if book.missing_reason is not None and not sandbox.pit_market.has_matching_activity(
+                sample_sec, at_bj, deadline
+            ):
                 if mode == "open_auction":
                     msg: str | None = "开盘集合竞价无有效定盘价或证券停牌，余量转入连续竞价"
                 elif mode == "continuous":
@@ -832,14 +819,14 @@ class FineBacktestMatcher:
                     msg = None
                 for _plan, order in sec_orders:
                     sandbox.record_order_impediment(
-                        order.order_id, "停牌或无行情", at=at_bj, detail="当日无有效交易记录"
+                        order.order_id, "停牌或无行情", at=at_bj, detail="截至当前时点无有效交易记录"
                     )
                     if msg is not None:
                         sandbox.update_order_waiting_reason(order.order_id, msg)
                 continue
 
-            if book.status == "missing_trades":
-                missing_reason = book.missing_reason or "历史分笔成交明细缺失"
+            if book.missing_reason is not None:
+                missing_reason = book.missing_reason
                 if self._config.fine_fallback == "strict":
                     strict_reason = f"精细模式严格策略拒绝：缺少当日历史分笔数据（{missing_reason}）"
                     for _plan, order in sec_orders:
@@ -864,10 +851,10 @@ class FineBacktestMatcher:
             if mode == "open_auction":
                 ticks = book.opening_ticks
             elif mode == "continuous":
-                if book.timestamp_precision == "minute" and book.continuous_ticks:
-                    sandbox.record_minute_precision_trade_day(trading_date)
                 start_idx = self._continuous_cursors.get(sec_key, 0)
                 end_idx = bisect_right(book.continuous_timestamps, at_bj, lo=start_idx)
+                if book.timestamp_precision == "minute" and end_idx > start_idx:
+                    sandbox.record_minute_precision_trade_day(trading_date)
                 self._continuous_cursors[sec_key] = end_idx
                 effective_times = [
                     order.effective_at.astimezone(BEIJING)
@@ -890,7 +877,10 @@ class FineBacktestMatcher:
                 sec_orders=sec_orders,
                 ticks=ticks,
                 mode=mode,
+                step_end=step_end,
             )
+        if step_end:
+            self._seen_in_step.clear()
 
     def _match_ticks_for_security(
         self,
@@ -902,10 +892,9 @@ class FineBacktestMatcher:
         sec_orders: list[tuple[Plan, Order]],
         ticks: tuple[_PreparedFineTick, ...],
         mode: Literal["open_auction", "continuous", "close_auction"],
+        step_end: bool,
     ) -> None:
         remaining_by_order: dict[str, int] = {}
-        filled_in_step: set[str] = set()
-        saw_causal_tick: set[str] = set()
         last_reason_by_order: dict[str, str] = {}
 
         for plan, order in sec_orders:
@@ -929,7 +918,7 @@ class FineBacktestMatcher:
                     and tick_entry.effective_timestamp_bj <= order.effective_at.astimezone(BEIJING)
                 ):
                     continue
-                saw_causal_tick.add(oid)
+                self._seen_in_step.add(oid)
 
                 sec = plan.position.security
                 tick_unit = price_tick(sec)
@@ -967,7 +956,7 @@ class FineBacktestMatcher:
 
                 consumed_on_tick[cap_key] += fill_shares
                 remaining_by_order[oid] = rem - fill_shares
-                filled_in_step.add(oid)
+                last_reason_by_order.pop(oid, None)
                 sandbox.record_order_fill(
                     oid,
                     shares=fill_shares,
@@ -978,14 +967,14 @@ class FineBacktestMatcher:
         if mode != "close_auction":
             for _plan, order in sec_orders:
                 oid = order.order_id
-                if oid in filled_in_step or remaining_by_order[oid] <= 0:
+                if remaining_by_order[oid] <= 0:
                     continue
                 reason = last_reason_by_order.get(oid)
                 if reason is not None:
                     if mode == "open_auction":
                         reason = f"{reason}，余量转入连续竞价"
                     sandbox.update_order_waiting_reason(oid, reason)
-                elif oid not in saw_causal_tick:
+                elif step_end and oid not in self._seen_in_step:
                     if mode == "open_auction":
                         reason = "开盘集合竞价无成交，余量转入连续竞价"
                     else:

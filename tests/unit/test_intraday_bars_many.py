@@ -419,6 +419,9 @@ def test_point_in_time_facts_many_suspended_uses_intraday_batch(tmp_path: Path) 
     sec_miss = Security("SZ", "000004")
     batch_calls: list[tuple[Security, ...]] = []
     intraday_override: dict[Security, HistoricalIntraday | Problem] = {
+        sec_daily: HistoricalIntraday(
+            sec_daily, day, Stamp("st", clock.now(), None, day, "mem"), "ohlc", Decimal(10), None, ()
+        ),
         sec_open: _intraday(sec_open, day, clock, Decimal(10)),
         sec_susp: HistoricalIntraday(
             security=sec_susp,
@@ -443,6 +446,19 @@ def test_point_in_time_facts_many_suspended_uses_intraday_batch(tmp_path: Path) 
         ) -> dict[Security, HistoricalIntraday | Problem]:
             batch_calls.append(securities)
             return {sec: intraday_override[sec] for sec in securities}
+
+        def opening_auctions(
+            self,
+            securities: tuple[Security, ...],
+            trading_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, HistoricalOpeningAuction | Problem]:
+            return {
+                sec: HistoricalOpeningAuction(sec, trading_date, Stamp("auction", clock.now(), None, day, "mem"))
+                for sec in securities
+            }
 
     store = MarketHistoryCacheStore(tmp_path)
     store.put_daily_bars_range_many(
@@ -478,11 +494,11 @@ def test_point_in_time_facts_many_suspended_uses_intraday_batch(tmp_path: Path) 
             t_at + timedelta(seconds=10),
             fields=("suspended",),
         )
-        assert batch_calls == [(sec_open, sec_susp, sec_miss)]
+        assert batch_calls == [(sec_daily, sec_open, sec_susp, sec_miss)]
         for sec, expected in (
-            (sec_daily, False),
+            (sec_daily, None),
             (sec_open, False),
-            (sec_susp, True),
+            (sec_susp, None),
             (sec_miss, None),
         ):
             entry = got[sec]
@@ -491,9 +507,18 @@ def test_point_in_time_facts_many_suspended_uses_intraday_batch(tmp_path: Path) 
 
         sec_err = Security("SZ", "000005")
         intraday_override[sec_err] = Problem("read_failed", "分时读取失败", subject=sec_err)
-        with pytest.raises(Rejected) as exc_info:
-            pit.facts_many((sec_err,), t_at + timedelta(seconds=10), fields=("suspended",))
-        assert exc_info.value.problem.code == "read_failed"
+        mixed = pit.facts_many((sec_err, sec_open), t_at + timedelta(seconds=10), fields=("suspended",))
+        failed, opened = mixed[sec_err], mixed[sec_open]
+        assert isinstance(opened, SecurityFacts) and opened.suspended is False
+        assert isinstance(failed, SecurityFacts) and failed.suspended is None
+        assert [(p.field, p.code) for p in failed.problems] == [("suspended", "read_failed")]
+
+        close = datetime.combine(day, time(15), BEIJING)
+        pit.set_as_of(close)
+        closed = pit.facts_many((sec_daily, sec_susp), close + timedelta(seconds=10), fields=("suspended",))
+        daily, empty = closed[sec_daily], closed[sec_susp]
+        assert isinstance(daily, SecurityFacts) and daily.suspended is False
+        assert isinstance(empty, SecurityFacts) and empty.suspended is True
     finally:
         svc.close()
         store.close()

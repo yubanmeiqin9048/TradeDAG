@@ -49,6 +49,8 @@
     - `GET /overview/closed-trades` 返回 `Page[OverviewClosedTrade]`（每笔卖出平仓 FIFO 成本、卖出净额、费用、净盈亏与收益率 `return_rate`，纯本地账本查询）；
     - `GET /overview/attributions` 返回 `Page[OverviewAttributionRow]`（按 `dimension: "unit" | "workflow" | "node" | "security" | "board"` 聚合买卖笔数、胜率 `win_rate`、平均收益率 `avg_return` 与收益归因排行）。
 - 历史回测与画布回放接口统一遵循 `0..1` 比例口径（涵盖 `BacktestTaskProgress.progress`、`BacktestDailySnapshot.daily_return`、`BacktestEquityPoint.drawdown` / `daily_return`、`BacktestMetrics` 全部收益率／胜率／回撤指标、`BacktestHoldingSummary.return_rate` 与 `BacktestUnitSummary.total_return`）：
+  - 回测与画布回放中，`filled_at` 和 `run.event_time` 记录事实时刻，`run.started_at` 记录入口实际启动时刻。精细模式在连续竞价整分钟或盘中截止时派发成交事件，截止时刻计入成交。事件排队后会再次核对触发窗口。
+  - 新回测的撤单结果 `outcome` 为 `confirmed` 或 `rejected`。禁撤时段返回 `rejected`、`cancelled_shares = 0` 及拒绝原因。读取旧报告时仍可能看到 `deferred_after_auction` 和 `already_requested`。
   - `POST /backtests/preview`（`BacktestPreviewRequest`）与 `POST /backtests`（`CreateBacktestRequest`）统一通过必填非空 `workflows: BacktestWorkflowSelection[]`（每项含 `workflow_id` 与可选 `revision_id`）指定 1..N 张已保存工作流，并通过 `approximations: HistoricalApproximations` 显式声明历史近似开关；
   - `GET /backtests`、`GET /backtests/{report_id}`、`POST /backtests/compare` 及报告下的 `/orders`、`/fills`、`/cancels`、`/dividends`、`/positions`、`/runs`、`/decisions` 端点提供报告查询、基准切换、组合与单元并排对比与逐轮节点追溯；`POST /workflows/{workflow_id}/replay` 及其子端点提供画布临时回放与一键转存正式报告。
   - `POST /backtests/compare` 接受 `targets` 或 `report_ids`，两者选一。`targets` 按列顺序指定 2 至 5 个不同的 `{report_id, scope_id}`，可来自同一份或不同的已完成报告。`scope_id` 默认为 `portfolio`，单元使用 `unit_id`。`report_ids` 仅比较组合。全期与共同完整区间分别按对比对象返回 `execution_by_target`，`report_quality` 按报告标识返回全报告统计，`common_period.outside_periods` 分列共同区间前后的日期、原单数和成交笔数。响应 `reports` 各列的 `comparison_id` 是净值、回撤、指标、配置及成交差异映射的键，组合使用报告标识，单元使用 `报告标识:单元标识`。

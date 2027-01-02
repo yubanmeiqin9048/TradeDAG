@@ -351,6 +351,40 @@ def test_fine_matching_reuses_intraday_books_and_drops_previous_session() -> Non
     assert read.call_count == 3
 
 
+def test_fine_auction_ignores_later_ticks_even_if_mislabeled_as_opening_matches() -> None:
+    auction = datetime.combine(D1, time(9, 25), BEIJING)
+    afternoon = datetime.combine(D1, time(13), BEIJING)
+    trades = HistoricalTrades(
+        STOCK_SH,
+        D1,
+        Stamp("trades", afternoon, None, D1, "memory"),
+        Decimal(10),
+        (
+            HistoricalTradeTick(1, afternoon, Decimal(10), 1000, "neutral", "opening_match"),
+            HistoricalTradeTick(2, afternoon, Decimal(10), 1000, "neutral", "continuous"),
+        ),
+        timestamp_precision="minute",
+    )
+    sandbox = MagicMock()
+    sandbox.pit_market.fine_matching_day_context.return_value = FineMatchingDayContext(
+        STOCK_SH, D1, trades, None, None, None, None, None
+    )
+    plan = MagicMock(side="buy", shares=200, limit_price=Decimal("10.20"))
+    plan.position.security = STOCK_SH
+    order = MagicMock(termination="open", remaining_shares=200, effective_at=auction.replace(minute=18))
+    sandbox.active_orders_before.return_value = ((plan, order),)
+    matcher = FineBacktestMatcher()
+    matcher.on_open_auction(sandbox, auction)
+    matcher.on_continuous_tick(sandbox, auction.replace(minute=31))
+    sandbox.record_order_fill.assert_not_called()
+    sandbox.record_minute_precision_trade_day.assert_not_called()
+    end = afternoon + timedelta(minutes=1)
+    matcher.on_continuous_tick(sandbox, end)
+    sandbox.record_order_fill.assert_called_once()
+    assert sandbox.record_order_fill.call_args.kwargs["filled_at"] == end
+    sandbox.record_minute_precision_trade_day.assert_called_once_with(D1)
+
+
 def test_fine_matching_lazy_pull_cache_reuse_default_zero_slippage_and_after_hours_exclusion(
     tmp_path: Path, local_sessions: tuple[date, ...]
 ) -> None:
@@ -2141,15 +2175,12 @@ def test_fine_matching_missing_trades_default_downgrade_discloses_counts_and_ign
         assert "远期日期无历史分笔数据" in degradations[0]["reason"]
         assert degradations[1]["reason"]
 
-        no_intraday_order = next(
-            o
-            for o in summary["orders"]
-            if next(p for p in summary["plans"] if p["plan_id"] == o["plan_id"])["position"]["security"]["code"]
-            == "601318"
-        )
-        assert no_intraday_order["filled_shares"] == 0
-        assert no_intraday_order["termination"] == "remainder_cancelled"
-        assert (sec_star, D1) not in bench.market_cap.historical_trades_calls
+        code_by_plan = {p["plan_id"]: p["position"]["security"]["code"] for p in summary["plans"]}
+        for sec in (sec_no_intraday, sec_star):
+            order = next(o for o in summary["orders"] if code_by_plan[o["plan_id"]] == sec.code)
+            assert order["filled_shares"] == 0
+            assert order["termination"] == "remainder_cancelled"
+        assert bench.market_cap.historical_trades_calls.count((sec_star, D1)) == 1
 
 
 def test_fine_matching_missing_trades_strict_fails_order_releases_reservation_and_fires_terminal_events(

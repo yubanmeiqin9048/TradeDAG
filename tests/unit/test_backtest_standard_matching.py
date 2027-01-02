@@ -1127,7 +1127,7 @@ def test_tick_series_envelope_zero_volume_and_one_word_limit_seal_protection(
         assert Decimal(units_by_id[u_chaser]["reserved_cash"]) == Decimal(0)
 
 
-def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_eod_release(
+def test_open_and_close_auctions_reject_blocked_cancels_and_release_at_eod(
     tmp_path: Path, local_sessions: tuple[date, ...]
 ) -> None:
     del local_sessions
@@ -1240,7 +1240,7 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
         wid = http.post(
             "workflows",
             headers={"Idempotency-Key": uuid4().hex},
-            json={"name": "开收盘竞价与禁撤顺延验证"},
+            json={"name": "开收盘竞价与禁撤验证"},
         ).json()["workflow_id"]
 
         d1_graph = {
@@ -1673,21 +1673,23 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
         summary = resp.json()
 
         cancels_by_node = {c["node_id"]: c for c in summary["cancels"]}
-        assert cancels_by_node["cancel_a_0922"]["outcome"] == "deferred_after_auction"
+        assert cancels_by_node["cancel_a_0922"]["outcome"] == "rejected"
+        assert "不排队" in cancels_by_node["cancel_a_0922"]["reason"]
         assert cancels_by_node["cancel_a_0922"]["cancelled_shares"] == 0
         assert cancels_by_node["cancel_a_1000"]["outcome"] == "confirmed"
         assert cancels_by_node["cancel_a_1000"]["cancelled_shares"] == 200
-        assert cancels_by_node["cancel_a_1459"]["outcome"] == "deferred_after_auction"
+        assert cancels_by_node["cancel_a_1459"]["outcome"] == "rejected"
+        assert "不排队" in cancels_by_node["cancel_a_1459"]["reason"]
         assert cancels_by_node["cancel_a_1459"]["cancelled_shares"] == 0
 
         plans_by_id = {p["plan_id"]: p for p in summary["plans"]}
         orders_by_node = {plans_by_id[o["plan_id"]]["main_node_id"]: o for o in summary["orders"]}
 
         ord_a_open = orders_by_node["buy_a_open"]
-        assert ord_a_open["filled_shares"] == 300
+        assert ord_a_open["filled_shares"] == 800
         assert ord_a_open["remaining_shares"] == 0
-        assert ord_a_open["termination"] == "remainder_cancelled"
-        assert ord_a_open["cancel_state"] == "confirmed"
+        assert ord_a_open["termination"] == "filled"
+        assert ord_a_open["cancel_state"] == "none"
 
         ord_b_open = orders_by_node["buy_b_open"]
         assert ord_b_open["filled_shares"] == 500
@@ -1709,8 +1711,8 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
         assert ord_b_sz["filled_shares"] == 500
         assert ord_b_sz["termination"] == "remainder_cancelled"
         sz_fill = next(f for f in summary["fills"] if f["order_id"] == ord_b_sz["order_id"])
-        assert datetime.fromisoformat(sz_fill["filled_at"]) == datetime(2024, 6, 3, 9, 25, tzinfo=BEIJING)
-        assert Decimal(sz_fill["price"]) == Decimal("9.95")
+        assert datetime.fromisoformat(sz_fill["filled_at"]) == datetime(2024, 6, 3, 9, 31, tzinfo=BEIJING)
+        assert Decimal(sz_fill["price"]) == Decimal("9.96")
 
         ord_a_low = orders_by_node["buy_a_low_0950"]
         assert ord_a_low["filled_shares"] == 0
@@ -1721,7 +1723,7 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
         assert ord_a_close["filled_shares"] == 300
         assert ord_a_close["remaining_shares"] == 0
         assert ord_a_close["termination"] == "remainder_cancelled"
-        assert ord_a_close["cancel_state"] == "confirmed"
+        assert ord_a_close["cancel_state"] == "none"
         close_fill = next(f for f in summary["fills"] if f["order_id"] == ord_a_close["order_id"])
         assert datetime.fromisoformat(close_fill["filled_at"]) == datetime(2024, 6, 3, 15, 0, tzinfo=BEIJING)
         assert Decimal(close_fill["price"]) == Decimal("10.35")

@@ -276,11 +276,16 @@ def next_intraday_checkpoint(
     *,
     has_active_orders: bool,
     extra_checkpoints: Sequence[time] = (),
+    ceiling: time | None = None,
 ) -> time | None:
     """
-    计算交易日内严格晚于 `current_time` 的下一个离散事件检查点；存在在途委托时按连续竞价整分钟边界推进，无在途委托、无挂起唤醒且无触发事件的空时段自动跳步。
+    合并整分钟撮合、竞价、定时与唤醒时刻。盘中上限本身是最后一个检查点，恰好到达时只处理一次。
     """
     candidates: list[time] = []
+    if ceiling is not None:
+        if current_time is not None and current_time >= ceiling:
+            return None
+        candidates.append(ceiling)
 
     if current_time is None:
         if scheduled_times:

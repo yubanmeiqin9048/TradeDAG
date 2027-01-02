@@ -5,13 +5,12 @@
 from __future__ import annotations
 
 import copy
-from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
-from itertools import pairwise
 from pathlib import Path
 from threading import Event, Lock
 from typing import Literal
@@ -20,15 +19,13 @@ from uuid import uuid4
 from tradedag_sdk.types import BEIJING, Clock, Problem, Rejected, Security, Side, Subject
 
 from tradedag.advice import AdviceRouter, AdviceService
-from tradedag.backtest._diagnostics import issue_node_count, skip_reason, top_skip_reasons
+from tradedag.backtest._retention import ReportRounds
 from tradedag.backtest._sql import (
     BacktestReportSortKey,
     BacktestStore,
     StoredBenchmark,
     StoredReportCore,
-    StoredRoundBundle,
     StoredRoundPayload,
-    detail_state_for_round,
 )
 from tradedag.backtest.analysis import attribution
 from tradedag.backtest.clock import CLOSE_AUCTION_TIME
@@ -50,9 +47,7 @@ from tradedag.backtest.models import (
     BacktestDecisionCategory,
     BacktestDeleteResult,
     BacktestDividendRecord,
-    BacktestEntryActivity,
     BacktestFillRecord,
-    BacktestHoldingSummary,
     BacktestManualEntryPreview,
     BacktestMatchingConfig,
     BacktestOrderRecord,
@@ -72,7 +67,6 @@ from tradedag.backtest.models import (
     LockedBacktestWorkflowSnapshot,
     ReplayCancelRecord,
     ReplayRoundSummary,
-    UnsettledHoldingWarning,
 )
 from tradedag.backtest.replay import CanvasReplayManager
 from tradedag.backtest.runner import (
@@ -101,7 +95,6 @@ from tradedag.platform.logging import logger
 from tradedag.sources.models import Sources
 from tradedag.trading.ledger.service import WorkbenchLedger
 from tradedag.trading.models import DEFAULT_SIMULATION_FEE, BookedFill, FeeRule, OrderTermination
-from tradedag.trading.planning.planner import POSITION_LIMIT_SKIP_REASONS
 from tradedag.trading.venues.sim_historical import HistoricalTickMatcher
 from tradedag.watchlist.service import WatchlistService
 from tradedag.workflow.environments.live import pin_providers
@@ -131,61 +124,6 @@ class _RunningTaskHandle:
     report_id: str
     cancel_event: Event
     future: Future[None] | None = None
-
-
-def _report_decisions(
-    rounds: Sequence[StoredRoundBundle],
-    daily: Mapping[str, Sequence[BacktestDailySnapshot]],
-) -> Iterator[BacktestDecision]:
-    today_limits: dict[tuple[str, date], BacktestDecision] = {}
-    for bundle in rounds:
-        source, payload = bundle.summary, bundle.payload
-        for result in payload.node_results:
-            for action in result.position_limit_actions:
-                if action.outcome != "applied":
-                    continue
-                decision = BacktestDecision(
-                    trading_date=source.trading_date,
-                    kind=action.duration,
-                    unit_id=action.unit_id,
-                    source=source,
-                    node_id=result.node_id,
-                    reason="仅下调" if action.operation == "lower_only" else "设为目标值",
-                    security=None,
-                    previous_limit=action.previous_effective_pct,
-                    applied_limit=action.applied_effective_pct,
-                )
-                if action.duration == "today":
-                    today_limits[action.unit_id, source.trading_date] = decision
-                yield decision
-        for skip, (unit_id, security) in zip(payload.skips, payload.skip_targets, strict=True):
-            reason = skip_reason(skip.reason)
-            yield BacktestDecision(
-                trading_date=source.trading_date,
-                kind="blocked" if reason in POSITION_LIMIT_SKIP_REASONS else "skip",
-                unit_id=unit_id,
-                source=source,
-                node_id=skip.node_id,
-                reason=reason,
-                security=security,
-                previous_limit=None,
-                applied_limit=None,
-            )
-
-    # 使用当日实际收盘基准，覆盖同日又调整了长期上限的情况。恢复发生在下一交易日盘前。
-    for uid, snapshots in daily.items():
-        for previous, current in pairwise(snapshots):
-            origin = today_limits.get((uid, previous.trading_date))
-            closing = previous.exposure
-            if origin and closing.position_limit != closing.base_position_limit:
-                yield replace(
-                    origin,
-                    trading_date=current.trading_date,
-                    kind="reset",
-                    reason="当日上限到期，盘前恢复基准",
-                    previous_limit=closing.position_limit,
-                    applied_limit=closing.base_position_limit,
-                )
 
 
 class BacktestService:
@@ -736,34 +674,36 @@ class BacktestService:
                     ):
                         self._notify_change()
 
-                artifact = BacktestRunner(
-                    prepared,
-                    market_cache=market_cache,
-                    sources_backend=sources_backend,
-                    formulas=self._formulas,
-                    calendar=self._calendar,
-                    matcher=matcher,
-                    retain_all_node_traces=locked_config.retain_all_node_traces,
-                    should_stop=_should_stop,
-                    on_day_completed=_on_day_completed,
-                    advice=pinned_advice,
-                ).run()
-                if self._shutdown_event.is_set():
-                    return
-                if handle.cancel_event.is_set():
-                    self._store.mark_cancelled(report_id, ended_at=self._clock.now())
-                    self._notify_change()
-                    return
+                def _check_stop() -> None:
+                    if _should_stop():
+                        raise BacktestStoppedError
 
-                self._persist_completed_artifact(
-                    report_id=report_id,
-                    artifact=artifact,
-                    locked_config=locked_config,
-                    market_cache=market_cache,
-                    started_at=started_at,
-                    ended_at=self._clock.now(),
-                    promotion_receipt_key=None,
-                )
+                with ReportRounds(prepared.workflows) as rounds:
+                    artifact = BacktestRunner(
+                        prepared,
+                        market_cache=market_cache,
+                        sources_backend=sources_backend,
+                        formulas=self._formulas,
+                        calendar=self._calendar,
+                        matcher=matcher,
+                        retain_all_node_traces=locked_config.retain_all_node_traces,
+                        on_round_completed=rounds.append,
+                        should_stop=_should_stop,
+                        on_day_completed=_on_day_completed,
+                        advice=pinned_advice,
+                    ).run()
+                    _check_stop()
+                    self._persist_completed_artifact(
+                        report_id=report_id,
+                        artifact=artifact,
+                        rounds=rounds,
+                        check_stop=_check_stop,
+                        locked_config=locked_config,
+                        market_cache=market_cache,
+                        started_at=started_at,
+                        ended_at=self._clock.now(),
+                        promotion_receipt_key=None,
+                    )
                 self._notify_change()
             finally:
                 release_pins()
@@ -773,6 +713,8 @@ class BacktestService:
         *,
         report_id: str,
         artifact: BacktestRunArtifact,
+        rounds: ReportRounds,
+        check_stop: Callable[[], None] | None = None,
         locked_config: LockedBacktestConfig,
         market_cache: HistoricalMarketCache | None,
         started_at: datetime,
@@ -783,93 +725,7 @@ class BacktestService:
         for us in artifact.unit_summaries:
             daily_by_scope[us.config.unit_id] = us.daily_snapshots
 
-        terminal_holdings_by_unit: dict[str, Sequence[BacktestHoldingSummary]] = {
-            uid: holdings for uid, holdings in artifact.terminal_holdings_by_unit.items()
-        }
-        unsettled_by_unit: dict[str, Sequence[UnsettledHoldingWarning]] = {
-            uid: warnings for uid, warnings in artifact.unsettled_holdings_by_unit.items()
-        }
-
-        order_records = artifact.order_records
-        fills = artifact.fills
-        cancels = artifact.cancels
-        dividends = artifact.dividends
-        daily_positions = artifact.daily_positions
-        booked_by_order = {
-            rec.order_id: tuple(artifact.booked_fills_by_order.get(rec.order_id, ())) for rec in order_records
-        }
-
-        wf_names = {w.workflow_id: w.workflow_name for w in locked_config.workflows}
-        by_entry: defaultdict[tuple[str, str], list[BacktestRoundSummary]] = defaultdict(list)
-        entry_skips: defaultdict[tuple[str, str], Counter[str]] = defaultdict(Counter)
-        round_bundles: list[StoredRoundBundle] = []
-        for trace in artifact.rounds:
-            s = trace.summary
-            detail_state = detail_state_for_round(
-                s.has_trade_action,
-                locked_config.retain_all_node_traces,
-                has_planning_skip=s.skip_count > 0,
-            )
-            round_summary = BacktestRoundSummary(
-                run_id=s.run_id,
-                sequence=s.sequence,
-                workflow_id=s.workflow_id,
-                workflow_name=wf_names.get(s.workflow_id, s.workflow_id),
-                revision_id=s.revision_id,
-                trading_date=s.trading_date,
-                virtual_time=s.virtual_time,
-                entry_id=s.entry_id,
-                entry_name=s.entry_name,
-                trigger_kind=s.trigger_kind,
-                status=s.status,
-                plan_count=s.plan_count,
-                submitted_order_count=s.submitted_order_count,
-                skip_count=s.skip_count,
-                cancel_request_count=s.cancel_request_count,
-                watchlist_change_count=s.watchlist_change_count,
-                has_trade_action=s.has_trade_action,
-                trace_detail_state=detail_state,
-                problem=s.problem,
-                issue_node_count=issue_node_count(trace.node_results),
-            )
-            by_entry[s.workflow_id, s.entry_id].append(round_summary)
-            entry_skips[s.workflow_id, s.entry_id].update(skip_reason(skip.reason) for skip in trace.trace_skips)
-            payload = StoredRoundPayload(
-                run=trace.run,
-                trigger_kind=s.trigger_kind,
-                snapshot_ids=tuple(snap.snapshot_id for snap in trace.formula_snapshots),
-                node_results=trace.node_results,
-                plans=trace.plans,
-                skips=trace.trace_skips,
-                skip_targets=tuple((intent.position.unit_id, intent.position.security) for intent, _ in trace.skips),
-                order_ids=trace.order_ids,
-                cancels=trace.cancels,
-                watchlist_diffs=trace.watchlist_diffs,
-            )
-            port_members = (
-                {k: (d.delivered, d.skipped) for k, d in trace.port_deliveries.items()}
-                if detail_state == "available"
-                else {}
-            )
-            round_bundles.append(StoredRoundBundle(summary=round_summary, payload=payload, port_members=port_members))
-
-        activity = tuple(
-            BacktestEntryActivity(
-                workflow_id=workflow_id,
-                workflow_name=rows[0].workflow_name,
-                entry_id=entry_id,
-                entry_name=rows[0].entry_name,
-                runs=len(rows),
-                timeouts=sum(row.status == "timed_out" for row in rows),
-                plans=sum(row.plan_count for row in rows),
-                skips=sum(row.skip_count for row in rows),
-                skip_reasons=top_skip_reasons(entry_skips[workflow_id, entry_id]),
-                skip_runs=sum(row.skip_count > 0 for row in rows),
-                submitted=sum(row.submitted_order_count for row in rows),
-                detail_runs=sum(row.trace_detail_state == "available" for row in rows),
-            )
-            for (workflow_id, entry_id), rows in by_entry.items()
-        )
+        rounds.add_limit_resets(daily_by_scope)
         valuation_at = artifact.prepared.virtual_ceiling or datetime.combine(
             artifact.prepared.trading_days[-1], CLOSE_AUCTION_TIME, BEIJING
         )
@@ -889,9 +745,9 @@ class BacktestService:
             complete_through=closed_session_cutoff(valuation_at),
             benchmark_nav_by_day=bench_nav,
             benchmark_available=bench_avail,
-            orders=order_records,
-            fills=fills,
-            dividends=dividends,
+            orders=artifact.order_records,
+            fills=artifact.fills,
+            dividends=artifact.dividends,
             fee_rules_by_unit=fee_rules_by_unit,
         )
 
@@ -899,7 +755,7 @@ class BacktestService:
             report_id,
             started_at=started_at,
             ended_at=ended_at,
-            assumptions=replace(artifact.assumptions, entry_activity=activity),
+            assumptions=replace(artifact.assumptions, entry_activity=rounds.entry_activity()),
             benchmark=StoredBenchmark(valuation_at, bench_nav, bench_avail, carried_days),
             ending_equity=portfolio_perf.ending_equity,
             ending_nav=portfolio_perf.ending_nav,
@@ -909,16 +765,16 @@ class BacktestService:
             sharpe_ratio=portfolio_perf.metrics.sharpe_ratio,
             excess_return=portfolio_perf.metrics.excess_return,
             daily_snapshots_by_scope=daily_by_scope,
-            daily_positions=daily_positions,
-            orders=order_records,
-            booked_fills_by_order=booked_by_order,
-            fills=fills,
-            cancels=cancels,
-            dividends=dividends,
-            rounds=round_bundles,
-            decisions=_report_decisions(round_bundles, daily_by_scope),
-            terminal_holdings_by_unit=terminal_holdings_by_unit,
-            unsettled_holdings_by_unit=unsettled_by_unit,
+            daily_positions=artifact.daily_positions,
+            orders=artifact.order_records,
+            booked_fills_by_order=artifact.booked_fills_by_order,
+            fills=artifact.fills,
+            cancels=artifact.cancels,
+            dividends=artifact.dividends,
+            rounds=rounds.rows,
+            check_stop=check_stop,
+            terminal_holdings_by_unit=artifact.terminal_holdings_by_unit,
+            unsettled_holdings_by_unit=artifact.unsettled_holdings_by_unit,
             promotion_receipt_key=promotion_receipt_key,
         )
         assert completed is not None
@@ -1008,15 +864,28 @@ class BacktestService:
                 locked_config=locked_config,
                 locked_workflows=wf_snapshots,
             )
-            completed = self._persist_completed_artifact(
-                report_id=report_id,
-                artifact=artifact,
-                locked_config=locked_config,
-                market_cache=self._market_cache,
-                started_at=session.summary.created_at,
-                ended_at=now,
-                promotion_receipt_key=receipt_key,
-            )
+            try:
+                with ReportRounds(prepared.workflows) as rounds:
+                    for trace in artifact.rounds:
+                        rounds.append(trace)
+                    completed = self._persist_completed_artifact(
+                        report_id=report_id,
+                        artifact=artifact,
+                        rounds=rounds,
+                        locked_config=locked_config,
+                        market_cache=self._market_cache,
+                        started_at=session.summary.created_at,
+                        ended_at=now,
+                        promotion_receipt_key=receipt_key,
+                    )
+            except Exception:
+                self._store.mark_failed(
+                    report_id,
+                    ended_at=self._clock.now(),
+                    problem=Problem("read_failed", "画布回放转存报告失败"),
+                )
+                self._notify_change()
+                raise
             self._notify_change()
             return completed
 
@@ -1055,16 +924,16 @@ class BacktestService:
         """
         协作取消正在排队或运行中的异步回测任务，立即标记 `cancelled` 并保留已完成交易日进度。
         """
+        with self._tasks_lock:
+            handle = self._running_tasks.get(report_id)
+            if handle is not None:
+                handle.cancel_event.set()
         summary = self._require_summary(report_id)
         if summary.status == "cancelled":
             return summary
         if summary.status in ("completed", "failed", "interrupted"):
             raise Rejected(Problem("blocked", f"回测任务已处于终态（{summary.status}），无法取消"))
 
-        with self._tasks_lock:
-            handle = self._running_tasks.get(report_id)
-            if handle is not None:
-                handle.cancel_event.set()
         if handle is not None and handle.future is not None:
             handle.future.cancel()
 

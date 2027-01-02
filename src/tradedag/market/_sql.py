@@ -415,6 +415,9 @@ class StoredCapitalChanges:
     value: CapitalChanges
     covered_through: date
 
+    def covers(self, day: date) -> bool:
+        return self.covered_through >= day
+
 
 class MarketHistoryCacheStore:
     def __init__(

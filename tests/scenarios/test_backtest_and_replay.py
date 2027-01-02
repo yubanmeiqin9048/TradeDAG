@@ -3467,5 +3467,7 @@ def test_backtest_source_suspends_across_virtual_time_with_entry_mutex_and_timeo
     assert d1_rounds[0].summary.problem is not None
     assert d1_rounds[0].summary.problem.code == "timeout"
     assert all(r.summary.trading_date != D2 for r in artifact_ceiling.rounds)
+    assert [day.trading_date for day in artifact_ceiling.days] == [D1]
+    assert d1_rounds[0].run.ended_at == datetime.combine(D1, time(9, 29), BEIJING)
     (coverage,) = artifact_ceiling.assumptions.source_coverage
     assert coverage.read_count == coverage.pending_count == 1

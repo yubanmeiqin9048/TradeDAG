@@ -101,7 +101,13 @@ def _time_fresh(observed_at: datetime, now: datetime) -> bool:
 
 
 def _require_market_status(
-    security: Security, quote: Quote, facts: SecurityFacts, now: datetime, *, historical_limits: bool = False
+    security: Security,
+    quote: Quote,
+    facts: SecurityFacts,
+    now: datetime,
+    *,
+    historical_limits: bool = False,
+    discrete_backtest: bool = False,
 ) -> None:
     if quote.security != security or facts.security != security:
         raise Rejected(Problem("missing_input", "行情或证券状态与目标证券不一致"))
@@ -124,7 +130,11 @@ def _require_market_status(
     if facts.suspended is True:
         raise Rejected(Problem("blocked", "证券处于停牌状态"))
     if facts.suspended is None:
-        raise Rejected(Problem("missing_input", "缺少证券停牌状态依据"))
+        if not discrete_backtest:
+            raise Rejected(Problem("missing_input", "缺少证券停牌状态依据"))
+        for problem in facts.problems:
+            if problem.field == "suspended" and problem.code == "read_failed":
+                raise Rejected(problem)
     if is_ordinary_stock(security) and facts.st is None and not historical_limits:
         raise Rejected(Problem("missing_input", "缺少证券风险警示（ST）状态依据"))
 
@@ -148,6 +158,7 @@ def price_at(
 ) -> PriceResolution:
     """
     定价前核验身份、时效、状态和当日适用边界；不以昨收冒充实际开盘；涨跌停边界只用行情层给出的值，本层不另行推算。
+    离散回测中停牌状态尚未知时允许按可见依据挂单，成交仍需撮合时点的实际价量。
     支持对手方与同侧盘口（1 至 5 档）及统一值规约（常量固定价、行情字段、内联表达式与公式输出），并统一处理偏移与价格单位。
     当 `allow_book_approximation` 为真且行情无五档盘口时，按触发时点有效最新价结合档位步长折算限价并钳制在已知涨跌停边界内。
     """
@@ -157,6 +168,7 @@ def price_at(
         facts,
         now,
         historical_limits=allow_optional_limits,
+        discrete_backtest=discrete_backtest,
     )
     pricing = rule.pricing
     tick = price_tick(security)

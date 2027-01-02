@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import copy
-from collections import Counter, defaultdict, deque
+from collections import Counter, defaultdict
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -30,6 +30,7 @@ from tradedag_sdk.types import (
 
 from tradedag.advice import AdviceResult, AdviceRouter, AdviceService, EphemeralAdviceProgress
 from tradedag.backtest._diagnostics import DataIssueCollector, skip_reason, top_skip_reasons
+from tradedag.backtest._events import BacktestEvents, EntryKey
 from tradedag.backtest.clock import (
     CLOSE_AUCTION_TIME,
     OPEN_AUCTION_TIME,
@@ -60,11 +61,11 @@ from tradedag.backtest.models import (
     BacktestMatchingConfig,
     BacktestOrderImpediments,
     BacktestOrderRecord,
+    BacktestTraceDetailState,
     BacktestUnitConfig,
     BacktestUnitOverride,
     BacktestUnitSummary,
     FineDegradationRecord,
-    ReplayCancelOutcome,
     ReplayCancelRecord,
     ReplayDayTimeline,
     ReplayRoundSummary,
@@ -81,7 +82,7 @@ from tradedag.formula.models import (
     FormulaUse,
 )
 from tradedag.kernel.calendar import XshgCalendar
-from tradedag.kernel.rules import fill_amount_in_yuan, initial_waiting_reason
+from tradedag.kernel.rules import cancel_rejection_reason, cancellable, fill_amount_in_yuan, initial_waiting_reason
 from tradedag.kernel.tx import ReadTx, UnitOfWork, WriteTx
 from tradedag.kernel.types import HistoricalApproximations, Page, SortOrder, deadline_after
 from tradedag.market.historical_cache import HistoricalMarketCache
@@ -103,10 +104,7 @@ from tradedag.trading.models import (
     OpenOrderSnapshot,
     Order,
     OrderActions,
-    OrderEventFacts,
-    OrderEventKind,
     OrderFillNotification,
-    OrderLifecycleNotification,
     OrderTerminalNotification,
     Plan,
     PlanningDecision,
@@ -123,7 +121,7 @@ from tradedag.trading.venues.sim_historical import (
     HistoricalTickMatcher,
     build_backtest_matcher,
 )
-from tradedag.watchlist.models import WatchlistDiff, WatchlistMember, WatchlistMeta, WatchlistWriteOrigin
+from tradedag.watchlist.models import WatchlistDiff, WatchlistMeta, WatchlistWriteOrigin
 from tradedag.watchlist.service import WatchlistService
 from tradedag.watchlist.state import WatchlistState
 from tradedag.workflow.engine import RoundOutcome, WorkflowEngine, build_initial_states, sync_ports
@@ -140,7 +138,6 @@ from tradedag.workflow.models import (
     Node,
     NodeResult,
     OpenOrdersNode,
-    OrderEventSchedule,
     OrderScope,
     PortResult,
     PositionLimitNode,
@@ -156,13 +153,9 @@ from tradedag.workflow.models import (
     TradeNode,
     TriggerNode,
     UnitTradeTrace,
-    WatchlistEventChange,
-    WatchlistEventFacts,
-    WatchlistEventSchedule,
     WatchlistNode,
 )
 from tradedag.workflow.nodes import PortDelivery, identity
-from tradedag.workflow.schedules import in_schedule_windows
 
 CENT = Decimal("0.01")
 DEFAULT_LIVE_UNIT_INITIAL_CAPITAL = Decimal("100000.00")
@@ -306,12 +299,14 @@ class RecordedRoundTrace:
     order_ids: tuple[str, ...]
     cancels: tuple[ReplayCancelRecord, ...]
     watchlist_diffs: tuple[WatchlistDiff, ...]
+    trace_detail_state: BacktestTraceDetailState = "available"
 
 
 @dataclass(frozen=True)
 class BacktestRunArtifact:
     """
     单次历史回测或画布回放完成后的统一不可变产出物，供画布回放会话查询及零重算转存正式报告共用。
+    运行器向 on_round_completed 逐轮交接记录时，回放专用的 days 与 rounds 为空。
     """
 
     prepared: PreparedBacktestConfig
@@ -418,11 +413,6 @@ def node_display_name(node: Node) -> str:
     if isinstance(node.config, TriggerNode) and node.config.name.strip():
         return node.config.name.strip()
     return node.node_id
-
-
-def _is_no_cancel_window(at: datetime) -> bool:
-    t = at.astimezone(BEIJING).time()
-    return time(9, 20) <= t < OPEN_AUCTION_TIME or time(14, 57) <= t < CLOSE_AUCTION_TIME
 
 
 def _order_status_label(order: Order) -> str:
@@ -885,7 +875,7 @@ class _ActiveBacktestRound:
     next_wakeup: datetime
     resolved_chain_id: str
     chain_path: tuple[str, ...]
-    event_id: str | None
+    event: EntryEvent | None
     used_snapshots: dict[str, FormulaSnapshot]
     engine: WorkflowEngine
     env: BacktestRoundEnv
@@ -899,7 +889,7 @@ class _ActiveBacktestRound:
 class BacktestRunner:
     """
     隔离历史回测运行器：组合纯内存 LedgerState、WatchlistState、WorkflowEngine、BacktestRoundEnv
-    与历史撮合器 sim_historical，按离散 1 分钟事件时钟推进并输出不可变 BacktestRunArtifact。
+    与历史撮合器 sim_historical，按交易日内撮合、唤醒及入口触发时刻推进并输出不可变 BacktestRunArtifact。
     """
 
     def __init__(
@@ -914,23 +904,32 @@ class BacktestRunner:
         max_chain_depth: int = _DEFAULT_MAX_CHAIN_DEPTH,
         pre_open_hook: Callable[[BacktestRunner, date], None] | None = None,
         retain_all_node_traces: bool = True,
+        on_round_completed: Callable[[RecordedRoundTrace], None] | None = None,
         should_stop: Callable[[], bool] | None = None,
         on_day_completed: Callable[[date, int, int, int, int, int], None] | None = None,
         advice: AdviceService | AdviceRouter | None = None,
     ) -> None:
+        if prepared.virtual_ceiling is not None:
+            ceiling = prepared.virtual_ceiling.astimezone(BEIJING)
+            days = tuple(d for d in prepared.trading_days if d <= ceiling.date())
+            if not days:
+                raise Rejected(Problem("invalid", "回测截止时刻早于首个交易日"))
+            prepared = replace(prepared, trading_days=days, virtual_ceiling=ceiling)
         self.prepared = prepared
         self._calendar = calendar if calendar is not None else XshgCalendar()
         self._matcher: HistoricalTickMatcher | None = (
             matcher if matcher is not None else build_backtest_matcher(prepared.matching)
         )
-        self._max_chain_depth = max_chain_depth
+        self._events = BacktestEvents(((wf.workflow_id, wf.graph) for wf in prepared.workflows), max_chain_depth)
         self._pre_open_hook = pre_open_hook
         self._retain_all_node_traces = retain_all_node_traces
+        self._on_round_completed = on_round_completed
         self._should_stop = should_stop
         self._on_day_completed = on_day_completed
 
+        self._opening_time = min((PRE_OPEN_SETTLEMENT_TIME, *prepared.schedule_plan.scheduled_times))
         first_day = prepared.trading_days[0]
-        initial_time = datetime.combine(first_day, PRE_OPEN_SETTLEMENT_TIME, BEIJING)
+        initial_time = datetime.combine(first_day, self._opening_time, BEIJING)
         self.clock = VirtualClock(initial_time)
         self.usage = ApproximationUsageTracker()
         pit_approx = prepared.approximations
@@ -991,7 +990,6 @@ class BacktestRunner:
         self._formulas_view = _LockedFormulasView(formulas, prepared.formula_snapshots)
         self._workflows_by_id: dict[str, LockedWorkflowSpec] = {w.workflow_id: w for w in prepared.workflows}
         self._condition_history: BacktestConditionHistory = {}
-        self._pending_cancel_after_auction: set[str] = set()
         self._order_impediments: dict[str, BacktestOrderImpediments] = {}
         self._booked_fills_by_order: dict[str, list[BookedFill]] = defaultdict(list)
         self._fills_by_id: dict[str, BacktestFillRecord] = {}
@@ -999,15 +997,12 @@ class BacktestRunner:
         self._cancels: list[ReplayCancelRecord] = []
         self._dividends: list[BacktestDividendRecord] = []
         self._valuation = BacktestValuationTracker()
+        self._round_count = 0
+        self._planning_skip_counts: Counter[str] = Counter()
         self._rounds: list[RecordedRoundTrace] = []
-        self._rounds_by_day: dict[date, list[ReplayRoundSummary]] = {d: [] for d in prepared.trading_days}
         self._unit_daily_snapshots: dict[str, list[BacktestDailySnapshot]] = {u.unit_id: [] for u in prepared.units}
         self._portfolio_daily_snapshots: list[BacktestDailySnapshot] = []
         self._daily_positions: list[BacktestDailyPosition] = []
-        self._pending_order_notifications: deque[tuple[OrderLifecycleNotification, tuple[str, ...]]] = deque()
-        self._pending_watchlist_diffs: deque[tuple[WatchlistDiff, WatchlistWriteOrigin]] = deque()
-        self._seen_entry_events: set[tuple[str, str, str]] = set()
-        self._loop_blocked_events: list[EntryEvent] = []
         self._day_orders_submitted: dict[tuple[date, str], int] = Counter()
         self._day_fills_count: dict[tuple[date, str], int] = Counter()
         self._day_turnover: defaultdict[tuple[date, str], Decimal] = defaultdict(lambda: Decimal(0))
@@ -1015,7 +1010,7 @@ class BacktestRunner:
         self._strict_rejections = 0
         self._fine_downgrades: dict[tuple[tuple[str, str], date], _FineDowngradeState] = {}
         self._minute_precision_trade_days: set[date] = set()
-        self._active_rounds: list[_ActiveBacktestRound] = []
+        self._active_rounds: dict[EntryKey, _ActiveBacktestRound] = {}
         self._data_issues = DataIssueCollector(
             prepared.workflow_steps,
             {(wf.workflow_id, n.node_id): node_display_name(n) for wf in prepared.workflows for n in wf.graph.nodes},
@@ -1039,10 +1034,10 @@ class BacktestRunner:
 
     def update_order_waiting_reason(self, order_id: str, reason: str) -> None:
         """
-        更新未终结且未处于顺延待撤状态的在途原单等待原因。
+        更新未终结的在途原单等待原因。
         """
         order = self._planning_store.orders.get(order_id)
-        if order is None or order.termination != "open" or order.cancel_state == "requested":
+        if order is None or order.termination != "open":
             return
         if order.waiting_reason == reason:
             return
@@ -1051,7 +1046,7 @@ class BacktestRunner:
 
     def record_order_impediment(self, order_id: str, reason: str, *, at: datetime, detail: str) -> None:
         """
-        每次实际撮合受阻均计次，顺延待撤或等待文案未变化时也保留证据。
+        每次实际撮合受阻均计次，等待文案未变化时也保留证据。
         """
         previous = self._order_impediments.get(order_id)
         event = BacktestMatchImpediment(at, reason, detail)
@@ -1109,33 +1104,20 @@ class BacktestRunner:
         cum_fee = order.calculated_fee + fee_delta
         rem_after = plan.shares - cum_shares
         is_done = rem_after == 0
-        has_pending_cancel = order_id in self._pending_cancel_after_auction or order.cancel_state == "requested"
-        next_cancel_state = "rejected" if (is_done and order.cancel_state == "requested") else order.cancel_state
-        if is_done:
-            next_waiting = None
-            next_actions = OrderActions(can_cancel=False)
-        elif has_pending_cancel:
-            next_waiting = order.waiting_reason
-            next_actions = OrderActions(can_cancel=False, cancel_blocked_reason="已登记竞价后顺延撤单")
-        else:
-            next_waiting = "部分成交，等待后续行情继续撮合"
-            next_actions = OrderActions(can_cancel=True)
+        next_waiting = None if is_done else "部分成交，等待后续行情继续撮合"
         updated_order = replace(
             order,
             termination="filled" if is_done else "open",
-            cancel_state=next_cancel_state,
             reconciliation="reconciled" if is_done else "tracking",
             filled_shares=cum_shares,
             filled_amount=cum_amount,
             calculated_fee=cum_fee,
             remaining_shares=rem_after,
             waiting_reason=next_waiting,
-            actions=next_actions,
+            actions=OrderActions(can_cancel=not is_done),
         )
         with self._uow.write() as tx:
             self._planning_store.save_order(tx, updated_order)
-        if is_done:
-            self._pending_cancel_after_auction.discard(order_id)
 
         booked = BookedFill(
             fill_id=fill_id,
@@ -1206,7 +1188,7 @@ class BacktestRunner:
             cumulative_filled_amount=cum_amount,
             event_time=filled_at,
         )
-        self._pending_order_notifications.append((fill_note, (f"order:{order_id}",)))
+        self._events.record_order(fill_note, price=execution_price)
         if is_done:
             term_note = OrderTerminalNotification(
                 order=updated_order,
@@ -1215,7 +1197,7 @@ class BacktestRunner:
                 node_ids=source_nodes,
                 event_time=filled_at,
             )
-            self._pending_order_notifications.append((term_note, (f"order:{order_id}",)))
+            self._events.record_order(term_note)
 
     def fail_order_missing_trades(self, order_id: str, reason: str, *, at: datetime) -> None:
         """
@@ -1227,10 +1209,8 @@ class BacktestRunner:
         if order.termination != "open":
             return
 
-        self._pending_cancel_after_auction.discard(order_id)
         self._strict_rejections += 1
         self.record_order_impediment(order_id, "拒单", at=at, detail=reason)
-        next_cancel_state = "rejected" if order.cancel_state == "requested" else order.cancel_state
         self.ledger.release_remainder(order_id)
         with self._uow.write() as tx:
             plan = replace(self._planning_store.plans[order.plan_id], reason=reason)
@@ -1239,7 +1219,6 @@ class BacktestRunner:
                 order,
                 acceptance="rejected",
                 termination="rejected",
-                cancel_state=next_cancel_state,
                 reconciliation="reconciled",
                 remaining_shares=0,
                 waiting_reason=reason,
@@ -1255,7 +1234,7 @@ class BacktestRunner:
             node_ids=plan.source_node_ids or (plan.main_node_id,),
             event_time=at,
         )
-        self._pending_order_notifications.append((note, (f"order:{order_id}",)))
+        self._events.record_order(note)
 
     def record_fine_downgrade(
         self,
@@ -1302,10 +1281,12 @@ class BacktestRunner:
         sched_times = self.prepared.schedule_plan.scheduled_times
         triggers_by_time = self.prepared.schedule_plan.triggers_by_time
         total_days = len(self.prepared.trading_days)
+        ceiling = self.prepared.virtual_ceiling
 
         for day_idx, trading_date in enumerate(self.prepared.trading_days, start=1):
             if self._should_stop is not None and self._should_stop():
                 raise BacktestStoppedError
+            day_end = ceiling.time() if ceiling is not None and trading_date == ceiling.date() else None
             self._on_day_pre_open(trading_date)
             current_t: time | None = None
             while True:
@@ -1314,25 +1295,25 @@ class BacktestRunner:
                 next_t = next_intraday_checkpoint(
                     current_t,
                     sched_times,
-                    has_active_orders=self.has_active_orders(),
+                    has_active_orders=self.has_active_orders() or self._events.has_pending_orders,
+                    ceiling=day_end,
                     extra_checkpoints=self._active_extra_checkpoints(trading_date),
                 )
                 if next_t is None:
                     break
                 virtual_now = datetime.combine(trading_date, next_t, BEIJING)
-                if self.prepared.virtual_ceiling is not None and virtual_now > self.prepared.virtual_ceiling:
-                    break
                 current_t = next_t
                 self._step_at(virtual_now, triggers_by_time.get(current_t, ()))
             if self._active_rounds:
                 self._force_timeout_active_rounds(self.clock.now())
+            self._events.finish_day()
             self._record_day_eod_snapshots(trading_date)
             if self._on_day_completed is not None:
                 self._on_day_completed(
                     trading_date,
                     day_idx,
                     total_days,
-                    len(self._rounds),
+                    self._round_count,
                     len(self._planning_store.orders),
                     len(self._fill_records),
                 )
@@ -1340,7 +1321,7 @@ class BacktestRunner:
         return self._build_artifact()
 
     def _on_day_pre_open(self, trading_date: date) -> None:
-        pre_open_at = datetime.combine(trading_date, PRE_OPEN_SETTLEMENT_TIME, BEIJING)
+        pre_open_at = datetime.combine(trading_date, self._opening_time, BEIJING)
         self.clock.set(pre_open_at)
         self.pit_market.set_as_of(pre_open_at)
         dividends = settle_pre_open_corporate_actions(self.ledger, self.pit_market, trading_date)
@@ -1351,12 +1332,9 @@ class BacktestRunner:
         self._condition_history = {k: v for k, v in self._condition_history.items() if k[4] == trading_date}
         self.ledger.freeze_day_start_positions(trading_date)
 
-    def _has_active_round(self, workflow_id: str, entry_id: str) -> bool:
-        return any(r.workflow_id == workflow_id and r.entry_id == entry_id for r in self._active_rounds)
-
     def _active_extra_checkpoints(self, trading_date: date) -> tuple[time, ...]:
         extras: list[time] = []
-        for active in self._active_rounds:
+        for active in self._active_rounds.values():
             wake_bj = min(active.next_wakeup, active.deadline).astimezone(BEIJING)
             if wake_bj.date() > trading_date or wake_bj.time() >= CLOSE_AUCTION_TIME:
                 extras.append(CLOSE_AUCTION_TIME)
@@ -1365,11 +1343,17 @@ class BacktestRunner:
         return tuple(extras)
 
     def _force_timeout_active_rounds(self, ended_at: datetime) -> None:
-        pending = list(self._active_rounds)
+        pending = list(self._active_rounds.values())
         self._active_rounds.clear()
         for active in pending:
             outcome = active.engine.force_timeout()
             self._finalize_round(active, outcome, ended_at=ended_at)
+
+    def is_matching_step_end(self, at: datetime) -> bool:
+        """
+        连续竞价每个整分钟结束一次撮合步进。盘中截止时，最后一个不完整分钟在截止时刻结算。
+        """
+        return at == self.prepared.virtual_ceiling or (at.second == 0 and at.microsecond == 0)
 
     def _step_at(
         self,
@@ -1382,12 +1366,13 @@ class BacktestRunner:
         self.pit_market.set_as_of(virtual_now)
 
         self._process_market_and_inflight_orders(virtual_now)
-
+        if self.is_matching_step_end(virtual_now):
+            self._events.finish_matching_step()
         self._drain_order_events(virtual_now)
 
         due_rounds = [
             active
-            for active in self._active_rounds
+            for active in self._active_rounds.values()
             if active.next_wakeup <= virtual_now or active.deadline <= virtual_now
         ]
         for active in due_rounds:
@@ -1397,14 +1382,19 @@ class BacktestRunner:
             if isinstance(step_res, datetime):
                 active.next_wakeup = step_res
             else:
-                self._active_rounds.remove(active)
+                key = active.workflow_id, active.entry_id
+                del self._active_rounds[key]
                 self._finalize_round(active, step_res, ended_at=virtual_now)
-                self._drain_order_events(virtual_now)
+                self._dispatch_waiting_events(key, virtual_now)
+            self._drain_order_events(virtual_now)
+
+        if virtual_now.time() == CLOSE_AUCTION_TIME:
+            self._force_timeout_active_rounds(virtual_now)
 
         for dispatch in scheduled_dispatches:
             if self._should_stop is not None and self._should_stop():
                 raise BacktestStoppedError
-            if self._has_active_round(dispatch.workflow_id, dispatch.entry_id):
+            if (dispatch.workflow_id, dispatch.entry_id) in self._active_rounds:
                 continue
             self._execute_trigger_round(
                 workflow_id=dispatch.workflow_id,
@@ -1416,30 +1406,28 @@ class BacktestRunner:
             )
             self._drain_order_events(virtual_now)
 
-        self._drain_watchlist_events(virtual_now)
+        for event in self._events.watchlists(virtual_now):
+            self._events.enqueue(event)
+            self._dispatch_waiting_events((event.workflow_id, event.entry_id), virtual_now)
+            self._drain_order_events(virtual_now)
 
     def _process_market_and_inflight_orders(self, virtual_now: datetime) -> None:
         t = virtual_now.time()
         if t == OPEN_AUCTION_TIME:
             if self._matcher is not None:
                 self._matcher.on_open_auction(self, virtual_now)
-            self._flush_deferred_auction_cancels(virtual_now)
         elif (time(9, 30) < t <= time(11, 30)) or (time(13, 0) < t <= time(14, 57)):
             if self._matcher is not None and self.active_orders_before(virtual_now):
+                start = len(self._fill_records)
                 self._matcher.on_continuous_tick(self, virtual_now)
+                if len(self._fill_records) > start + 1:
+                    self._fill_records[start:] = sorted(
+                        self._fill_records[start:], key=lambda fill: fill.filled_at or virtual_now
+                    )
         elif t == CLOSE_AUCTION_TIME:
             if self._matcher is not None:
                 self._matcher.on_close_auction(self, virtual_now)
-            self._flush_deferred_auction_cancels(virtual_now)
             self._terminate_eod_unfilled_orders(virtual_now)
-
-    def _flush_deferred_auction_cancels(self, virtual_now: datetime) -> None:
-        if not self._pending_cancel_after_auction:
-            return
-        for order in tuple(self._planning_store.open_orders.values()):
-            if order.order_id in self._pending_cancel_after_auction:
-                self._confirm_order_cancellation(order, virtual_now)
-        self._pending_cancel_after_auction.clear()
 
     def _terminate_eod_unfilled_orders(self, virtual_now: datetime) -> None:
         for order in tuple(self._planning_store.open_orders.values()):
@@ -1494,27 +1482,15 @@ class BacktestRunner:
         order_id: str,
         *,
         incoming_path: tuple[str, ...] = (),
-    ) -> tuple[Order, CancelActionOutcome, str | None, int]:
+    ) -> tuple[Order, Literal["confirmed", "rejected"], str | None, int]:
         order = self._planning_store.orders.get(order_id)
         if order is None:
             raise Rejected(Problem("not_found", "未找到目标在途原单"))
         if order.termination != "open":
             return order, "rejected", "原单已终结，无法撤单", 0
-        if order_id in self._pending_cancel_after_auction:
-            return order, "already_requested", "原单已在禁撤时段登记顺延撤单", 0
-
         at = self.clock.now()
-        if _is_no_cancel_window(at):
-            self._pending_cancel_after_auction.add(order_id)
-            deferred = replace(
-                order,
-                cancel_state="requested",
-                waiting_reason="集合竞价禁撤时段已登记撤单，待竞价结束后撤除剩余未成部分",
-                actions=OrderActions(can_cancel=False, cancel_blocked_reason="已登记竞价后顺延撤单"),
-            )
-            with self._uow.write() as tx:
-                self._planning_store.save_order(tx, deferred)
-            return deferred, "requested", "集合竞价禁撤时段，已顺延至竞价结束后撤单", 0
+        if not cancellable(at):
+            return order, "rejected", cancel_rejection_reason(at), 0
 
         rem_before = order.remaining_shares or 0
         cancelled = self._confirm_order_cancellation(order, at, incoming_path=incoming_path)
@@ -1528,7 +1504,6 @@ class BacktestRunner:
         incoming_path: tuple[str, ...] = (),
         cancel_state: Literal["none", "confirmed"] = "confirmed",
     ) -> Order:
-        self._pending_cancel_after_auction.discard(order.order_id)
         self.ledger.release_remainder(order.order_id)
         cancelled = replace(
             order,
@@ -1552,314 +1527,33 @@ class BacktestRunner:
             event_time=at,
         )
         path = (*incoming_path, f"order:{order.order_id}") if incoming_path else (f"order:{order.order_id}",)
-        self._pending_order_notifications.append((note, path))
+        if cancel_state == "confirmed":
+            self._events.record_cancel(note, path)
+        else:
+            self._events.record_order(note)
         return cancelled
 
-    def _iter_enabled_event_entries(
-        self, mode: Literal["order_event", "watchlist_event"]
-    ) -> list[tuple[int, str, Node, TriggerNode]]:
-        found: list[tuple[int, str, Node, TriggerNode]] = []
-        for wf_idx, spec in enumerate(self.prepared.workflows):
-            nodes = sorted(
-                (n for n in spec.graph.nodes if n.enabled and isinstance(n.config, TriggerNode)),
-                key=lambda n: n.node_id,
-            )
-            for node in nodes:
-                cfg = node.config
-                assert isinstance(cfg, TriggerNode)
-                if (
-                    mode == "order_event"
-                    and isinstance(cfg.schedule, OrderEventSchedule)
-                    or mode == "watchlist_event"
-                    and isinstance(cfg.schedule, WatchlistEventSchedule)
-                ):
-                    found.append((wf_idx, spec.workflow_id, node, cfg))
-        return found
-
     def _drain_order_events(self, virtual_now: datetime) -> None:
-        if not self._pending_order_notifications:
-            return
-        order_entries = self._iter_enabled_event_entries("order_event")
-        if not order_entries:
-            self._pending_order_notifications.clear()
-            return
+        for event in self._events.orders(virtual_now):
+            self._events.enqueue(event)
+            self._dispatch_waiting_events((event.workflow_id, event.entry_id), virtual_now)
 
-        def matches_scope(
-            target_wf_id: str,
-            schedule: OrderEventSchedule,
-            source_wf_id: str,
-            node_ids: tuple[str, ...],
-            unit_id: str,
-            side: Side,
-        ) -> bool:
-            if schedule.scope == "current_workflow":
-                if source_wf_id != target_wf_id:
-                    return False
-                if schedule.node_ids and not any(nid in schedule.node_ids for nid in node_ids):
-                    return False
-                if schedule.unit_ids and unit_id not in schedule.unit_ids:
-                    return False
-            elif unit_id not in schedule.unit_ids:
-                return False
-            return schedule.side is None or side == schedule.side
-
-        while self._pending_order_notifications:
-            note, incoming_path = self._pending_order_notifications.popleft()
-            plan = note.plan
-            uid = plan.position.unit_id
-            sec = plan.position.security
-            side = plan.side
-
-            if isinstance(note, OrderFillNotification):
-                fill_px = self._fills_by_id[note.fill.fill_id].price
-                avg_px = (
-                    note.cumulative_filled_amount / Decimal(note.cumulative_filled_shares)
-                    if note.cumulative_filled_shares > 0
-                    else None
-                )
-                candidates: list[tuple[OrderEventKind, str, str]] = [
-                    (
-                        "each_fill",
-                        f"order:each_fill:{note.order_id}:{note.fill.fill_id}",
-                        f"order:{note.order_id}:fill:{note.fill.fill_id}",
-                    )
-                ]
-                if note.is_first_fill:
-                    candidates.append(
-                        ("first_fill", f"order:first_fill:{note.order_id}", f"order:{note.order_id}:first_fill")
-                    )
-                for _wf_idx, target_wf_id, entry_node, entry_cfg in order_entries:
-                    sched = entry_cfg.schedule
-                    assert isinstance(sched, OrderEventSchedule)
-                    if not matches_scope(target_wf_id, sched, note.workflow_id, note.node_ids, uid, side):
-                        continue
-                    for kind, evt_id, chain_id in candidates:
-                        if sched.event_kind != kind:
-                            continue
-                        facts = OrderEventFacts(
-                            event_kind=kind,
-                            order_id=note.order_id,
-                            plan_id=plan.plan_id,
-                            source_workflow_id=note.workflow_id,
-                            source_node_id=plan.main_node_id,
-                            source_node_ids=note.node_ids,
-                            unit_id=uid,
-                            environment="simulated",
-                            side=side,
-                            security=sec,
-                            event_time=note.event_time,
-                            fill_id=note.fill.fill_id,
-                            fill_price=fill_px,
-                            fill_shares=note.fill.shares,
-                            fill_amount=note.fill.amount,
-                            cumulative_filled_shares=note.cumulative_filled_shares,
-                            cumulative_filled_amount=note.cumulative_filled_amount,
-                            average_fill_price=avg_px,
-                        )
-                        self._dispatch_event_entry_if_allowed(
-                            event_id=evt_id,
-                            event_type="order_event",
-                            target_wf_id=target_wf_id,
-                            entry_node=entry_node,
-                            chain_id=chain_id,
-                            incoming_path=incoming_path,
-                            virtual_now=virtual_now,
-                            securities=(sec,),
-                            order_event=facts,
-                            watchlist_event=None,
-                        )
-            elif isinstance(note, OrderTerminalNotification):
-                order = note.order
-                term = order.termination
-                if order.reconciliation != "reconciled" or term not in (
-                    "filled",
-                    "remainder_cancelled",
-                    "rejected",
-                    "not_sent",
-                ):
-                    continue
-                term_kinds: list[OrderEventKind] = ["any_terminal"]
-                if term == "filled":
-                    term_kinds.append("all_filled")
-                elif term == "remainder_cancelled":
-                    term_kinds.append("cancelled_remainder")
-                elif term in ("rejected", "not_sent"):
-                    term_kinds.append("rejected_or_unsent")
-                avg_px = order.filled_amount / Decimal(order.filled_shares) if order.filled_shares > 0 else None
-                for _wf_idx, target_wf_id, entry_node, entry_cfg in order_entries:
-                    sched = entry_cfg.schedule
-                    assert isinstance(sched, OrderEventSchedule)
-                    if sched.event_kind not in term_kinds:
-                        continue
-                    if not matches_scope(target_wf_id, sched, note.workflow_id, note.node_ids, uid, side):
-                        continue
-                    evt_id = f"order:{sched.event_kind}:{order.order_id}"
-                    chain_id = f"order:{order.order_id}:terminal:{sched.event_kind}"
-                    facts = OrderEventFacts(
-                        event_kind=sched.event_kind,
-                        order_id=order.order_id,
-                        plan_id=plan.plan_id,
-                        source_workflow_id=note.workflow_id,
-                        source_node_id=plan.main_node_id,
-                        source_node_ids=note.node_ids,
-                        unit_id=uid,
-                        environment="simulated",
-                        side=side,
-                        security=sec,
-                        event_time=note.event_time,
-                        termination=term,
-                        cumulative_filled_shares=order.filled_shares,
-                        cumulative_filled_amount=order.filled_amount,
-                        average_fill_price=avg_px,
-                    )
-                    self._dispatch_event_entry_if_allowed(
-                        event_id=evt_id,
-                        event_type="order_event",
-                        target_wf_id=target_wf_id,
-                        entry_node=entry_node,
-                        chain_id=chain_id,
-                        incoming_path=incoming_path,
-                        virtual_now=virtual_now,
-                        securities=(sec,),
-                        order_event=facts,
-                        watchlist_event=None,
-                    )
-
-    def _drain_watchlist_events(self, virtual_now: datetime) -> None:
-        if not self._pending_watchlist_diffs:
-            return
-        wl_entries = self._iter_enabled_event_entries("watchlist_event")
-        if not wl_entries:
-            self._pending_watchlist_diffs.clear()
-            return
-
-        while self._pending_watchlist_diffs:
-            diff, origin = self._pending_watchlist_diffs.popleft()
-            if not diff.joined and not diff.removed:
-                continue
-            op_id = identity()
-            chain_id = origin.chain_id or f"wl:{op_id}"
-            incoming_path = origin.chain_path or (f"watchlist:{diff.watchlist_id}",)
-            batches: list[tuple[WatchlistEventChange, tuple[WatchlistMember, ...]]] = []
-            if diff.joined:
-                batches.append(("joined", diff.joined))
-            if diff.removed:
-                batches.append(("removed", diff.removed))
-
-            for _wf_idx, target_wf_id, entry_node, entry_cfg in wl_entries:
-                sched = entry_cfg.schedule
-                assert isinstance(sched, WatchlistEventSchedule)
-                if sched.watchlist_id != diff.watchlist_id:
-                    continue
-                for change, members in batches:
-                    if sched.change != change:
-                        continue
-                    facts = WatchlistEventFacts(
-                        watchlist_id=diff.watchlist_id,
-                        watchlist_name=diff.watchlist_name,
-                        change=change,
-                        operation=diff.operation,
-                        event_time=diff.occurred_at,
-                        members=members,
-                        source_workflow_id=origin.workflow_id,
-                        source_entry_id=origin.entry_id,
-                        source_node_id=origin.node_id,
-                        source_run_id=origin.run_id,
-                    )
-                    self._dispatch_event_entry_if_allowed(
-                        event_id=f"wl:{diff.watchlist_id}:{change}:{op_id}",
-                        event_type="watchlist_event",
-                        target_wf_id=target_wf_id,
-                        entry_node=entry_node,
-                        chain_id=chain_id,
-                        incoming_path=incoming_path,
-                        virtual_now=virtual_now,
-                        securities=tuple(m.security for m in members),
-                        order_event=None,
-                        watchlist_event=facts,
-                    )
-                    self._drain_order_events(virtual_now)
-
-    def _dispatch_event_entry_if_allowed(
-        self,
-        *,
-        event_id: str,
-        event_type: Literal["order_event", "watchlist_event"],
-        target_wf_id: str,
-        entry_node: Node,
-        chain_id: str,
-        incoming_path: tuple[str, ...],
-        virtual_now: datetime,
-        securities: tuple[Security, ...],
-        order_event: OrderEventFacts | None,
-        watchlist_event: WatchlistEventFacts | None,
-    ) -> None:
-        dedup_key = (target_wf_id, entry_node.node_id, event_id)
-        if dedup_key in self._seen_entry_events:
-            return
-        self._seen_entry_events.add(dedup_key)
-
-        if isinstance(entry_node.config, TriggerNode):
-            sched = entry_node.config.schedule
-            if isinstance(sched, (WatchlistEventSchedule, OrderEventSchedule)) and not in_schedule_windows(
-                sched.windows, virtual_now
-            ):
+    def _dispatch_waiting_events(self, key: EntryKey, now: datetime) -> None:
+        while key not in self._active_rounds:
+            event = self._events.pop(key, now)
+            if event is None:
                 return
-
-        hop = f"{target_wf_id}:{entry_node.node_id}"
-        full_path = (*incoming_path, hop)
-        if hop in incoming_path:
-            self._loop_blocked_events.append(
-                EntryEvent(
-                    event_id=event_id,
-                    workflow_id=target_wf_id,
-                    entry_id=entry_node.node_id,
-                    event_type=event_type,
-                    status="loop_blocked",
-                    chain_id=chain_id,
-                    event_time=virtual_now,
-                    created_at=virtual_now,
-                    chain_path=full_path,
-                    updated_at=virtual_now,
-                    reason=f"派生链防循环阻断：禁止重复进入入口 {hop}（路径：{' -> '.join(full_path)}）",
-                    securities=securities,
-                    watchlist_event=watchlist_event,
-                    order_event=order_event,
-                )
+            if self._should_stop is not None and self._should_stop():
+                raise BacktestStoppedError
+            self._execute_trigger_round(
+                workflow_id=event.workflow_id,
+                entry_id=event.entry_id,
+                trigger_kind=event.event_type,
+                virtual_now=now,
+                chain_id=event.chain_id,
+                chain_path=event.chain_path,
+                event=event,
             )
-            return
-        if len(full_path) > self._max_chain_depth:
-            self._loop_blocked_events.append(
-                EntryEvent(
-                    event_id=event_id,
-                    workflow_id=target_wf_id,
-                    entry_id=entry_node.node_id,
-                    event_type=event_type,
-                    status="loop_blocked",
-                    chain_id=chain_id,
-                    event_time=virtual_now,
-                    created_at=virtual_now,
-                    chain_path=full_path,
-                    updated_at=virtual_now,
-                    reason=f"派生链深度达到上限 {self._max_chain_depth}（路径：{' -> '.join(full_path)}）",
-                    securities=securities,
-                    watchlist_event=watchlist_event,
-                    order_event=order_event,
-                )
-            )
-            return
-
-        self._execute_trigger_round(
-            workflow_id=target_wf_id,
-            entry_id=entry_node.node_id,
-            trigger_kind=event_type,
-            virtual_now=virtual_now,
-            chain_id=chain_id,
-            chain_path=full_path,
-            event_id=event_id,
-            order_event=order_event,
-            watchlist_event=watchlist_event,
-        )
 
     def _execute_trigger_round(
         self,
@@ -1870,9 +1564,7 @@ class BacktestRunner:
         virtual_now: datetime,
         chain_id: str | None,
         chain_path: tuple[str, ...],
-        event_id: str | None = None,
-        order_event: OrderEventFacts | None = None,
-        watchlist_event: WatchlistEventFacts | None = None,
+        event: EntryEvent | None = None,
     ) -> RecordedRoundTrace | None:
         wf_spec = self._workflows_by_id[workflow_id]
         entry_cfg, steps = self.prepared.entry_steps[(workflow_id, entry_id)]
@@ -1912,7 +1604,7 @@ class BacktestRunner:
                     chain_id=resolved_chain_id,
                     chain_path=chain_path,
                 )
-                self._pending_watchlist_diffs.append((diff, origin))
+                self._events.record_watchlist(diff, origin)
 
         def on_cancel_order(
             node_id: str,
@@ -1926,15 +1618,6 @@ class BacktestRunner:
                 order_snap.order_id,
                 incoming_path=chain_path,
             )
-            replay_outcome: ReplayCancelOutcome = (
-                "deferred_after_auction"
-                if outcome == "requested"
-                else "confirmed"
-                if outcome == "confirmed"
-                else "already_requested"
-                if outcome == "already_requested"
-                else "rejected"
-            )
             rec = ReplayCancelRecord(
                 cancel_id=f"btcancel-{identity()}",
                 run_id=run_id,
@@ -1945,7 +1628,7 @@ class BacktestRunner:
                 security=order_snap.security,
                 side=order_snap.side,
                 requested_at=now,
-                outcome=replay_outcome,
+                outcome=outcome,
                 cancelled_shares=cancelled_shares,
                 reason=reason,
             )
@@ -1968,9 +1651,11 @@ class BacktestRunner:
             )
             raw_plans = self._planner.plan(batch)
             saved_batch = self._planning_store.batches.get(batch_id, batch)
+            if not raw_plans:
+                self._planning_store.batches.pop(batch_id, None)
             intents_by_id = {i.intent_id: i for i in saved_batch.intents}
 
-            for dec in self._planning_store.decisions_by_batch.get(batch_id, ()):
+            for dec in self._planning_store.decisions_by_batch.pop(batch_id, ()):
                 if dec.reason == PLANNED_REASON:
                     continue
                 intent = intents_by_id.get(dec.intent_id)
@@ -2071,9 +1756,9 @@ class BacktestRunner:
             watchlist_state=self.watchlists,
             condition_history=self._condition_history,
             source_publications=self._source_publications,
-            event_id=event_id,
-            watchlist_event=watchlist_event,
-            order_event=order_event,
+            event_id=event.event_id if event else None,
+            watchlist_event=event.watchlist_event if event else None,
+            order_event=event.order_event if event else None,
             open_orders_provider=self._list_open_order_snapshots,
             fills_provider=self._fills_for_unit,
             on_cancel_order=on_cancel_order,
@@ -2098,7 +1783,7 @@ class BacktestRunner:
             next_wakeup=deadline,
             resolved_chain_id=resolved_chain_id,
             chain_path=chain_path,
-            event_id=event_id,
+            event=event,
             used_snapshots=used_snapshots,
             engine=engine,
             env=env,
@@ -2111,7 +1796,7 @@ class BacktestRunner:
         step_res = engine.step_until_wait()
         if isinstance(step_res, datetime):
             active.next_wakeup = step_res
-            self._active_rounds.append(active)
+            self._active_rounds[workflow_id, entry_id] = active
             return None
         return self._finalize_round(active, step_res, ended_at=virtual_now)
 
@@ -2179,8 +1864,8 @@ class BacktestRunner:
             ended_at=ended_at,
             status=run_status,
             scheduled_at=active.started_at if active.trigger_kind in ("daily", "interval", "manual") else None,
-            event_id=active.event_id,
-            event_time=active.started_at if active.event_id is not None else None,
+            event_id=active.event.event_id if active.event else None,
+            event_time=active.event.event_time if active.event else None,
             chain_id=active.resolved_chain_id,
             chain_path=active.chain_path,
         )
@@ -2188,7 +1873,7 @@ class BacktestRunner:
         round_diffs = tuple(active.env.watchlist_diffs)
         wl_change_count = sum(1 for d in round_diffs if d.joined or d.removed)
         has_trade_action = bool(active.round_plans or active.round_orders or active.round_cancels)
-        seq = len(self._rounds) + 1
+        seq = self._round_count + 1
         round_summary = ReplayRoundSummary(
             run_id=active.run_id,
             sequence=seq,
@@ -2230,10 +1915,14 @@ class BacktestRunner:
     def _record_round(self, trace: RecordedRoundTrace) -> RecordedRoundTrace:
         summary = trace.summary
         self._data_issues.collect(summary, trace.node_results, trace.port_deliveries)
+        self._planning_skip_counts.update(skip_reason(skip.reason) for skip in trace.trace_skips)
         if not (summary.has_trade_action or trace.trace_skips or self._retain_all_node_traces):
-            trace = replace(trace, port_deliveries={})
-        self._rounds.append(trace)
-        self._rounds_by_day.setdefault(summary.trading_date, []).append(summary)
+            trace = replace(trace, port_deliveries={}, trace_detail_state="summary_only")
+        if self._on_round_completed is None:
+            self._rounds.append(trace)
+        else:
+            self._on_round_completed(trace)
+        self._round_count += 1
         return trace
 
     def _record_day_eod_snapshots(self, trading_date: date) -> None:
@@ -2469,9 +2158,6 @@ class BacktestRunner:
             )
             if entry.order_ids
         )
-        planning_skip_counter = Counter(
-            skip_reason(skip.reason) for trace in self._rounds for skip in trace.trace_skips
-        )
         report_days = set(self.prepared.trading_days)
         assumptions = BacktestAssumptionsSummary(
             approximations=self.prepared.approximations,
@@ -2488,8 +2174,8 @@ class BacktestRunner:
             fine_degraded_order_count=sum(item.order_count for item in degradations),
             fine_degradations=degradations,
             unsettled_holdings=all_warnings,
-            planning_skip_count=planning_skip_counter.total(),
-            planning_skip_reasons=top_skip_reasons(planning_skip_counter),
+            planning_skip_count=self._planning_skip_counts.total(),
+            planning_skip_reasons=top_skip_reasons(self._planning_skip_counts),
             incomputable_node_count=self._data_issues.node_count,
             data_issue_reasons=self._data_issues.reasons(),
             data_issues=self._data_issues.snapshot(),
@@ -2572,29 +2258,13 @@ class BacktestRunner:
                 )
             )
 
-        port_by_day = {s.trading_date: s for s in self._portfolio_daily_snapshots}
-        total_init = sum((cfg.initial_capital for cfg in self.prepared.units), Decimal(0))
-        days = tuple(
-            ReplayDayTimeline(
-                trading_date=day,
-                ending_equity=port_by_day[day].total_equity if day in port_by_day else total_init,
-                ending_nav=port_by_day[day].nav if day in port_by_day else Decimal("1.000000"),
-                round_count=len(self._rounds_by_day.get(day, ())),
-                trade_action_round_count=sum(1 for r in self._rounds_by_day.get(day, ()) if r.has_trade_action),
-                order_count=port_by_day[day].order_count if day in port_by_day else 0,
-                fill_count=port_by_day[day].fill_count if day in port_by_day else 0,
-                rounds=tuple(self._rounds_by_day.get(day, ())),
-            )
-            for day in self.prepared.trading_days
-        )
-
         return BacktestRunArtifact(
             prepared=self.prepared,
             assumptions=assumptions,
             unit_summaries=tuple(unit_summaries),
             portfolio_daily_snapshots=tuple(self._portfolio_daily_snapshots),
             daily_positions=tuple(self._daily_positions),
-            days=days,
+            days=self._replay_days() if self._on_round_completed is None else (),
             rounds=tuple(self._rounds),
             orders=all_orders,
             order_records=self._build_order_records(),
@@ -2605,7 +2275,27 @@ class BacktestRunner:
             dividends=tuple(self._dividends),
             terminal_holdings_by_unit=holdings_by_unit,
             unsettled_holdings_by_unit=warnings_by_unit,
-            loop_blocked_events=tuple(self._loop_blocked_events),
+            loop_blocked_events=tuple(self._events.loop_blocked),
+        )
+
+    def _replay_days(self) -> tuple[ReplayDayTimeline, ...]:
+        rounds_by_day: defaultdict[date, list[ReplayRoundSummary]] = defaultdict(list)
+        for trace in self._rounds:
+            rounds_by_day[trace.summary.trading_date].append(trace.summary)
+        port_by_day = {s.trading_date: s for s in self._portfolio_daily_snapshots}
+        total_init = sum((cfg.initial_capital for cfg in self.prepared.units), Decimal(0))
+        return tuple(
+            ReplayDayTimeline(
+                trading_date=day,
+                ending_equity=port_by_day[day].total_equity if day in port_by_day else total_init,
+                ending_nav=port_by_day[day].nav if day in port_by_day else Decimal("1.000000"),
+                round_count=len(rounds_by_day[day]),
+                trade_action_round_count=sum(1 for r in rounds_by_day[day] if r.has_trade_action),
+                order_count=port_by_day[day].order_count if day in port_by_day else 0,
+                fill_count=port_by_day[day].fill_count if day in port_by_day else 0,
+                rounds=tuple(rounds_by_day[day]),
+            )
+            for day in self.prepared.trading_days
         )
 
 

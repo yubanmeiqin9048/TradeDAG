@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -29,7 +29,6 @@ from tradedag.backtest.models import (
     BacktestRoundSummary,
     BacktestTaskProgress,
     BacktestTaskStatus,
-    BacktestTraceDetailState,
     LockedBacktestConfig,
     LockedBacktestWorkflowSnapshot,
     ReplayCancelRecord,
@@ -284,11 +283,117 @@ class StoredRoundPayload:
     watchlist_diffs: Annotated[tuple[WatchlistDiff, ...], Field(description="本轮股票池结构化变更")] = ()
 
 
-@dataclass(frozen=True)
-class StoredRoundBundle:
-    summary: BacktestRoundSummary
-    payload: StoredRoundPayload
-    port_members: Mapping[tuple[str, str], tuple[tuple[Member, ...], tuple[Member, ...]]]
+class StagedRounds:
+    def __init__(self) -> None:
+        self.count = 0
+        self.trade_action_count = 0
+        self._db = sqlite3.connect("")
+        try:
+            self._db.executescript(
+                """
+                BEGIN;
+                CREATE TABLE rounds (
+                    sequence INTEGER PRIMARY KEY, run_id, workflow_id, entry_id, trading_date,
+                    has_trade_action, trace_detail_state, summary_json, detail_payload_json
+                );
+                CREATE TABLE decisions (
+                    seq INTEGER PRIMARY KEY, source_sequence, trading_date, unit_id, kind, reason,
+                    node_id, security_json, previous_limit, applied_limit
+                );
+                CREATE INDEX today_limits ON decisions (unit_id, trading_date) WHERE kind = 'today';
+                CREATE TABLE members (run_id, node_id, port_id, delivered_json, skipped_json);
+                """
+            )
+        except BaseException:
+            self._db.close()
+            raise
+
+    def close(self) -> None:
+        self._db.close()
+
+    def add_round(
+        self,
+        summary: BacktestRoundSummary,
+        payload: StoredRoundPayload,
+        members: Iterable[tuple[str, str, tuple[Member, ...], tuple[Member, ...]]],
+    ) -> None:
+        self._db.execute(
+            "INSERT INTO rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                summary.sequence,
+                summary.run_id,
+                summary.workflow_id,
+                summary.entry_id,
+                summary.trading_date.isoformat(),
+                summary.has_trade_action,
+                summary.trace_detail_state,
+                canonical_json(summary),
+                canonical_json(payload),
+            ),
+        )
+        self._db.executemany(
+            "INSERT INTO members VALUES (?, ?, ?, ?, ?)",
+            (
+                (summary.run_id, node_id, port_id, canonical_json(delivered), canonical_json(skipped))
+                for node_id, port_id, delivered, skipped in members
+                if delivered or skipped
+            ),
+        )
+        self.count += 1
+        self.trade_action_count += summary.has_trade_action
+
+    def add_decision(self, item: BacktestDecision) -> None:
+        self._db.execute(
+            "INSERT INTO decisions VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                item.source.sequence,
+                item.trading_date.isoformat(),
+                item.unit_id,
+                item.kind,
+                item.reason,
+                item.node_id,
+                canonical_json(item.security) if item.security else None,
+                str(item.previous_limit) if item.previous_limit is not None else None,
+                str(item.applied_limit) if item.applied_limit is not None else None,
+            ),
+        )
+
+    def add_limit_reset(self, unit_id: str, previous: BacktestDailySnapshot, trading_date: date) -> None:
+        self._db.execute(
+            """
+            INSERT INTO decisions
+            SELECT NULL, source_sequence, ?, unit_id, 'reset', '当日上限到期，盘前恢复基准', node_id, NULL, ?, ?
+            FROM decisions WHERE kind = 'today' AND unit_id = ? AND trading_date = ?
+            ORDER BY seq DESC LIMIT 1
+            """,
+            (
+                trading_date.isoformat(),
+                str(previous.exposure.position_limit),
+                str(previous.exposure.base_position_limit),
+                unit_id,
+                previous.trading_date.isoformat(),
+            ),
+        )
+
+    def publish(self, conn: sqlite3.Connection, report_id: str, check_stop: Callable[[], None] | None) -> None:
+        def records(query: str) -> Iterator[tuple[object, ...]]:
+            for row in self._db.execute(query, (report_id,)):
+                if check_stop is not None:
+                    check_stop()
+                yield row
+
+        conn.executemany(
+            "INSERT INTO backtest_rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            records("SELECT ?, * FROM rounds"),
+        )
+        conn.executemany(
+            "INSERT INTO backtest_decisions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            records("SELECT ?, * FROM decisions"),
+        )
+        conn.executemany(
+            "INSERT INTO backtest_round_port_members VALUES (?, ?, ?, ?, ?, ?)",
+            records("SELECT ?, * FROM members"),
+        )
 
 
 @dataclass(frozen=True)
@@ -656,10 +761,10 @@ class BacktestStore:
         fills: Sequence[BacktestFillRecord],
         cancels: Sequence[ReplayCancelRecord],
         dividends: Sequence[BacktestDividendRecord],
-        rounds: Sequence[StoredRoundBundle],
         terminal_holdings_by_unit: Mapping[str, Sequence[BacktestHoldingSummary]],
         unsettled_holdings_by_unit: Mapping[str, Sequence[UnsettledHoldingWarning]],
-        decisions: Iterable[BacktestDecision] = (),
+        rounds: StagedRounds | None = None,
+        check_stop: Callable[[], None] | None = None,
         promotion_receipt_key: str | None = None,
         allow_overwrite_cancelled: bool = False,
     ) -> BacktestReportSummary | None:
@@ -669,13 +774,14 @@ class BacktestStore:
             if daily_snapshots_by_scope.get("portfolio")
             else None
         )
-        trade_action_runs = sum(1 for r in rounds if r.summary.has_trade_action)
         allowed_statuses = ("queued", "running", "cancelled") if allow_overwrite_cancelled else ("queued", "running")
 
         with self._lock:
             conn = self._require_conn()
             conn.execute("BEGIN IMMEDIATE")
             try:
+                if check_stop is not None:
+                    check_stop()
                 placeholders = ",".join("?" for _ in allowed_statuses)
                 cur = conn.execute(
                     f"""
@@ -710,8 +816,8 @@ class BacktestStore:
                         last_day,
                         total_days,
                         total_days,
-                        len(rounds),
-                        trade_action_runs,
+                        rounds.count if rounds else 0,
+                        rounds.trade_action_count if rounds else 0,
                         len(orders),
                         len(fills),
                         str(ending_equity),
@@ -818,60 +924,7 @@ class BacktestStore:
                     )
 
                 if rounds:
-                    conn.executemany(
-                        "INSERT INTO backtest_rounds VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (
-                            (
-                                report_id,
-                                bundle.summary.sequence,
-                                bundle.summary.run_id,
-                                bundle.summary.workflow_id,
-                                bundle.summary.entry_id,
-                                bundle.summary.trading_date.isoformat(),
-                                1 if bundle.summary.has_trade_action else 0,
-                                bundle.summary.trace_detail_state,
-                                canonical_json(bundle.summary),
-                                canonical_json(bundle.payload),
-                            )
-                            for bundle in rounds
-                        ),
-                    )
-                    conn.executemany(
-                        "INSERT INTO backtest_decisions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (
-                            (
-                                report_id,
-                                seq,
-                                item.source.sequence,
-                                item.trading_date.isoformat(),
-                                item.unit_id,
-                                item.kind,
-                                item.reason,
-                                item.node_id,
-                                canonical_json(item.security) if item.security else None,
-                                str(item.previous_limit) if item.previous_limit is not None else None,
-                                str(item.applied_limit) if item.applied_limit is not None else None,
-                            )
-                            for seq, item in enumerate(decisions, start=1)
-                        ),
-                    )
-                    conn.executemany(
-                        "INSERT INTO backtest_round_port_members VALUES (?, ?, ?, ?, ?, ?)",
-                        (
-                            (
-                                report_id,
-                                bundle.summary.run_id,
-                                node_id,
-                                port_id,
-                                canonical_json(delivered),
-                                canonical_json(skipped),
-                            )
-                            for bundle in rounds
-                            if bundle.summary.trace_detail_state == "available"
-                            for (node_id, port_id), (delivered, skipped) in bundle.port_members.items()
-                            if delivered or skipped
-                        ),
-                    )
+                    rounds.publish(conn, report_id, check_stop)
 
                 if promotion_receipt_key is not None:
                     conn.execute(
@@ -879,6 +932,8 @@ class BacktestStore:
                         (promotion_receipt_key, report_id, ended_at.isoformat()),
                     )
 
+                if check_stop is not None:
+                    check_stop()
                 conn.execute("COMMIT")
             except BaseException:
                 if conn.in_transaction:
@@ -1733,12 +1788,3 @@ class BacktestStore:
                 )
                 for nid, pid, d_json, s_json in rows
             }
-
-
-def detail_state_for_round(
-    has_trade_action: bool,
-    retain_all_node_traces: bool,
-    *,
-    has_planning_skip: bool = False,
-) -> BacktestTraceDetailState:
-    return "available" if (has_trade_action or has_planning_skip or retain_all_node_traces) else "summary_only"

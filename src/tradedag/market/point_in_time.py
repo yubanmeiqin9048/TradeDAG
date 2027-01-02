@@ -53,6 +53,7 @@ from tradedag.sources.models import (
 )
 
 from ._price_limits import GroupedAction, apply_ex_reference, group_corporate_actions, resolve_price_limits
+from ._sql import StoredCapitalChanges
 from .cache import LruCache
 from .historical_cache import HistoricalMarketCache, _merge_security_facts
 from .models import (
@@ -78,7 +79,7 @@ _PERIOD_MINUTES: dict[str, int] = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "60m"
 _NON_PIT_REJECT_MESSAGE = "该外部策略仅提供当前目录快照，未开启非时点选股目录近似"
 _ISOLATED_INTRADAY_CODES = ("missing_input", "history_short", "unsupported", "read_failed")
 _AUCTION_QUOTE_FIELDS = frozenset({"auction_amount", "auction_unmatched_amount", "auction_unmatched_ratio"})
-_OPENING_BAR_FIELDS = frozenset({"open", "volume_shares", "amount"})
+_DAY_BAR_FIELDS = frozenset({"open", "high", "low", "last", "volume_shares", "amount"})
 _PREV_CLOSE_QUOTE_FIELDS = frozenset({"previous_close", "change_rate"})
 _OHLCV_QUOTE_FIELDS = frozenset({"last", "open", "high", "low", "volume_shares", "amount", "change_rate"})
 _ALL_QUOTE_FIELDS = (
@@ -98,6 +99,21 @@ class _CachedOptional[T]:
 class _CachedStaticFacts:
     facts: SecurityFacts
     covered_fields: frozenset[str]
+
+
+@dataclass(frozen=True)
+class _OpeningEvidence:
+    price: Decimal | None = None
+    matched_shares: int | None = None
+    unmatched_shares: int | None = None
+    amount: Decimal | None = None
+    unmatched_amount: Decimal | None = None
+    unmatched_ratio: Decimal | None = None
+    problem: Problem | None = None
+
+    @property
+    def has_match(self) -> bool:
+        return self.price is not None and bool(self.matched_shares)
 
 
 @dataclass(frozen=True)
@@ -169,13 +185,6 @@ class _DateIntervalCache[T]:
             return True, None
         return True, self.items_by_date[latest_date]
 
-    def latest_known_before(self, before_day: date) -> T | None:
-        end_date = before_day - timedelta(days=1)
-        hi = bisect_right(self.sorted_dates, end_date)
-        if hi == 0:
-            return None
-        return self.items_by_date[self.sorted_dates[hi - 1]]
-
     def merge(
         self,
         start_date: date,
@@ -220,14 +229,10 @@ class _PreparedMatchingDayFrame:
     security: Security
     trading_date: date
     series_kind: HistoricalMinuteKind
-    suspended: bool
     upper_limit: Decimal | None
     lower_limit: Decimal | None
     bars_by_end: dict[datetime, HistoricalMinuteBar]
-    close_bar: HistoricalMinuteBar | None
-    first_raw_open: Decimal | None
-    first_raw_volume: int | None
-    intraday_open_price: Decimal | None
+    first_trade_end: datetime | None
 
 
 class PointInTimeSourceBackend(Protocol):
@@ -292,27 +297,37 @@ def _share_capital_from_actions(
     return circulating, total, has_subsequent
 
 
-def _opening_auction_fields(
-    auction: HistoricalOpeningAuction | None,
-) -> tuple[Decimal | None, int | None, int | None, Decimal | None]:
+def _opening_evidence(auction: HistoricalOpeningAuction | Problem | None) -> _OpeningEvidence:
     if auction is None:
-        return None, None, None, None
-    shares = auction.matched_shares if (auction.matched_shares is not None and auction.matched_shares >= 0) else None
+        return _OpeningEvidence()
+    if isinstance(auction, Problem):
+        if auction.code not in _ISOLATED_INTRADAY_CODES:
+            raise Rejected(auction)
+        return _OpeningEvidence(problem=auction)
+    shares = auction.matched_shares if auction.matched_shares is not None and auction.matched_shares >= 0 else None
     price = _valid_positive(auction.price) if shares != 0 else None
-    unmatched_shares = auction.unmatched_shares
-    unmatched_amount = (
-        auction.unmatched_amount
-        if auction.unmatched_amount is not None and auction.unmatched_amount.is_finite()
-        else None
-    )
-    return price, shares, unmatched_shares, unmatched_amount
+    amount = Decimal(0) if shares == 0 else None
+    if price is not None and shares is not None:
+        amount = (price * shares).quantize(_CENT, rounding=ROUND_HALF_UP)
+    unmatched = auction.unmatched_shares
+    unmatched_amount = unmatched_ratio = None
+    if not is_index_security(auction.security):
+        if auction.unmatched_amount is not None and auction.unmatched_amount.is_finite():
+            unmatched_amount = auction.unmatched_amount
+        elif unmatched == 0:
+            unmatched_amount = Decimal(0)
+        elif unmatched is not None and price is not None:
+            unmatched_amount = (price * unmatched).quantize(_CENT, rounding=ROUND_HALF_UP)
+        if unmatched is not None and shares:
+            unmatched_ratio = Decimal(unmatched) / shares
+    return _OpeningEvidence(price, shares, unmatched, amount, unmatched_amount, unmatched_ratio)
 
 
-def _has_open_auction_match(auction: HistoricalOpeningAuction | None) -> bool:
-    raw_price, matched_shares, _, _ = _opening_auction_fields(auction)
-    if matched_shares == 0:
-        return False
-    return (matched_shares is not None and matched_shares > 0) or raw_price is not None
+def _minute_open_anchor(intraday: HistoricalIntraday) -> Decimal | None:
+    # 分时附带的开盘价可能来自更晚的首笔交易，首分钟无成交时不能把它带回首分钟包络。
+    if not intraday.bars or _valid_positive(intraday.bars[0].volume_shares) is None:
+        return None
+    return _valid_positive(intraday.open_price)
 
 
 def _normalize_minute_bars(
@@ -499,11 +514,9 @@ class PointInTimeMarketData:
         self._read_timeout_seconds = read_timeout_seconds
         self._intraday_cache: LruCache[tuple[Security, date], HistoricalIntraday] = LruCache(2048)
         self._minute_series_cache: LruCache[tuple[Security, date], _PreparedMinuteSeries] = LruCache(2048)
-        self._opening_auction_cache: LruCache[tuple[Security, date], _CachedOptional[HistoricalOpeningAuction]] = (
-            LruCache(4096)
-        )
+        self._opening_auction_cache: LruCache[tuple[Security, date], _OpeningEvidence] = LruCache(4096)
         self._money_flow_cache: LruCache[Security, _DateIntervalCache[HistoricalDailyMoneyFlow]] = LruCache(2048)
-        self._capital_cache: LruCache[Security, CapitalChanges] = LruCache(2048)
+        self._capital_cache: LruCache[Security, StoredCapitalChanges] = LruCache(2048)
         self._grouped_actions_cache: LruCache[
             tuple[Security, date], tuple[CapitalChanges, tuple[GroupedAction, ...]]
         ] = LruCache()
@@ -666,43 +679,25 @@ class PointInTimeMarketData:
 
     def _get_opening_auctions_batch(
         self, securities: tuple[Security, ...], day: date, real_dl: datetime
-    ) -> dict[Security, HistoricalOpeningAuction | None]:
-        result: dict[Security, HistoricalOpeningAuction | None] = {}
+    ) -> dict[Security, _OpeningEvidence]:
+        result: dict[Security, _OpeningEvidence] = {}
         missing: list[Security] = []
-        seen: set[Security] = set()
-        for sec in securities:
-            ident = _identity(sec)
-            if ident in seen:
-                continue
-            seen.add(ident)
+        for ident in dict.fromkeys(_identity(sec) for sec in securities):
             found = self._opening_auction_cache.get((ident, day))
-            if found is not None:
-                result[ident] = found.value
-            else:
+            if found is None:
                 missing.append(ident)
+            else:
+                result[ident] = found
         if not missing:
             return result
         fetched = self._cache.opening_auctions_many(tuple(missing), day, real_dl)
         closed = day <= self._closed_cutoff()
         for ident in missing:
-            entry = fetched.get(ident)
-            if isinstance(entry, HistoricalOpeningAuction):
-                if closed:
-                    self._opening_auction_cache.put((ident, day), _CachedOptional(entry))
-                result[ident] = entry
-            elif isinstance(entry, Problem):
-                if entry.code not in _ISOLATED_INTRADAY_CODES:
-                    raise Rejected(entry)
-                result[ident] = None
-            else:
-                if closed:
-                    self._opening_auction_cache.put((ident, day), _CachedOptional(None))
-                result[ident] = None
+            evidence = _opening_evidence(fetched.get(ident))
+            if closed and evidence.problem is None:
+                self._opening_auction_cache.put((ident, day), evidence)
+            result[ident] = evidence
         return result
-
-    def _get_opening_auction(self, security: Security, day: date, real_dl: datetime) -> HistoricalOpeningAuction | None:
-        ident = _identity(security)
-        return self._get_opening_auctions_batch((ident,), day, real_dl).get(ident)
 
     def _get_money_flows_range_batch(
         self,
@@ -779,6 +774,10 @@ class PointInTimeMarketData:
         by_sec = self._get_money_flows_range_batch(securities, day, day, real_dl)
         return {ident: flows.get(day) for ident, flows in by_sec.items()}
 
+    def _cached_capital_changes(self, ident: Security, day: date) -> CapitalChanges | None:
+        snapshot = self._capital_cache.get(ident)
+        return snapshot.value if snapshot is not None and snapshot.covers(day) else None
+
     def _get_capital_changes(
         self,
         security: Security,
@@ -787,71 +786,72 @@ class PointInTimeMarketData:
         *,
         preloaded_problem: Problem | None = None,
     ) -> CapitalChanges:
-        ident = _identity(security)
-        cached = self._capital_cache.get(ident)
-        if cached is not None:
-            return cached
         if preloaded_problem is not None:
             raise Rejected(preloaded_problem)
-        fetched = self._cache.capital_changes(ident, real_dl, through_date=day)
-        self._capital_cache.put(ident, fetched)
-        return fetched
+        ident = _identity(security)
+        cached = self._cached_capital_changes(ident, day)
+        if cached is not None:
+            return cached
+        changes, problems = self._get_capital_changes_batch((ident,), day, real_dl)
+        if ident in problems:
+            raise Rejected(problems[ident])
+        return changes[ident]
 
     def _get_capital_changes_batch(
         self, securities: tuple[Security, ...], day: date, real_dl: datetime
-    ) -> dict[Security, Problem]:
-        missing: list[Security] = []
-        seen: set[Security] = set()
-        for sec in securities:
-            ident = _identity(sec)
-            if ident not in seen and self._capital_cache.get(ident) is None:
-                seen.add(ident)
-                missing.append(ident)
+    ) -> tuple[dict[Security, CapitalChanges], dict[Security, Problem]]:
+        changes: dict[Security, CapitalChanges] = {}
         problems: dict[Security, Problem] = {}
+        missing: list[Security] = []
+        for ident in dict.fromkeys(_identity(sec) for sec in securities):
+            cached = self._cached_capital_changes(ident, day)
+            if cached is not None:
+                changes[ident] = cached
+            else:
+                missing.append(ident)
         if not missing:
-            return problems
-        fetched = self._cache.capital_changes_many(tuple(missing), real_dl, through_date=day)
+            return changes, problems
+        fetched = self._cache.capital_snapshots_many(tuple(missing), real_dl, through_date=day)
         for ident in missing:
             entry = fetched.get(ident)
-            if isinstance(entry, CapitalChanges):
+            if isinstance(entry, StoredCapitalChanges):
                 self._capital_cache.put(ident, entry)
+                changes[ident] = entry.value
             elif isinstance(entry, Problem):
                 problems[ident] = entry
             else:
                 problems[ident] = Problem("missing_input", "除权除息未返回该证券数据。", subject=ident)
-        return problems
+        return changes, problems
 
     def capital_changes(self, security: Security, deadline: datetime) -> CapitalChanges:
         """
-        读取指定证券截至当前虚拟交易日 `as_of.date()` 的除权除息与股本变动记录。
+        读取指定证券截至当前虚拟交易日已生效的除权除息与股本变动记录。
         """
-        _validate_market_security(security)
-        real_dl = self.real_deadline(deadline)
-        return self._get_capital_changes(security, self.as_of.date(), real_dl)
+        entry = self.capital_changes_many((security,), deadline)[_identity(security)]
+        if isinstance(entry, Problem):
+            raise Rejected(entry)
+        return entry
 
     def capital_changes_many(
         self, securities: tuple[Security, ...], deadline: datetime
     ) -> dict[Security, CapitalChanges | Problem]:
         """
-        批量读取多只证券截至当前虚拟交易日 `as_of.date()` 的除权除息与股本变动记录。
+        批量读取截至当前虚拟交易日已生效的除权除息与股本变动记录，保留成员级失败。
         """
         unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
         for security in unique:
             _validate_market_security(security)
         if not unique:
             return {}
-        real_dl = self.real_deadline(deadline)
         day = self.as_of.date()
-        problems = self._get_capital_changes_batch(unique, day, real_dl)
+        changes, problems = self._get_capital_changes_batch(unique, day, self.real_deadline(deadline))
         result: dict[Security, CapitalChanges | Problem] = {}
         for ident in unique:
-            cached = self._capital_cache.get(ident)
-            if cached is not None:
-                result[ident] = cached
-            elif ident in problems:
+            if ident in problems:
                 result[ident] = problems[ident]
-            else:
-                result[ident] = Problem("missing_input", "除权除息未返回该证券数据。", subject=ident)
+                continue
+            entry = changes[ident]
+            result[ident] = replace(entry, actions=tuple(action for action in entry.actions if action.ex_date <= day))
         return result
 
     def _merge_daily_entry_into_memory(
@@ -979,47 +979,6 @@ class PointInTimeMarketData:
             return ()
         real_dl = self.real_deadline(deadline)
         return self._get_daily_range(security, start_date, clamped_end, real_dl)
-
-    def _seed_cached_daily_bars(
-        self, securities: tuple[Security, ...], start_date: date, end_date: date
-    ) -> dict[Security, tuple[HistoricalDailyBar, ...]]:
-        out: dict[Security, tuple[HistoricalDailyBar, ...]] = {}
-        missing: list[Security] = []
-        seen: set[Security] = set()
-        for sec in securities:
-            ident = _identity(sec)
-            if ident in seen:
-                continue
-            seen.add(ident)
-            interval = self._daily_cache.get(ident)
-            if interval is not None and interval.covers(start_date, end_date):
-                out[ident] = interval.slice_range(start_date, end_date)
-            else:
-                missing.append(ident)
-        if not missing:
-            return out
-        closed_cutoff = self._closed_cutoff()
-        if end_date > closed_cutoff:
-            return out
-        stored = self._cache.cached_daily_bars_for(tuple(missing), start_date, end_date)
-        for ident, entry in stored.items():
-            interval = self._merge_daily_entry_into_memory(
-                ident,
-                entry.start_date,
-                entry.end_date,
-                entry.bars,
-                delisted=entry.delisted,
-                exhausted_start=entry.exhausted_start,
-                closed_cutoff=closed_cutoff,
-            )
-            out[ident] = interval.slice_range(start_date, end_date)
-        return out
-
-    def _cached_daily_bar_in_memory(self, ident: Security, day: date) -> HistoricalDailyBar | None:
-        interval = self._daily_cache.get(ident)
-        if interval is None:
-            return None
-        return interval.items_by_date.get(day)
 
     def _latest_daily_close_before(
         self, security: Security, before_day: date, real_dl: datetime
@@ -1271,19 +1230,6 @@ class PointInTimeMarketData:
         intraday_prev = _valid_positive(intraday.previous_close)
         if not self._needs_prior_daily_for_prev_close(intraday_prev, actions, day):
             assert intraday_prev is not None
-            interval = self._daily_cache.get(ident)
-            if interval is not None and actions:
-                known_prior = interval.latest_known_before(day)
-                if (
-                    known_prior is not None
-                    and _valid_positive(known_prior.close) is not None
-                    and any(known_prior.trading_date < action.ex_date <= day for action in actions)
-                ):
-                    ref = known_prior.close
-                    for action in actions:
-                        if known_prior.trading_date < action.ex_date <= day:
-                            ref = apply_ex_reference(ref, action, tick)
-                    return ref.quantize(tick, rounding=ROUND_HALF_UP)
             return intraday_prev.quantize(tick, rounding=ROUND_HALF_UP)
 
         prior_bar = self._latest_daily_close_before(ident, day, real_dl)
@@ -1407,54 +1353,6 @@ class PointInTimeMarketData:
             security, day, intraday, real_dl, preloaded_capital_problem=capital_problem
         )
 
-    def _resolve_auction_quote_values(
-        self,
-        security: Security,
-        auction: HistoricalOpeningAuction | None,
-        daily_bar_today: HistoricalDailyBar | None,
-        intraday: HistoricalIntraday | None,
-    ) -> tuple[Decimal | None, int | None, Decimal | None, Decimal | None, Decimal | None]:
-        raw_price, matched_shares, unmatched_shares, raw_unmatched_amount = _opening_auction_fields(auction)
-        has_match = _has_open_auction_match(auction)
-        official_open: Decimal | None = None
-        if has_match:
-            if daily_bar_today is not None:
-                official_open = _valid_positive(daily_bar_today.open)
-            if official_open is None:
-                official_open = raw_price
-            if official_open is None and intraday is not None:
-                official_open = _valid_positive(intraday.open_price)
-
-        auction_amount = (
-            (official_open * Decimal(matched_shares)).quantize(_CENT, rounding=ROUND_HALF_UP)
-            if official_open is not None and matched_shares is not None and matched_shares > 0
-            else None
-        )
-        if is_index_security(security):
-            auction_unmatched_amount: Decimal | None = None
-        elif raw_unmatched_amount is not None:
-            auction_unmatched_amount = raw_unmatched_amount
-        elif unmatched_shares == 0:
-            auction_unmatched_amount = Decimal(0)
-        elif unmatched_shares is not None:
-            unmatched_px = raw_price if raw_price is not None else official_open
-            auction_unmatched_amount = (
-                (unmatched_px * Decimal(unmatched_shares)).quantize(_CENT, rounding=ROUND_HALF_UP)
-                if unmatched_px is not None
-                else None
-            )
-        else:
-            auction_unmatched_amount = None
-        auction_unmatched_ratio = (
-            Decimal(unmatched_shares) / Decimal(matched_shares)
-            if unmatched_shares is not None
-            and matched_shares is not None
-            and matched_shares > 0
-            and not is_index_security(security)
-            else None
-        )
-        return official_open, matched_shares, auction_amount, auction_unmatched_amount, auction_unmatched_ratio
-
     def _synthesize_quote(
         self,
         security: Security,
@@ -1463,16 +1361,23 @@ class PointInTimeMarketData:
         *,
         requested_fields: frozenset[str],
         intraday: HistoricalIntraday | None,
-        auction: HistoricalOpeningAuction | None = None,
+        auction: _OpeningEvidence,
         money_flow: HistoricalDailyMoneyFlow | None = None,
         daily_bar_today: HistoricalDailyBar | None = None,
         use_eod_daily: bool = False,
         preloaded_capital_problem: Problem | None = None,
+        previous_close_problem: Problem | None = None,
     ) -> Quote:
         ident = _identity(security)
         day = at.date()
         t_time = at.time()
         need_prev = bool(requested_fields & _PREV_CLOSE_QUOTE_FIELDS)
+        problems: tuple[Problem, ...] = ()
+        if auction.problem is not None:
+            affected = _AUCTION_QUOTE_FIELDS
+            if not use_eod_daily and (intraday is None or not intraday.bars or intraday.bars[0].end > at):
+                affected = affected | _OHLCV_QUOTE_FIELDS
+            problems = tuple(replace(auction.problem, field=name) for name in sorted(requested_fields & affected))
 
         if t_time < _FIRST_MINUTE_END:
             previous_close: Decimal | None = None
@@ -1481,16 +1386,20 @@ class PointInTimeMarketData:
                 previous_close = self._previous_close_from_daily(
                     ident, day, real_dl, preloaded_capital_problem=preloaded_capital_problem
                 )
-                if previous_close is None:
+                if previous_close is None and previous_close_problem is not None:
+                    problems += tuple(
+                        replace(previous_close_problem, field=name)
+                        for name in sorted(requested_fields & _PREV_CLOSE_QUOTE_FIELDS)
+                    )
+                elif previous_close is None:
                     if intraday is None:
                         intraday = self._get_intraday(ident, day, real_dl)
                     previous_close = self._effective_previous_close(
                         ident, day, intraday, real_dl, preloaded_capital_problem=preloaded_capital_problem
                     )
                     source = intraday.stamp.source or source
-            open_px, shares, amount, unmatched_amount, unmatched_ratio = self._resolve_auction_quote_values(
-                security, auction, daily_bar_today, intraday
-            )
+            open_px = auction.price
+            shares = auction.matched_shares
             change_rate = (
                 open_px / previous_close - Decimal(1)
                 if open_px is not None and previous_close is not None and previous_close > 0
@@ -1507,13 +1416,13 @@ class PointInTimeMarketData:
                 asks=(),
                 book_stamp=None,
                 high=open_px,
-                volume_shares=Decimal(shares) if open_px is not None and shares is not None else None,
-                amount=amount,
+                volume_shares=Decimal(shares) if shares is not None else None,
+                amount=auction.amount,
                 low=open_px,
-                problems=(),
-                auction_amount=amount,
-                auction_unmatched_amount=unmatched_amount,
-                auction_unmatched_ratio=unmatched_ratio,
+                problems=problems,
+                auction_amount=auction.amount,
+                auction_unmatched_amount=auction.unmatched_amount,
+                auction_unmatched_ratio=auction.unmatched_ratio,
             )
 
         main_net_inflow: Decimal | None = None
@@ -1535,13 +1444,6 @@ class PointInTimeMarketData:
                 if need_prev
                 else None
             )
-            (
-                _official_open,
-                _matched_shares,
-                auction_amount,
-                auction_unmatched_amount,
-                auction_unmatched_ratio,
-            ) = self._resolve_auction_quote_values(security, auction, daily_bar_today, None)
             open_px = _valid_positive(daily_bar_today.open)
             high_px = _valid_positive(daily_bar_today.high)
             low_px = _valid_positive(daily_bar_today.low)
@@ -1563,29 +1465,24 @@ class PointInTimeMarketData:
                 volume_shares=daily_bar_today.volume_shares,
                 amount=daily_bar_today.amount,
                 low=low_px,
-                problems=(),
-                auction_amount=auction_amount,
+                problems=problems,
+                auction_amount=auction.amount,
                 main_net_inflow=main_net_inflow,
                 flow_stamp=flow_stamp,
                 iopv=None,
-                auction_unmatched_amount=auction_unmatched_amount,
-                auction_unmatched_ratio=auction_unmatched_ratio,
+                auction_unmatched_amount=auction.unmatched_amount,
+                auction_unmatched_ratio=auction.unmatched_ratio,
             )
 
         assert intraday is not None
         stamp = self._virtual_stamp(at, source=intraday.stamp.source or self._source_id())
-        (
-            auction_price,
-            auction_shares,
-            auction_amount,
-            auction_unmatched_amount,
-            auction_unmatched_ratio,
-        ) = self._resolve_auction_quote_values(security, auction, daily_bar_today, intraday)
-
-        open_anchor = auction_price or _valid_positive(intraday.open_price)
-        if open_anchor is None and daily_bar_today is not None:
-            open_anchor = _valid_positive(daily_bar_today.open)
-        need_prev_for_tick = intraday.series_kind == "tick_series" and open_anchor is None
+        open_anchor = auction.price or _minute_open_anchor(intraday)
+        need_prev_for_tick = (
+            intraday.series_kind == "tick_series"
+            and open_anchor is None
+            and bool(intraday.bars)
+            and intraday.bars[0].end <= at
+        )
         previous_close = (
             self._effective_previous_close(
                 ident, day, intraday, real_dl, preloaded_capital_problem=preloaded_capital_problem
@@ -1607,26 +1504,16 @@ class PointInTimeMarketData:
 
         if completed_idx >= 0:
             pref = series.prefixes[completed_idx]
-            open_px = auction_price if auction_price is not None else series.bars[0].open
+            open_px = auction.price or series.bars[0].open
             high_px: Decimal | None = max(pref.high, open_px) if open_px is not None else pref.high
             low_px: Decimal | None = min(pref.low, open_px) if open_px is not None else pref.low
             last_px: Decimal | None = pref.close
             volume_shares = pref.volume_shares
             amount = pref.amount
-        elif auction_price is not None:
-            open_px = auction_price
-            high_px = auction_price
-            low_px = auction_price
-            last_px = auction_price
-            volume_shares = Decimal(auction_shares) if auction_shares is not None else None
-            amount = auction_amount
         else:
-            open_px = None
-            high_px = None
-            low_px = None
-            last_px = None
-            volume_shares = None
-            amount = None
+            open_px = high_px = low_px = last_px = auction.price
+            volume_shares = Decimal(auction.matched_shares) if auction.matched_shares is not None else None
+            amount = auction.amount
 
         change_rate = (
             last_px / previous_close - Decimal(1)
@@ -1648,13 +1535,13 @@ class PointInTimeMarketData:
             volume_shares=volume_shares,
             amount=amount,
             low=low_px,
-            problems=(),
-            auction_amount=auction_amount,
+            problems=problems,
+            auction_amount=auction.amount,
             main_net_inflow=main_net_inflow,
             flow_stamp=flow_stamp,
             iopv=None,
-            auction_unmatched_amount=auction_unmatched_amount,
-            auction_unmatched_ratio=auction_unmatched_ratio,
+            auction_unmatched_amount=auction.unmatched_amount,
+            auction_unmatched_ratio=auction.unmatched_ratio,
         )
 
     def quote(self, security: Security, deadline: datetime) -> Quote:
@@ -1720,27 +1607,15 @@ class PointInTimeMarketData:
 
         active_idents = tuple(ident for ident in idents if ident not in intraday_problems)
 
-        auction_map = (
-            self._get_opening_auctions_batch(active_idents, day, real_dl) if (need_auction and active_idents) else {}
-        )
-        need_auction_price = need_auction and (
-            need_ohlcv or bool(requested & {"auction_amount", "auction_unmatched_amount"})
-        )
-        if need_auction_price and closed_day and active_idents:
-            need_open_daily = tuple(
+        auction_idents = active_idents if need_auction else ()
+        if need_minutes and need_ohlcv and not need_auction:
+            need_open = bool(requested & {"open", "high", "low"})
+            auction_idents = tuple(
                 ident
-                for ident in active_idents
-                if ident not in daily_today_by_ident and _has_open_auction_match(auction_map.get(ident))
+                for ident, data in intraday_by_ident.items()
+                if need_open or not data.bars or data.bars[0].end > at
             )
-            if need_open_daily:
-                open_daily_map, open_daily_probs = self._get_daily_range_batch(need_open_daily, day, day, real_dl)
-                for prob in open_daily_probs.values():
-                    if prob.code not in _ISOLATED_INTRADAY_CODES:
-                        raise Rejected(prob)
-                for ident, bars in open_daily_map.items():
-                    if bars and _valid_positive(bars[0].open) is not None:
-                        daily_today_by_ident[ident] = bars[0]
-
+        auction_map = self._get_opening_auctions_batch(auction_idents, day, real_dl)
         money_flow_map = (
             self._get_money_flows_batch(active_idents, day, real_dl) if (need_flow and active_idents) else {}
         )
@@ -1756,27 +1631,18 @@ class PointInTimeMarketData:
                     intraday = intraday_by_ident.get(ident)
                     if intraday is None or intraday.series_kind != "tick_series":
                         continue
-                    if _valid_positive(intraday.open_price) is not None:
+                    if not intraday.bars or intraday.bars[0].end > at or _minute_open_anchor(intraday) is not None:
                         continue
-                    if _has_open_auction_match(auction_map.get(ident)):
-                        continue
-                    if ident in daily_today_by_ident and _valid_positive(daily_today_by_ident[ident].open) is not None:
+                    if ident in auction_map and auction_map[ident].price is not None:
                         continue
                     need_cap_idents.append(ident)
 
-        capital_problems = (
-            self._get_capital_changes_batch(tuple(need_cap_idents), day, real_dl) if need_cap_idents else {}
-        )
+        capital, capital_problems = self._get_capital_changes_batch(tuple(need_cap_idents), day, real_dl)
         for prob in capital_problems.values():
             if prob.code not in _ISOLATED_INTRADAY_CODES:
                 raise Rejected(prob)
 
         fallback_idents: list[Security] = []
-        if in_auction_only and need_auction_price:
-            for ident, auction in auction_map.items():
-                price, shares, _, _ = _opening_auction_fields(auction)
-                if shares and price is None and ident not in daily_today_by_ident:
-                    fallback_idents.append(ident)
 
         if need_cap_idents and day - timedelta(days=1) >= _MIN_HISTORY_DATE:
             need_prior_daily: list[Security] = []
@@ -1789,7 +1655,7 @@ class PointInTimeMarketData:
                 intraday = intraday_by_ident.get(ident)
                 if intraday is None:
                     continue
-                cap = self._capital_cache.get(ident)
+                cap = capital.get(ident)
                 grouped = self._grouped_actions_through(cap, day) if cap is not None else ()
                 if self._needs_prior_daily_for_prev_close(intraday.previous_close, grouped, day):
                     need_prior_daily.append(ident)
@@ -1819,7 +1685,7 @@ class PointInTimeMarketData:
         for security in unique:
             ident = _identity(security)
             preload_problem = intraday_problems.get(ident)
-            if preload_problem is not None:
+            if need_minutes and preload_problem is not None:
                 result[security] = replace(preload_problem, subject=preload_problem.subject or security)
                 continue
             try:
@@ -1829,11 +1695,12 @@ class PointInTimeMarketData:
                     real_dl,
                     requested_fields=requested,
                     intraday=intraday_by_ident.get(ident),
-                    auction=auction_map.get(ident),
+                    auction=auction_map.get(ident, _OpeningEvidence()),
                     money_flow=money_flow_map.get(ident),
                     daily_bar_today=daily_today_by_ident.get(ident),
                     use_eod_daily=ident in eod_daily_satisfied,
                     preloaded_capital_problem=capital_problems.get(ident),
+                    previous_close_problem=preload_problem,
                 )
             except Rejected as exc:
                 if exc.problem.code in _ISOLATED_INTRADAY_CODES:
@@ -1842,105 +1709,35 @@ class PointInTimeMarketData:
                     raise
         return result
 
-    def _synthesize_daily_bar_from_intraday(
-        self,
-        security: Security,
-        at: datetime,
-        real_dl: datetime,
-        *,
-        complete: bool,
-        opening_quote: Quote | Problem | None = None,
-        preloaded_intraday_problems: dict[date, dict[Security, Problem]] | None = None,
-        preloaded_capital_problem: Problem | None = None,
-    ) -> tuple[Bar | None, bool]:
+    def _synthesize_daily_bar(
+        self, security: Security, at: datetime, real_dl: datetime, quote: Quote | Problem | None
+    ) -> Bar | None:
         day = at.date()
         if self._calendar.trading_day(day) != "open":
-            return None, False
-        ident = _identity(security)
-        if preloaded_intraday_problems is not None:
-            prob = preloaded_intraday_problems.get(day, {}).get(ident)
-            if prob is not None:
-                if prob.code == "missing_input":
-                    return None, False
-                raise Rejected(prob)
-        t_time = at.time()
-        if _OPEN_AUCTION_TIME <= t_time < _FIRST_MINUTE_END:
-            if opening_quote is None:
-                opening_quote = self._quotes_at((ident,), at, real_dl, _OPENING_BAR_FIELDS)[ident]
-            if isinstance(opening_quote, Problem):
-                if opening_quote.code == "missing_input":
-                    return None, False
-                raise Rejected(opening_quote)
-            auction_price = opening_quote.open
-            auction_volume = opening_quote.volume_shares
-            auction_amount = opening_quote.amount
-        else:
-            try:
-                intraday = self._get_intraday(ident, day, real_dl)
-            except Rejected as exc:
-                if exc.problem.code == "missing_input":
-                    return None, False
-                raise
-            cached_auction = self._opening_auction_cache.get((ident, day))
-            auction = cached_auction.value if cached_auction is not None else None
-            daily_today = self._cached_daily_bar_in_memory(ident, day)
-            auction_price, shares, auction_amount, _, _ = self._resolve_auction_quote_values(
-                ident, auction, daily_today, intraday
-            )
-            auction_volume = Decimal(shares) if shares is not None else None
-            open_anchor = auction_price or _valid_positive(intraday.open_price)
-            if open_anchor is None and daily_today is not None:
-                open_anchor = _valid_positive(daily_today.open)
-            previous_close = (
-                self._effective_previous_close(
-                    ident, day, intraday, real_dl, preloaded_capital_problem=preloaded_capital_problem
-                )
-                if intraday.series_kind == "tick_series" and open_anchor is None
-                else None
-            )
-            series = self._get_minute_series(
-                ident,
-                day,
-                intraday,
-                open_anchor=open_anchor,
-                previous_close=previous_close,
-            )
-            completed_idx = bisect_right(series.ends_bj, at) - 1 if t_time >= _MORNING_OPEN and series.ends_bj else -1
-            if completed_idx >= 0:
-                pref = series.prefixes[completed_idx]
-                open_px = open_anchor if open_anchor is not None else series.bars[0].open
-                high_px = max(pref.high, open_px) if open_px is not None else pref.high
-                low_px = min(pref.low, open_px) if open_px is not None else pref.low
-                return (
-                    Bar(
-                        start=datetime.combine(day, _MORNING_OPEN, BEIJING),
-                        end=datetime.combine(day, _AFTERNOON_CLOSE, BEIJING),
-                        complete=complete,
-                        open=open_px,
-                        high=high_px,
-                        low=low_px,
-                        close=pref.close,
-                        volume_shares=pref.volume_shares,
-                        amount=pref.amount,
-                    ),
-                    series.series_kind == "tick_series",
-                )
-        if auction_price is not None:
-            return (
-                Bar(
-                    start=datetime.combine(day, _MORNING_OPEN, BEIJING),
-                    end=datetime.combine(day, _AFTERNOON_CLOSE, BEIJING),
-                    complete=complete,
-                    open=auction_price,
-                    high=auction_price,
-                    low=auction_price,
-                    close=auction_price,
-                    volume_shares=auction_volume,
-                    amount=auction_amount,
-                ),
-                False,
-            )
-        return None, False
+            return None
+        if quote is None:
+            ident = _identity(security)
+            quote = self._quotes_at((ident,), at, real_dl, _DAY_BAR_FIELDS)[ident]
+        if isinstance(quote, Problem):
+            if quote.code == "missing_input":
+                return None
+            raise Rejected(quote)
+        for problem in quote.problems:
+            if problem.code == "read_failed" and problem.field in _DAY_BAR_FIELDS:
+                raise Rejected(problem)
+        if quote.open is None or quote.last is None:
+            return None
+        return Bar(
+            start=datetime.combine(day, _MORNING_OPEN, BEIJING),
+            end=datetime.combine(day, _AFTERNOON_CLOSE, BEIJING),
+            complete=at.time() >= _AFTERNOON_CLOSE,
+            open=quote.open,
+            high=quote.high,
+            low=quote.low,
+            close=quote.last,
+            volume_shares=quote.volume_shares,
+            amount=quote.amount,
+        )
 
     def _collect_daily_bars(
         self,
@@ -1949,25 +1746,14 @@ class PointInTimeMarketData:
         at: datetime,
         real_dl: datetime,
         *,
-        opening_quote: Quote | Problem | None = None,
-        preloaded_intraday_problems: dict[date, dict[Security, Problem]] | None = None,
+        day_quote: Quote | Problem | None = None,
         preloaded_daily_problems: dict[tuple[date, date], dict[Security, Problem]] | None = None,
-        preloaded_capital_problem: Problem | None = None,
     ) -> tuple[tuple[Bar, ...], dict[date, Decimal], tuple[date, date] | None]:
         day = at.date()
         t_time = at.time()
         in_progress_bar: Bar | None = None
-        used_tick_today = False
         if spec.include_in_progress and _OPEN_AUCTION_TIME <= t_time < _AFTERNOON_CLOSE:
-            in_progress_bar, used_tick_today = self._synthesize_daily_bar_from_intraday(
-                security,
-                at,
-                real_dl,
-                complete=False,
-                opening_quote=opening_quote,
-                preloaded_intraday_problems=preloaded_intraday_problems,
-                preloaded_capital_problem=preloaded_capital_problem,
-            )
+            in_progress_bar = self._synthesize_daily_bar(security, at, real_dl, day_quote)
 
         completed_end = day if t_time >= _AFTERNOON_CLOSE else day - timedelta(days=1)
         need_completed = max(0, spec.window - (1 if in_progress_bar is not None else 0))
@@ -1988,16 +1774,8 @@ class PointInTimeMarketData:
             known_range = (start_date, completed_end)
 
         synthesized_eod: Bar | None = None
-        used_tick_eod = False
         if t_time >= _AFTERNOON_CLOSE and need_completed > 0 and (not raw_daily or raw_daily[-1].trading_date < day):
-            synthesized_eod, used_tick_eod = self._synthesize_daily_bar_from_intraday(
-                security,
-                at,
-                real_dl,
-                complete=True,
-                preloaded_intraday_problems=preloaded_intraday_problems,
-                preloaded_capital_problem=preloaded_capital_problem,
-            )
+            synthesized_eod = self._synthesize_daily_bar(security, at, real_dl, day_quote)
 
         prior_need = max(0, need_completed - (1 if synthesized_eod is not None else 0))
         selected_raw = raw_daily[-prior_need:] if prior_need > 0 else ()
@@ -2017,12 +1795,8 @@ class PointInTimeMarketData:
         ]
         if synthesized_eod is not None:
             bars.append(synthesized_eod)
-            if used_tick_eod:
-                self._usage.record_tick_series_day(day)
         if in_progress_bar is not None:
             bars.append(in_progress_bar)
-            if used_tick_today:
-                self._usage.record_tick_series_day(day)
         if len(bars) < spec.window:
             raise Rejected(Problem("history_short", "实际 K 线根数不足。", subject=security))
         known_closes = {item.trading_date: item.close for item in raw_daily}
@@ -2050,15 +1824,7 @@ class PointInTimeMarketData:
         intraday = self._get_intraday(ident, day, real_dl)
         if not intraday.bars:
             return (), False
-        open_anchor = _valid_positive(intraday.open_price)
-        if open_anchor is None:
-            cached_daily = self._cached_daily_bar_in_memory(ident, day)
-            if cached_daily is not None:
-                open_anchor = _valid_positive(cached_daily.open)
-        if open_anchor is None:
-            cached_auc = self._opening_auction_cache.get((ident, day))
-            if cached_auc is not None:
-                open_anchor, _, _, _ = _opening_auction_fields(cached_auc.value)
+        open_anchor = _minute_open_anchor(intraday)
         previous_close = (
             self._effective_previous_close(
                 ident, day, intraday, real_dl, preloaded_capital_problem=preloaded_capital_problem
@@ -2295,13 +2061,6 @@ class PointInTimeMarketData:
         )
         return History(security=security, spec=spec, stamp=self._virtual_stamp(at), bars=adjusted)
 
-    def _has_today_intraday_bar(self, ident: Security, day: date, at: datetime) -> bool:
-        intraday = self._intraday_cache.get((ident, day))
-        if intraday is not None and any(bar.end.astimezone(BEIJING) <= at for bar in intraday.bars):
-            return True
-        cached_auc = self._opening_auction_cache.get((ident, day))
-        return cached_auc is not None and _has_open_auction_match(cached_auc.value)
-
     def history_many(
         self,
         securities: tuple[Security, ...],
@@ -2329,14 +2088,14 @@ class PointInTimeMarketData:
 
         capital_problems: dict[Security, Problem] = {}
         if spec.adjustment != "none":
-            capital_problems = self._get_capital_changes_batch(idents, anchor_day, real_dl)
+            _, capital_problems = self._get_capital_changes_batch(idents, anchor_day, real_dl)
             for prob in capital_problems.values():
                 if prob.code not in _ISOLATED_INTRADAY_CODES:
                     raise Rejected(prob)
 
         intraday_problems_by_day: dict[date, dict[Security, Problem]] = {}
         daily_problems_by_range: dict[tuple[date, date], dict[Security, Problem]] = {}
-        opening_quotes: dict[Security, Quote | Problem] = {}
+        day_quotes: dict[Security, Quote | Problem] = {}
 
         if spec.period == "day":
             in_progress_needed = (
@@ -2346,20 +2105,12 @@ class PointInTimeMarketData:
             )
             completed_end = anchor_day if t_time >= _AFTERNOON_CLOSE else anchor_day - timedelta(days=1)
             if in_progress_needed:
-                if t_time < _FIRST_MINUTE_END:
-                    opening_quotes = self._quotes_at(idents, at, real_dl, _OPENING_BAR_FIELDS)
-                else:
-                    _, today_probs = self._get_intraday_batch(idents, anchor_day, real_dl)
-                    intraday_problems_by_day[anchor_day] = today_probs
+                day_quotes = self._quotes_at(idents, at, real_dl, _DAY_BAR_FIELDS)
                 if completed_end >= _MIN_HISTORY_DATE:
                     by_range: dict[tuple[date, date], list[Security]] = {}
                     for ident in idents:
-                        quote = opening_quotes.get(ident)
-                        has_today = (
-                            isinstance(quote, Quote) and quote.open is not None
-                            if opening_quotes
-                            else self._has_today_intraday_bar(ident, anchor_day, at)
-                        )
+                        quote = day_quotes.get(ident)
+                        has_today = isinstance(quote, Quote) and quote.open is not None
                         need_completed = spec.window - int(has_today)
                         if need_completed <= 0:
                             continue
@@ -2393,8 +2144,7 @@ class PointInTimeMarketData:
                         if not cached_bars or cached_bars[-1].trading_date < anchor_day:
                             need_eod.append(ident)
                     if need_eod:
-                        _, today_probs = self._get_intraday_batch(tuple(need_eod), anchor_day, real_dl)
-                        intraday_problems_by_day[anchor_day] = today_probs
+                        day_quotes = self._quotes_at(tuple(need_eod), at, real_dl, _DAY_BAR_FIELDS)
         else:
             period_minutes = _PERIOD_MINUTES[spec.period]
             per_day = 240 // period_minutes
@@ -2418,10 +2168,8 @@ class PointInTimeMarketData:
                         spec,
                         at,
                         real_dl,
-                        preloaded_intraday_problems=intraday_problems_by_day,
-                        opening_quote=opening_quotes.get(ident),
+                        day_quote=day_quotes.get(ident),
                         preloaded_daily_problems=daily_problems_by_range,
-                        preloaded_capital_problem=cap_prob,
                     )
                 else:
                     raw_bars = self._collect_intraday_bars(
@@ -2591,6 +2339,43 @@ class PointInTimeMarketData:
         cap = self._get_capital_changes(security, day, real_dl, preloaded_problem=preloaded_capital_problem)
         return _share_capital_from_actions(cap.actions, day)
 
+    def _suspensions_at(
+        self, securities: tuple[Security, ...], at: datetime, real_dl: datetime
+    ) -> dict[Security, bool | Problem]:
+        if at.time() < _OPEN_AUCTION_TIME:
+            return {}
+        day = at.date()
+        closed = at.time() >= _AFTERNOON_CLOSE
+        result: dict[Security, bool | Problem] = {}
+        if closed and day <= self._closed_cutoff():
+            daily, problems = self._get_daily_range_batch(securities, day, day, real_dl)
+            for problem in problems.values():
+                if problem.code not in _ISOLATED_INTRADAY_CODES:
+                    raise Rejected(problem)
+            for sec, bars in daily.items():
+                if bars and _valid_positive(bars[0].close) and _valid_positive(bars[0].volume_shares):
+                    result[sec] = False
+
+        minutes: dict[Security, HistoricalIntraday] = {}
+        minute_problems: dict[Security, Problem] = {}
+        if at.time() >= _FIRST_MINUTE_END:
+            pending = tuple(sec for sec in securities if sec not in result)
+            minutes, minute_problems = self._get_intraday_batch(pending, day, real_dl)
+            for sec, intraday in minutes.items():
+                if any(bar.end <= at and _valid_positive(bar.volume_shares) for bar in intraday.bars):
+                    result[sec] = False
+
+        pending = tuple(sec for sec in securities if sec not in result)
+        auctions = self._get_opening_auctions_batch(pending, day, real_dl)
+        for sec, auction in auctions.items():
+            if auction.matched_shares:
+                result[sec] = False
+            elif problem := minute_problems.get(sec) or auction.problem:
+                result[sec] = problem
+            elif closed and sec in minutes and not minutes[sec].bars:
+                result[sec] = True
+        return result
+
     def _build_facts(
         self,
         security: Security,
@@ -2600,7 +2385,7 @@ class PointInTimeMarketData:
         requested_fields: frozenset[str],
         static_entry: SecurityFacts | Problem | None,
         historical: HistoricalPriceLimits | Problem | None,
-        daily_bar_today: HistoricalDailyBar | None = None,
+        suspension: bool | Problem | None = None,
         intraday_problem: Problem | None = None,
         capital_problem: Problem | None = None,
         share_fallback_entry: SecurityFacts | Problem | None = None,
@@ -2615,31 +2400,6 @@ class PointInTimeMarketData:
 
         name = static.security.name if static is not None and static.security.name else security.name
         resolved_sec = Security(security.market, security.code, name)
-
-        suspended: bool | None = None
-        if "suspended" in requested_fields:
-            if daily_bar_today is not None and _valid_positive(daily_bar_today.close) is not None:
-                suspended = False
-            else:
-                cached_daily = self._cached_daily_bar_in_memory(ident, day) or self._cache.cached_daily_bar(ident, day)
-                if cached_daily is not None and _valid_positive(cached_daily.close) is not None:
-                    suspended = False
-                elif intraday_problem is not None:
-                    if intraday_problem.code == "missing_input":
-                        suspended = None
-                    else:
-                        raise Rejected(intraday_problem)
-                else:
-                    try:
-                        intraday = self._get_intraday(ident, day, real_dl)
-                    except Rejected as exc:
-                        if exc.problem.code == "missing_input":
-                            suspended = None
-                        else:
-                            raise
-                    else:
-                        has_trade = bool(intraday.bars) or (intraday.open_price is not None and intraday.open_price > 0)
-                        suspended = not has_trade
 
         circulating: Decimal | None = None
         total: Decimal | None = None
@@ -2737,6 +2497,8 @@ class PointInTimeMarketData:
             )
 
         problems: list[Problem] = []
+        if isinstance(suspension, Problem):
+            problems.append(replace(suspension, field="suspended"))
         if isinstance(historical, Problem) and ordinary and "st" in requested_fields:
             problems.append(replace(historical, field="st"))
         limit_problem = historical if isinstance(historical, Problem) else limit_static
@@ -2751,7 +2513,7 @@ class PointInTimeMarketData:
             stamp=stamp,
             ordinary_a_share=ordinary,
             st=st,
-            suspended=suspended,
+            suspended=suspension if isinstance(suspension, bool) else None,
             circulating_shares=circulating,
             total_shares=total,
             finance_stamp=finance_stamp,
@@ -2795,13 +2557,8 @@ class PointInTimeMarketData:
                 if is_etf_security(security):
                     static_fields.append("t_plus_zero")
         static = self._try_static_facts(security, tuple(dict.fromkeys(static_fields)), real_dl)
-        daily_bar_today = self._cached_daily_bar_in_memory(_identity(security), at.date())
-        if daily_bar_today is None and at.date() <= self._closed_cutoff():
-            bars_map, probs = self._get_daily_range_batch((_identity(security),), at.date(), at.date(), real_dl)
-            if not probs:
-                today_bars = bars_map.get(_identity(security), ())
-                if today_bars:
-                    daily_bar_today = today_bars[0]
+        ident = _identity(security)
+        suspension = self._suspensions_at((ident,), at, real_dl).get(ident)
         return self._build_facts(
             security,
             at,
@@ -2809,7 +2566,7 @@ class PointInTimeMarketData:
             requested_fields=frozenset(requested),
             static_entry=static,
             historical=self._read_price_limits((security,), at.date(), real_dl).get(security),
-            daily_bar_today=daily_bar_today,
+            suspension=suspension,
         )
 
     def facts_many(
@@ -2861,13 +2618,13 @@ class PointInTimeMarketData:
         share_fallback_prefetched: set[Security] = set()
         need_capital_set = unique if need_shares else derive_limits
         if need_capital_set:
-            capital_problems = self._get_capital_changes_batch(tuple(need_capital_set), day, real_dl)
+            capital, capital_problems = self._get_capital_changes_batch(tuple(need_capital_set), day, real_dl)
             if need_shares:
                 need_share_fallback: list[Security] = []
                 for sec in need_capital_set:
                     if not is_ordinary_stock(sec) or sec in capital_problems:
                         continue
-                    cached_cap = self._capital_cache.get(sec)
+                    cached_cap = capital.get(sec)
                     if cached_cap is None:
                         continue
                     step_circ, step_total, has_subsequent = _share_capital_from_actions(cached_cap.actions, day)
@@ -2885,43 +2642,21 @@ class PointInTimeMarketData:
                     )
                     share_fallback_prefetched.update(need_share_fallback)
 
-        daily_today_by_sec: dict[Security, HistoricalDailyBar] = {}
+        suspensions = self._suspensions_at(unique, at, real_dl) if "suspended" in requested else {}
         intraday_problems: dict[Security, Problem] = {}
-        need_intraday: list[Security] = []
-        closed_day = day <= self._closed_cutoff()
-
-        if "suspended" in requested:
-            seeded = self._seed_cached_daily_bars(unique, day, day)
-            for sec, bars in seeded.items():
-                if bars and _valid_positive(bars[0].close) is not None:
-                    daily_today_by_sec[sec] = bars[0]
-            uncovered_susp = tuple(sec for sec in unique if sec not in daily_today_by_sec)
-            if uncovered_susp and closed_day:
-                fetched_today, today_probs = self._get_daily_range_batch(uncovered_susp, day, day, real_dl)
-                for prob in today_probs.values():
-                    if prob.code not in _ISOLATED_INTRADAY_CODES:
-                        raise Rejected(prob)
-                for sec, bars in fetched_today.items():
-                    if bars and _valid_positive(bars[0].close) is not None:
-                        daily_today_by_sec[sec] = bars[0]
-            need_intraday.extend(sec for sec in unique if sec not in daily_today_by_sec)
-
         if derive_limits:
-            non_index = derive_limits
             prior_end = day - timedelta(days=1)
             prior_bars_map: dict[Security, tuple[HistoricalDailyBar, ...]] = {}
-            if non_index and prior_end >= _MIN_HISTORY_DATE:
+            if prior_end >= _MIN_HISTORY_DATE:
                 prior_start = max(_MIN_HISTORY_DATE, prior_end - timedelta(days=_PRIOR_DAILY_LOOKBACKS[0]))
-                prior_bars_map, prior_probs = self._get_daily_range_batch(non_index, prior_start, prior_end, real_dl)
+                prior_bars_map, prior_probs = self._get_daily_range_batch(
+                    derive_limits, prior_start, prior_end, real_dl
+                )
                 for prob in prior_probs.values():
                     if prob.code not in _ISOLATED_INTRADAY_CODES:
                         raise Rejected(prob)
-            for sec in non_index:
-                if not prior_bars_map.get(sec) and sec not in need_intraday:
-                    need_intraday.append(sec)
-
-        if need_intraday:
-            _, intraday_problems = self._get_intraday_batch(tuple(need_intraday), day, real_dl)
+            need_intraday = tuple(sec for sec in derive_limits if not prior_bars_map.get(sec))
+            _, intraday_problems = self._get_intraday_batch(need_intraday, day, real_dl)
 
         prefetched_limit_static: dict[Security, SecurityFacts | Problem] = {}
         if derive_limits:
@@ -2976,7 +2711,7 @@ class PointInTimeMarketData:
                 requested_fields=requested,
                 static_entry=static_entry,
                 historical=records.get(sec),
-                daily_bar_today=daily_today_by_sec.get(sec),
+                suspension=suspensions.get(sec),
                 intraday_problem=intraday_problems.get(sec),
                 capital_problem=capital_problems.get(sec),
                 share_fallback_entry=share_fallback_map.get(sec),
@@ -3027,14 +2762,10 @@ class PointInTimeMarketData:
                     security=ident,
                     trading_date=day,
                     series_kind="ohlc",
-                    suspended=True,
                     upper_limit=None,
                     lower_limit=None,
                     bars_by_end={},
-                    close_bar=None,
-                    first_raw_open=None,
-                    first_raw_volume=None,
-                    intraday_open_price=None,
+                    first_trade_end=None,
                 )
                 self._matching_frame_cache.put(key, empty_frame)
                 return empty_frame
@@ -3042,50 +2773,21 @@ class PointInTimeMarketData:
 
         previous_close = self._effective_previous_close(ident, day, intraday, real_dl)
         upper_limit, lower_limit = self._resolve_price_limits(ident, day, previous_close, real_dl)
-        ordered_raw = tuple(sorted(intraday.bars, key=lambda item: item.start))
-        first_raw = (
-            ordered_raw[0] if ordered_raw and ordered_raw[0].start.astimezone(BEIJING).time() == _MORNING_OPEN else None
-        )
-        first_raw_open = (
-            _valid_positive(first_raw.open) if first_raw is not None and intraday.series_kind == "ohlc" else None
-        )
-        first_raw_volume = (
-            int(first_raw.volume_shares)
-            if first_raw is not None
-            and first_raw.volume_shares is not None
-            and first_raw.volume_shares.is_finite()
-            and first_raw.volume_shares > 0
-            else None
-        )
-
-        open_anchor = _valid_positive(intraday.open_price)
-        if open_anchor is None:
-            cached_daily = self._cached_daily_bar_in_memory(ident, day)
-            if cached_daily is not None:
-                open_anchor = _valid_positive(cached_daily.open)
         series = self._get_minute_series(
             ident,
             day,
             intraday,
-            open_anchor=open_anchor,
+            open_anchor=_minute_open_anchor(intraday),
             previous_close=previous_close,
         )
-        bars_by_end = dict(zip(series.ends_bj, series.bars, strict=True))
-        close_dt = datetime.combine(day, _AFTERNOON_CLOSE, BEIJING)
-        close_bar = bars_by_end.get(close_dt)
-        has_trade = bool(series.bars) or _valid_positive(intraday.open_price) is not None
         frame = _PreparedMatchingDayFrame(
             security=ident,
             trading_date=day,
             series_kind=intraday.series_kind,
-            suspended=not has_trade,
             upper_limit=upper_limit,
             lower_limit=lower_limit,
-            bars_by_end=bars_by_end,
-            close_bar=close_bar,
-            first_raw_open=first_raw_open,
-            first_raw_volume=first_raw_volume,
-            intraday_open_price=_valid_positive(intraday.open_price),
+            bars_by_end=dict(zip(series.ends_bj, series.bars, strict=True)),
+            first_trade_end=next((bar.end for bar in series.bars if _valid_positive(bar.volume_shares)), None),
         )
         self._matching_frame_cache.put(key, frame)
         return frame
@@ -3099,66 +2801,37 @@ class PointInTimeMarketData:
         _validate_market_security(security)
         effective_at = self._effective_as_of(at)
         day = effective_at.date()
-        if effective_at.time() < _OPEN_AUCTION_TIME:
-            return OpenAuctionMatchingSnapshot(
-                security=_identity(security),
-                trading_date=day,
-                price=None,
-                volume_shares=None,
-                unmatched_shares=None,
-                upper_limit=None,
-                lower_limit=None,
-                suspended=False,
-            )
-        real_dl = self.real_deadline(deadline)
-        frame = self._get_matching_day_frame(security, day, real_dl)
-        auction = self._get_opening_auction(frame.security, day, real_dl)
-        raw_price, auction_shares, unmatched_shares, _ = _opening_auction_fields(auction)
-        has_auction = _has_open_auction_match(auction)
-
-        price: Decimal | None = None
-        if has_auction:
-            if day <= self._closed_cutoff():
-                try:
-                    daily = self._get_daily_range(frame.security, day, day, real_dl)
-                except Rejected as exc:
-                    if exc.problem.code not in ("missing_input", "history_short", "unsupported", "not_found"):
-                        raise
-                else:
-                    if daily:
-                        price = _valid_positive(daily[0].open)
-            if price is None:
-                price = raw_price or frame.intraday_open_price or frame.first_raw_open
-        elif auction_shares != 0:
-            price = frame.intraday_open_price or frame.first_raw_open
-
-        volume_from_first_minute = False
-        if auction_shares is None and frame.first_raw_volume is not None:
-            auction_shares = frame.first_raw_volume
-            volume_from_first_minute = True
-
-        if price is None and auction_shares:
-            try:
-                daily = self._get_daily_range(frame.security, day, day, real_dl)
-            except Rejected as exc:
-                if exc.problem.code not in ("missing_input", "history_short", "unsupported", "not_found"):
-                    raise
-            else:
-                if daily:
-                    price = _valid_positive(daily[0].open)
-
-        suspended = frame.suspended and not has_auction
+        ident = _identity(security)
+        auction = _OpeningEvidence()
+        upper_limit = lower_limit = None
+        if effective_at.time() >= _OPEN_AUCTION_TIME:
+            real_dl = self.real_deadline(deadline)
+            auction = self._get_opening_auctions_batch((ident,), day, real_dl)[ident]
+            if auction.has_match:
+                previous_close = self._previous_close_for_limits(ident, effective_at, real_dl)
+                upper_limit, lower_limit = self._resolve_price_limits(ident, day, previous_close, real_dl)
         return OpenAuctionMatchingSnapshot(
-            security=frame.security,
+            security=ident,
             trading_date=day,
-            price=price,
-            volume_shares=auction_shares,
-            volume_from_first_minute=volume_from_first_minute,
-            unmatched_shares=unmatched_shares,
-            upper_limit=frame.upper_limit,
-            lower_limit=frame.lower_limit,
-            suspended=suspended,
+            price=auction.price,
+            volume_shares=auction.matched_shares,
+            unmatched_shares=auction.unmatched_shares,
+            upper_limit=upper_limit,
+            lower_limit=lower_limit,
+            suspended=False if auction.matched_shares else None,
+            problem=auction.problem,
         )
+
+    def _matching_suspension(self, frame: _PreparedMatchingDayFrame, at: datetime, real_dl: datetime) -> bool | None:
+        if frame.first_trade_end is not None and frame.first_trade_end <= at:
+            return False
+        if at.time() < _OPEN_AUCTION_TIME:
+            return None
+        if at.time() >= _AFTERNOON_CLOSE:
+            status = self._suspensions_at((frame.security,), at, real_dl).get(frame.security)
+            return status if isinstance(status, bool) else None
+        auction = self._get_opening_auctions_batch((frame.security,), frame.trading_date, real_dl)[frame.security]
+        return False if auction.matched_shares else None
 
     def minute_matching_snapshot(
         self, security: Security, bar_end: datetime, deadline: datetime
@@ -3183,7 +2856,7 @@ class PointInTimeMarketData:
             series_kind=frame.series_kind,
             upper_limit=frame.upper_limit,
             lower_limit=frame.lower_limit,
-            suspended=frame.suspended,
+            suspended=self._matching_suspension(frame, target_end, real_dl),
         )
 
     def close_auction_matching_snapshot(
@@ -3203,11 +2876,11 @@ class PointInTimeMarketData:
                 volume_shares=None,
                 upper_limit=None,
                 lower_limit=None,
-                suspended=False,
+                suspended=None,
             )
         real_dl = self.real_deadline(deadline)
         frame = self._get_matching_day_frame(security, day, real_dl)
-        close_bar = frame.close_bar
+        close_bar = frame.bars_by_end.get(datetime.combine(day, _AFTERNOON_CLOSE, BEIJING))
         if close_bar is not None and frame.series_kind == "tick_series":
             self._usage.record_tick_series_day(day)
         close_price = _valid_positive(close_bar.close) if close_bar is not None else None
@@ -3226,8 +2899,26 @@ class PointInTimeMarketData:
             volume_shares=close_shares,
             upper_limit=frame.upper_limit,
             lower_limit=frame.lower_limit,
-            suspended=frame.suspended,
+            suspended=self._matching_suspension(frame, effective_at, real_dl),
         )
+
+    def has_matching_activity(self, security: Security, at: datetime, deadline: datetime) -> bool:
+        """
+        仅在已可见的开盘竞价或已完成分钟线证明有成交时，才认定缺分笔需要降级或严格拒单。
+        """
+        _validate_market_security(security)
+        effective_at = self._effective_as_of(at)
+        ident = _identity(security)
+        real_dl = self.real_deadline(deadline)
+        day = effective_at.date()
+        if effective_at.time() >= _FIRST_MINUTE_END:
+            first = self._get_matching_day_frame(ident, day, real_dl).first_trade_end
+            if first is not None and first <= effective_at:
+                return True
+        if effective_at.time() < _OPEN_AUCTION_TIME:
+            return False
+        auction = self._get_opening_auctions_batch((ident,), day, real_dl)[ident]
+        return auction.has_match
 
     def fine_matching_day_context(
         self, security: Security, trading_date: date, deadline: datetime
@@ -3237,55 +2928,37 @@ class PointInTimeMarketData:
         """
         _validate_market_security(security)
         real_dl = self.real_deadline(deadline)
-        frame = self._get_matching_day_frame(security, trading_date, real_dl)
+        if trading_date > self.as_of.date():
+            raise Rejected(Problem("invalid", "禁止读取晚于当前虚拟交易日的历史分笔。", subject=security))
+        ident = _identity(security)
+        at = self._effective_as_of(datetime.combine(trading_date, _AFTERNOON_CLOSE, BEIJING))
         trades: HistoricalTrades | None = None
         missing_reason: str | None = None
         try:
-            trades = self._cache.historical_trades(frame.security, trading_date, real_dl)
+            trades = self._cache.historical_trades(ident, trading_date, real_dl)
         except Rejected as exc:
             if exc.problem.code in ("missing_input", "history_short", "unsupported"):
                 missing_reason = exc.problem.message
             else:
                 raise
 
-        auction = self._get_opening_auction(frame.security, trading_date, real_dl)
-        _, auction_shares, unmatched_shares, _ = _opening_auction_fields(auction)
-
-        upper_limit = frame.upper_limit
-        lower_limit = frame.lower_limit
-        if (
-            upper_limit is None
-            and lower_limit is None
-            and trades is not None
-            and _valid_positive(trades.previous_close) is not None
-        ):
-            upper_limit, lower_limit = self._resolve_price_limits(
-                frame.security,
-                trading_date,
-                trades.previous_close,
-                real_dl,
-            )
-
-        has_positive_bar_or_unknown_vol = any(
-            bar.volume_shares is None or (bar.volume_shares.is_finite() and bar.volume_shares > 0)
-            for bar in frame.bars_by_end.values()
-        )
-        has_positive_open_auction = (auction_shares is not None and auction_shares > 0) or (
-            auction_shares is None and frame.first_raw_volume is not None and frame.first_raw_volume > 0
-        )
-        no_market_activity = (frame.suspended and not has_positive_open_auction) or (
-            not has_positive_bar_or_unknown_vol and not has_positive_open_auction
-        )
-
+        previous_close = self._previous_close_for_limits(ident, at, real_dl)
+        if previous_close is None and trades is not None:
+            previous_close = _valid_positive(trades.previous_close)
+        upper_limit, lower_limit = self._resolve_price_limits(ident, trading_date, previous_close, real_dl)
+        auction = _OpeningEvidence()
+        if at.time() >= _OPEN_AUCTION_TIME:
+            auction = self._get_opening_auctions_batch((ident,), trading_date, real_dl)[ident]
+        suspension = self._suspensions_at((ident,), at, real_dl).get(ident)
         return FineMatchingDayContext(
-            security=frame.security,
+            security=ident,
             trading_date=trading_date,
             trades=trades,
             missing_reason=missing_reason,
             upper_limit=upper_limit,
             lower_limit=lower_limit,
-            open_auction_unmatched_shares=unmatched_shares,
-            suspended=no_market_activity,
+            open_auction_unmatched_shares=auction.unmatched_shares,
+            suspended=suspension if isinstance(suspension, bool) else None,
         )
 
 

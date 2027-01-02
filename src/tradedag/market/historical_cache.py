@@ -26,7 +26,7 @@ from tradedag_sdk.data import (
 from tradedag_sdk.types import BEIJING, Clock, Problem, Rejected, Security
 
 from ._closing_limits import derive_closing_limits, merge_closing_statuses
-from ._sql import MarketHistoryCacheStore, StoredLimitDay
+from ._sql import MarketHistoryCacheStore, StoredCapitalChanges, StoredLimitDay
 from .cache import LruCache
 from .models import MarketHistoryCacheStatus
 from .service import MarketRouter, MarketService
@@ -618,6 +618,21 @@ class HistoricalMarketCache:
         """
         批量读取除权除息与股本变动记录；优先批量命中本地已覆盖快照，按片增量持久化且绝不缓存 Problem。
         """
+        snapshots = self.capital_snapshots_many(securities, deadline, through_date=through_date)
+        return {
+            sec: entry.value if isinstance(entry, StoredCapitalChanges) else entry for sec, entry in snapshots.items()
+        }
+
+    def capital_snapshots_many(
+        self,
+        securities: tuple[Security, ...],
+        deadline: datetime,
+        *,
+        through_date: date | None = None,
+    ) -> dict[Security, StoredCapitalChanges | Problem]:
+        """
+        保留本地快照的实际覆盖期，来源完整读取成功时按读取前已收盘的最近日期确定覆盖期。
+        """
         unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
         if not unique:
             return {}
@@ -625,15 +640,15 @@ class HistoricalMarketCache:
             plugin_id, api_version = self._cache_scope(svc)
             closed_date = _latest_closed_date(self._clock.now())
             required_through = through_date if through_date is not None else closed_date
-            result: dict[Security, CapitalChanges | Problem] = {}
+            result: dict[Security, StoredCapitalChanges | Problem] = {}
             missing = unique
             if plugin_id and required_through <= closed_date:
                 cached = self._store.get_capital_changes_many(plugin_id, api_version, unique)
                 unmatched: list[Security] = []
                 for sec in unique:
                     stored = cached.get(sec)
-                    if stored is not None and stored.covered_through >= required_through:
-                        result[sec] = stored.value
+                    if stored is not None and stored.covers(required_through):
+                        result[sec] = stored
                     else:
                         unmatched.append(sec)
                 missing = tuple(unmatched)
@@ -644,9 +659,11 @@ class HistoricalMarketCache:
                 to_store: list[CapitalChanges] = []
                 for sec, entry in fetched.items():
                     ident = _identity(sec)
-                    result[ident] = entry
                     if isinstance(entry, CapitalChanges):
+                        result[ident] = StoredCapitalChanges(entry, closed_date)
                         to_store.append(entry)
+                    else:
+                        result[ident] = entry
                 if plugin_id and to_store:
                     self._store.put_capital_changes_many(plugin_id, api_version, to_store, covered_through=closed_date)
             return result

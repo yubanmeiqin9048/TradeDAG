@@ -515,7 +515,7 @@ class BacktestUnitSummary:
 @dataclass(frozen=True)
 class ReplayCancelRecord:
     """
-    回测与画布回放中撤单节点针对在途委托发起的撤单执行记录（含禁撤窗口顺延记录）。
+    回测与画布回放中撤单节点针对在途委托发起的撤单执行记录（旧报告可含禁撤窗口顺延记录）。
     """
 
     cancel_id: Annotated[str, Field(description="撤单动作记录标识")]
@@ -530,7 +530,7 @@ class ReplayCancelRecord:
     outcome: Annotated[
         ReplayCancelOutcome,
         Field(
-            description="撤单结果：confirmed 立即撤除、deferred_after_auction 禁撤窗顺延、already_requested 或 rejected"
+            description="撤单结果为 confirmed 立即撤除或 rejected 拒绝，旧报告还可包含 deferred_after_auction、already_requested"
         ),
     ]
     cancelled_shares: Annotated[int, Field(ge=0, description="实际撤除的未成交股数；顺延或拒绝时为 0")]

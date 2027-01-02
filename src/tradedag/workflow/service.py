@@ -4,7 +4,6 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from threading import Event, RLock, Thread
 from time import monotonic_ns
 from typing import Literal
@@ -25,12 +24,10 @@ from tradedag.trading.models import (
     Intent,
     Ledger,
     Order,
-    OrderEventFacts,
     OrderEventKind,
     OrderFillNotification,
     OrderLifecycleNotification,
     OrderScope,
-    OrderTerminalNotification,
     Plan,
     RunTradeEvidence,
     SubmissionPermissions,
@@ -99,6 +96,7 @@ from .models import (
     is_event_schedule,
 )
 from .nodes import identity
+from .order_events import order_entry_event
 from .schedules import in_schedule_windows, next_slot, slot_on_day
 
 DEFAULT_DETAIL_RETENTION_DAYS = 30
@@ -1416,170 +1414,28 @@ class WorkflowService:
         if not order_entries:
             return
 
-        def _matches_scope(
-            target: EventEntryRecord,
-            schedule: OrderEventSchedule,
-            wf_id: str,
-            node_ids: tuple[str, ...],
-            unit_id: str,
-            side: str,
-        ) -> bool:
-            if schedule.scope == "current_workflow":
-                if wf_id != target.workflow.workflow_id:
-                    return False
-                if schedule.node_ids and not any(nid in schedule.node_ids for nid in node_ids):
-                    return False
-                if schedule.unit_ids and unit_id not in schedule.unit_ids:
-                    return False
-            else:
-                if unit_id not in schedule.unit_ids:
-                    return False
-            return schedule.side is None or side == schedule.side
-
         for note in notifications:
-            plan = note.plan
-            unit_id = plan.position.unit_id
-            sec = plan.position.security
-            side = plan.side
-            if isinstance(note, OrderFillNotification):
-                fill_price = note.fill.amount / Decimal(note.fill.shares)
-                avg_price = (
-                    note.cumulative_filled_amount / Decimal(note.cumulative_filled_shares)
-                    if note.cumulative_filled_shares > 0
-                    else None
+            for target in order_entries:
+                event = order_entry_event(
+                    note,
+                    workflow_id=target.workflow.workflow_id,
+                    entry_id=target.entry_id,
+                    trigger=target.config,
+                    received_at=now,
                 )
-                candidates: list[tuple[OrderEventKind, str, str]] = [
-                    (
-                        "each_fill",
-                        f"order:each_fill:{note.order_id}:{note.fill.fill_id}",
-                        f"order:{note.order_id}:fill:{note.fill.fill_id}",
-                    )
-                ]
-                if note.is_first_fill or note.duplicate:
-                    candidates.append(
-                        (
-                            "first_fill",
-                            f"order:first_fill:{note.order_id}",
-                            f"order:{note.order_id}:first_fill",
-                        )
-                    )
-                for target in order_entries:
-                    schedule = target.config.schedule
-                    assert isinstance(schedule, OrderEventSchedule)
-                    if not _matches_scope(target, schedule, note.workflow_id, note.node_ids, unit_id, side):
-                        continue
-                    for kind, evt_id, chain_id in candidates:
-                        if schedule.event_kind != kind:
-                            continue
-                        if note.duplicate and kind == "first_fill":
-                            existing = self._store.get_entry_event(
-                                tx, target.workflow.workflow_id, target.entry_id, evt_id
-                            )
-                            if existing is not None:
-                                self._store.record_event_dedup(
-                                    tx, target.workflow.workflow_id, target.entry_id, evt_id, now
-                                )
-                            continue
-                        facts = OrderEventFacts(
-                            event_kind=kind,
-                            order_id=note.order_id,
-                            plan_id=plan.plan_id,
-                            source_workflow_id=note.workflow_id,
-                            source_node_id=plan.main_node_id,
-                            source_node_ids=note.node_ids,
-                            unit_id=unit_id,
-                            environment=plan.environment,
-                            side=side,
-                            security=sec,
-                            event_time=note.event_time,
-                            fill_id=note.fill.fill_id,
-                            fill_price=fill_price,
-                            fill_shares=note.fill.shares,
-                            fill_amount=note.fill.amount,
-                            cumulative_filled_shares=note.cumulative_filled_shares,
-                            cumulative_filled_amount=note.cumulative_filled_amount,
-                            average_fill_price=avg_price,
-                        )
-                        evt = EntryEvent(
-                            event_id=evt_id,
-                            workflow_id=target.workflow.workflow_id,
-                            entry_id=target.entry_id,
-                            event_type="order_event",
-                            status="queued",
-                            chain_id=chain_id,
-                            chain_path=(f"order:{note.order_id}",),
-                            event_time=note.event_time,
-                            created_at=now,
-                            expires_at=note.event_time + timedelta(seconds=target.config.run_seconds),
-                            updated_at=now,
-                            securities=(sec,),
-                            order_event=facts,
-                        )
-                        self._enqueue_matched_event_in_tx(
-                            tx, target, evt, incoming_path=(f"order:{note.order_id}",), now=now
-                        )
-            elif isinstance(note, OrderTerminalNotification):
-                order = note.order
-                term = order.termination
-                if order.reconciliation != "reconciled" or term not in (
-                    "filled",
-                    "remainder_cancelled",
-                    "rejected",
-                    "not_sent",
-                ):
+                if event is None:
                     continue
-                term_kinds: list[OrderEventKind] = ["any_terminal"]
-                if term == "filled":
-                    term_kinds.append("all_filled")
-                elif term == "remainder_cancelled":
-                    term_kinds.append("cancelled_remainder")
-                elif term in ("rejected", "not_sent"):
-                    term_kinds.append("rejected_or_unsent")
-                avg_price = order.filled_amount / Decimal(order.filled_shares) if order.filled_shares > 0 else None
-                for target in order_entries:
-                    schedule = target.config.schedule
-                    assert isinstance(schedule, OrderEventSchedule)
-                    if schedule.event_kind not in term_kinds:
-                        continue
-                    if not _matches_scope(target, schedule, note.workflow_id, note.node_ids, unit_id, side):
-                        continue
-                    evt_id = f"order:{schedule.event_kind}:{order.order_id}"
-                    chain_id = f"order:{order.order_id}:terminal:{schedule.event_kind}"
-                    facts = OrderEventFacts(
-                        event_kind=schedule.event_kind,
-                        order_id=order.order_id,
-                        plan_id=plan.plan_id,
-                        source_workflow_id=note.workflow_id,
-                        source_node_id=plan.main_node_id,
-                        source_node_ids=note.node_ids,
-                        unit_id=unit_id,
-                        environment=plan.environment,
-                        side=side,
-                        security=sec,
-                        event_time=note.event_time,
-                        termination=term,
-                        cumulative_filled_shares=order.filled_shares,
-                        cumulative_filled_amount=order.filled_amount,
-                        average_fill_price=avg_price,
-                    )
-                    evt = EntryEvent(
-                        event_id=evt_id,
-                        workflow_id=target.workflow.workflow_id,
-                        entry_id=target.entry_id,
-                        event_type="order_event",
-                        status="queued",
-                        chain_id=chain_id,
-                        chain_path=(f"order:{order.order_id}",),
-                        event_time=note.event_time,
-                        created_at=now,
-                        expires_at=note.event_time + timedelta(seconds=target.config.run_seconds),
-                        updated_at=now,
-                        securities=(sec,),
-                        order_event=facts,
-                    )
-                    self._enqueue_matched_event_in_tx(
-                        tx, target, evt, incoming_path=(f"order:{order.order_id}",), now=now
-                    )
+                if (
+                    isinstance(note, OrderFillNotification)
+                    and note.duplicate
+                    and event.order_event is not None
+                    and event.order_event.event_kind == "first_fill"
+                ):
+                    key = (event.workflow_id, event.entry_id, event.event_id)
+                    if self._store.get_entry_event(tx, *key) is not None:
+                        self._store.record_event_dedup(tx, *key, now)
+                    continue
+                self._enqueue_matched_event_in_tx(tx, target, event, incoming_path=event.chain_path, now=now)
 
     def _has_queued_event_work(self, tx: ReadTx, current: datetime) -> bool:
         queued = self._store.list_queued_events(tx)

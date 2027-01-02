@@ -115,8 +115,8 @@ class OpenAuctionMatchingSnapshot:
     unmatched_shares: int | None
     upper_limit: Decimal | None
     lower_limit: Decimal | None
-    suspended: bool
-    volume_from_first_minute: bool = False
+    suspended: bool | None
+    problem: Problem | None = None
 
 
 @dataclass(frozen=True)
@@ -131,7 +131,7 @@ class MinuteMatchingSnapshot:
     series_kind: HistoricalMinuteKind
     upper_limit: Decimal | None
     lower_limit: Decimal | None
-    suspended: bool
+    suspended: bool | None
 
 
 @dataclass(frozen=True)
@@ -146,7 +146,7 @@ class CloseAuctionMatchingSnapshot:
     volume_shares: int | None
     upper_limit: Decimal | None
     lower_limit: Decimal | None
-    suspended: bool
+    suspended: bool | None
 
 
 @dataclass(frozen=True)
@@ -162,7 +162,7 @@ class FineMatchingDayContext:
     upper_limit: Decimal | None
     lower_limit: Decimal | None
     open_auction_unmatched_shares: int | None
-    suspended: bool
+    suspended: bool | None
 
 
 @dataclass(frozen=True)

@@ -11,6 +11,7 @@ from time import monotonic, sleep
 from typing import Any
 from uuid import uuid4
 
+import pytest
 from starlette.testclient import TestClient
 from tradedag_sdk import FRAMEWORK_VERSION, ConfigField, ConfigValue, Plugin, PluginDescriptor, PluginManifest
 from tradedag_sdk.data import (
@@ -518,7 +519,7 @@ def _wait_report_terminal(
     deadline = monotonic() + timeout_s
     last: dict[str, Any] | None = None
     while monotonic() < deadline:
-        resp = http.get(f"/api/workbench/backtests/{report_id}")
+        resp = http.get(f"{BASE}/api/workbench/backtests/{report_id}")
         assert resp.status_code == 200, resp.text
         body = resp.json()
         last = body
@@ -987,6 +988,7 @@ def test_async_backtest_cooperative_cancel_and_restart_interrupted_convergence(
         assert mid_summary["progress"]["run_count"] == 1
         assert mid_summary["progress"]["order_count"] == 1
         assert mid_summary["progress"]["fill_count"] == 1
+        assert http.get(f"/api/workbench/backtests/{cancel_id}/runs").json()["total"] == 0
 
         blocked_del = http.delete(f"/api/workbench/backtests/{cancel_id}")
         assert blocked_del.status_code == 409
@@ -1059,9 +1061,93 @@ def test_async_backtest_cooperative_cancel_and_restart_interrupted_convergence(
         assert rec_summary["progress"]["run_count"] == 1
         assert rec_summary["progress"]["order_count"] == 1
         assert rec_summary["progress"]["fill_count"] == 1
+        for report_id in (cancel_id, crash_id):
+            assert http2.get(f"/api/workbench/backtests/{report_id}/runs").json()["total"] == 0
 
         blocked_cancel_after = http2.post(f"/api/workbench/backtests/{crash_id}/cancel")
         assert blocked_cancel_after.status_code == 409
+
+
+def test_formal_rounds_release_before_next_day_and_publish_atomically(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from weakref import ReferenceType, ref
+
+    from tradedag.backtest._retention import ReportRounds
+    from tradedag.backtest.runner import RecordedRoundTrace
+
+    first_round: list[ReferenceType[object]] = []
+    released: list[bool] = []
+    append = ReportRounds.append
+
+    def observe(rounds: ReportRounds, trace: RecordedRoundTrace) -> None:
+        if rounds.count == 0:
+            first_round[:] = [ref(trace), ref(trace.summary), ref(trace.node_results[0])]
+        if rounds.count == 2:
+            released.append(all(item() is None for item in first_round))
+        append(rounds, trace)
+
+    monkeypatch.setattr(ReportRounds, "append", observe)
+    harness = BacktestHarness(tmp_path / "staged")
+    with harness.open() as (http, _), closing(sqlite3.connect(harness.path / "backtest.sqlite3")) as db:
+        wf = http.post("/api/workbench/workflows", json={"name": "逐轮交接"}).json()
+        graph = {
+            "nodes": [
+                _node(
+                    "t",
+                    {
+                        "kind": "trigger",
+                        "name": "早盘",
+                        "schedule": {"mode": "daily", "times": ["09:35:00", "09:36:00"]},
+                    },
+                ),
+                _node("s", {"kind": "securities", "securities": [vars(STOCK_SH)]}),
+            ],
+            "edges": [_edge("start", "t", "start", "s", "start", "start")],
+        }
+        revision = http.post(
+            f"/api/workbench/workflows/{wf['workflow_id']}/revisions",
+            json={"expected_revision_id": wf["revision_id"], "graph": graph},
+        )
+        assert revision.is_success, revision.text
+        config = {
+            "workflows": [{"workflow_id": wf["workflow_id"]}],
+            "start_date": D1.isoformat(),
+            "end_date": D2.isoformat(),
+            "retain_all_node_traces": True,
+        }
+        db.execute(
+            """
+            CREATE TRIGGER fail_publication BEFORE INSERT ON backtest_round_port_members
+            BEGIN SELECT RAISE(ABORT, '模拟逐股明细写入失败'); END
+            """
+        )
+        failed = http.post("/api/workbench/backtests", json=config).json()["report_id"]
+        summary = _wait_report_terminal(http, failed)["summary"]
+        assert summary["status"] == "failed"
+        assert summary["progress"]["run_count"] == 4
+        for table in (
+            "backtest_benchmarks",
+            "backtest_daily_snapshots",
+            "backtest_rounds",
+            "backtest_round_port_members",
+        ):
+            assert db.execute(f"SELECT 1 FROM {table} WHERE report_id = ?", (failed,)).fetchone() is None
+
+        db.execute("DROP TRIGGER fail_publication")
+        saved = http.post("/api/workbench/backtests", json=config).json()["report_id"]
+        detail = _wait_report_terminal(http, saved)
+        assert detail["summary"]["status"] == "completed"
+        assert released == [True, True]
+        (entry,) = detail["assumptions"]["entry_activity"]
+        assert entry["runs"] == entry["detail_runs"] == 4
+
+    with harness.open() as (http, _):
+        assert http.get(f"/api/workbench/backtests/{failed}/runs").json()["total"] == 0
+        runs = http.get(f"/api/workbench/backtests/{saved}/runs", params={"offset": 1, "limit": 2}).json()
+        assert runs["total"] == 4
+        assert [item["sequence"] for item in runs["items"]] == [2, 3]
+        assert [item["trading_date"] for item in runs["items"]] == [D1.isoformat(), D2.isoformat()]
 
 
 def test_position_limit_decisions_trace_skips_and_restore_next_day(tmp_path: Path) -> None:
@@ -1134,6 +1220,8 @@ def test_position_limit_decisions_trace_skips_and_restore_next_day(tmp_path: Pat
         assert detail["summary"]["status"] == "completed"
         (entry,) = detail["assumptions"]["entry_activity"]
         (reason,) = entry["skip_reasons"]
+        assert entry["runs"] == entry["skip_runs"] == entry["detail_runs"] == 2
+        assert detail["assumptions"]["planning_skip_count"] == 2
         assert reason["count"] == entry["skips"] == 2
         assert "仓位上限为 0%" in reason["reason"]
         endpoint = f"/api/workbench/backtests/{report_id}/decisions"
@@ -2813,7 +2901,6 @@ def test_backtest_store_persists_and_reloads_minute_precision_trade_days(tmp_pat
             fills=(),
             cancels=(),
             dividends=(),
-            rounds=(),
             terminal_holdings_by_unit={},
             unsettled_holdings_by_unit={},
         )
@@ -2945,7 +3032,6 @@ def test_backtest_store_queries_orders_by_flexible_symbol_and_termination(tmp_pa
             fills=(),
             cancels=(),
             dividends=(),
-            rounds=(),
             terminal_holdings_by_unit={},
             unsettled_holdings_by_unit={},
         )

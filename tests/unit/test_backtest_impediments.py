@@ -1,8 +1,9 @@
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 from unittest.mock import Mock, patch
 
+import pytest
 from tradedag_sdk.data import HistoricalMinuteBar, HistoricalTrades, HistoricalTradeTick, Stamp
 from tradedag_sdk.types import BEIJING, PositionKey, Security
 
@@ -128,7 +129,8 @@ def test_standard_skips_ineligible_minute_and_counts_repeated_blocks_before_part
     assert load_json(BacktestOrderRecord, canonical_json(record)) == record
 
 
-def test_fine_records_each_causal_tick_including_partial_fill_and_subsequent_block() -> None:
+@pytest.mark.parametrize("observe", [False, True])
+def test_fine_records_each_causal_tick_including_partial_fill_and_subsequent_block(observe: bool) -> None:
     runner = _runner(BacktestMatchingConfig(matching_mode="fine"))
     ticks = tuple(
         HistoricalTradeTick(second, OPEN.replace(second=second), Decimal(price), volume, "neutral", "continuous")
@@ -143,6 +145,10 @@ def test_fine_records_each_causal_tick_including_partial_fill_and_subsequent_blo
     trades = HistoricalTrades(STOCK, DAY, Stamp("trades", CLOSE, None, DAY, "memory"), Decimal(10), ticks)
     context = FineMatchingDayContext(STOCK, DAY, trades, None, Decimal(11), Decimal(9), None, False)
     with patch.object(runner.pit_market, "fine_matching_day_context", return_value=context):
+        if observe:
+            for second in (16, 26, 50):
+                runner._process_market_and_inflight_orders(OPEN.replace(second=second))
+            assert runner._planning_store.orders["order"].filled_shares == 100
         runner._process_market_and_inflight_orders(OPEN.replace(minute=31))
         (record,) = runner._build_order_records()
         assert record.order.filled_shares == 100
@@ -158,7 +164,19 @@ def test_fine_records_each_causal_tick_including_partial_fill_and_subsequent_blo
     assert ended.impediments and ended.impediments.count == 5 and ended.impediments.last.reason == "无分笔成交"
 
 
-def test_close_auction_retains_block_during_deferred_cancel() -> None:
+@pytest.mark.parametrize("at", [time(9, 20), time(9, 27), time(11, 30), time(12), time(14, 57)])
+def test_blocked_cancel_preserves_order_and_reservation(at: time) -> None:
+    runner = _runner(BacktestMatchingConfig(), OPEN.replace(minute=18))
+    runner.clock.set(datetime.combine(DAY, at, BEIJING))
+    original = runner._planning_store.orders["order"]
+    before = runner.ledger.get_unit(UNIT.unit_id)
+    order, result, reason, released = runner._request_order_cancel("order")
+    assert result == "rejected" and released == 0 and reason and "不排队" in reason
+    assert order == original == runner._planning_store.open_orders["order"]
+    assert runner.ledger.get_unit(UNIT.unit_id) == before
+
+
+def test_close_auction_retains_block_after_rejected_cancel() -> None:
     runner = _runner(BacktestMatchingConfig(), CLOSE - timedelta(minutes=2))
     runner.clock.set(CLOSE - timedelta(minutes=1))
     runner._request_order_cancel("order")
@@ -167,7 +185,7 @@ def test_close_auction_retains_block_during_deferred_cancel() -> None:
     with patch.object(runner.pit_market, "close_auction_matching_snapshot", return_value=snapshot):
         runner._process_market_and_inflight_orders(CLOSE)
     (record,) = runner._build_order_records()
-    assert record.order.cancel_state == "confirmed" and record.order.waiting_reason is None
+    assert record.order.cancel_state == "none" and record.order.waiting_reason is None
     assert record.impediments and record.impediments.count == 1
     assert record.impediments.last.reason == "未触价" and record.impediments.last.at == CLOSE
 
@@ -175,7 +193,12 @@ def test_close_auction_retains_block_during_deferred_cancel() -> None:
 def test_strict_missing_trades_is_explicit_rejection() -> None:
     runner = _runner(BacktestMatchingConfig(matching_mode="fine", fine_fallback="strict"))
     context = FineMatchingDayContext(STOCK, DAY, None, "数据缺失", None, None, None, False)
-    with patch.object(runner.pit_market, "fine_matching_day_context", return_value=context):
+    with (
+        patch.object(runner.pit_market, "fine_matching_day_context", return_value=context),
+        patch.object(runner.pit_market, "has_matching_activity", return_value=True),
+    ):
+        runner._process_market_and_inflight_orders(OPEN.replace(second=45))
+        assert runner._planning_store.orders["order"].termination == "open"
         runner._process_market_and_inflight_orders(OPEN.replace(minute=31))
     (record,) = runner._build_order_records()
     assert record.order.termination == "rejected" and record.order.remaining_shares == 0
