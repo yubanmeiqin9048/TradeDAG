@@ -34,6 +34,7 @@ from tradedag.backtest.metrics import (
 )
 from tradedag.backtest.models import (
     BacktestAttribution,
+    BacktestBatchDeleteResult,
     BacktestComparisonResponse,
     BacktestComparisonTarget,
     BacktestConfigPreview,
@@ -971,6 +972,24 @@ class BacktestService:
             raise Rejected(Problem("not_found", f"回测报告 {report_id} 不存在"))
         self._notify_change()
         return BacktestDeleteResult(report_id=report_id, deleted=True)
+
+    def delete_reports(self, report_ids: Sequence[str]) -> BacktestBatchDeleteResult:
+        """
+        批量删除已结束的历史回测报告；若包含运行中任务则拒绝整批删除。
+        """
+        unique_ids = tuple(dict.fromkeys(rid.strip() for rid in report_ids if rid.strip()))
+        if not unique_ids:
+            raise Rejected(Problem("invalid", "至少选择一份回测报告", field="report_ids"))
+        with self._tasks_lock:
+            live_ids = [rid for rid in unique_ids if rid in self._running_tasks]
+        if live_ids:
+            raise Rejected(Problem("blocked", "所选回测中包含运行中任务，请先取消后再删除"))
+        deleted_ids = self._store.delete_reports(unique_ids)
+        deleted_set = set(deleted_ids)
+        missing_ids = tuple(rid for rid in unique_ids if rid not in deleted_set)
+        if deleted_ids:
+            self._notify_change()
+        return BacktestBatchDeleteResult(deleted_ids=deleted_ids, missing_ids=missing_ids)
 
     @staticmethod
     def _valuation_at(core: StoredReportCore) -> datetime:

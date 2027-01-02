@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, StrictBool, StrictInt, StrictStr
 from tradedag_sdk.data import Stamp
@@ -276,6 +276,17 @@ class CompareBacktestsRequest(Form):
     benchmark: str | None = Field(
         default=None,
         description="可选统一对比基准指数或场内 ETF 代码；省略时采用首份报告锁定的对比基准",
+    )
+
+
+class BatchDeleteBacktestsRequest(Form):
+    """
+    批量删除多份已终结历史回测报告的请求。
+    """
+
+    report_ids: tuple[Annotated[str, Field(min_length=1)], ...] = Field(
+        min_length=1,
+        description="待删除的回测报告标识列表，须均为已终结状态",
     )
 
 

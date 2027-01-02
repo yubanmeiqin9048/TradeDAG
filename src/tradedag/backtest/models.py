@@ -1429,6 +1429,17 @@ class BacktestDeleteResult:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
+class BacktestBatchDeleteResult:
+    """
+    批量删除持久化回测报告的确认回执。
+    """
+
+    deleted_ids: Annotated[tuple[str, ...], Field(description="成功删除的回测报告标识列表")]
+    missing_ids: Annotated[tuple[str, ...], Field(description="删除时已不存在的回测报告标识列表")] = ()
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
 class BacktestComparisonTarget:
     """
     一个参与并排对比的已完成报告视角。同一份报告可同时选择组合和多个单元。

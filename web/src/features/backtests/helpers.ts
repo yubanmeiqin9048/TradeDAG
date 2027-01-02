@@ -39,6 +39,14 @@ export const metricToneClass = pnlToneClass;
 
 export const MAX_COMPARE = 5;
 
+export function isBacktestReportSelectable(status: BacktestTaskStatus) {
+  return status !== "running" && status !== "queued";
+}
+
+export function isUnitSelectionId(id: string) {
+  return id.includes(":");
+}
+
 export function comparisonId(reportId: string, scopeId = "portfolio") {
   return scopeId === "portfolio" ? reportId : `${reportId}:${scopeId}`;
 }
@@ -52,6 +60,28 @@ export function toggleComparison(ids: string[], id: string, checked: boolean) {
   if (!checked) return ids.filter((item) => item !== id);
   if (ids.includes(id) || ids.length >= MAX_COMPARE) return ids;
   return [...ids, id];
+}
+
+export function toggleSelection(ids: readonly string[], id: string, checked: boolean) {
+  if (!checked) return ids.filter((item) => item !== id);
+  if (ids.includes(id)) return [...ids];
+  return [...ids, id];
+}
+
+export function mergeSelection(ids: readonly string[], addIds: readonly string[]) {
+  const existing = new Set(ids);
+  const appended: string[] = [];
+  for (const id of addIds) {
+    if (!existing.has(id)) {
+      existing.add(id);
+      appended.push(id);
+    }
+  }
+  return appended.length > 0 ? [...ids, ...appended] : [...ids];
+}
+
+export function removeReportsFromSelection(ids: readonly string[], reportIds: ReadonlySet<string>) {
+  return ids.filter((id) => !reportIds.has(comparisonTarget(id).report_id));
 }
 
 export const DATE_PRESETS: readonly { key: DatePresetKey; label: string }[] = [

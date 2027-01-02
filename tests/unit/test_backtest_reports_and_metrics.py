@@ -995,11 +995,37 @@ def test_async_backtest_cooperative_cancel_and_restart_interrupted_convergence(
 
         task_config = {"workflows": [{"workflow_id": wf_id}], "start_date": D1.isoformat(), "end_date": D3.isoformat()}
         second = http.post("/api/workbench/backtests", json={**task_config, "name": "占用另一执行线程"}).json()
+        cancelled_ids: list[str] = []
         for index in range(4):
             queued = http.post("/api/workbench/backtests", json={**task_config, "name": f"排队取消{index}"}).json()
             path = f"/api/workbench/backtests/{queued['report_id']}"
             assert http.get(path).json()["summary"]["status"] == "queued"
             assert http.post(f"{path}/cancel").json()["status"] == "cancelled"
+            cancelled_ids.append(queued["report_id"])
+
+        blocked_batch = http.post(
+            "/api/workbench/backtests/batch-delete",
+            json={"report_ids": [cancel_id, cancelled_ids[0]]},
+        )
+        assert blocked_batch.status_code == 409
+        assert http.get(f"/api/workbench/backtests/{cancelled_ids[0]}").status_code == 200
+
+        empty_batch = http.post("/api/workbench/backtests/batch-delete", json={"report_ids": []})
+        assert empty_batch.status_code == 422
+
+        batch_resp = http.post(
+            "/api/workbench/backtests/batch-delete",
+            json={"report_ids": [*cancelled_ids[:2], cancelled_ids[0], "bt-missing-id"]},
+        )
+        assert batch_resp.status_code == 200, batch_resp.text
+        assert batch_resp.json() == {
+            "deleted_ids": cancelled_ids[:2],
+            "missing_ids": ["bt-missing-id"],
+        }
+        for deleted_id in cancelled_ids[:2]:
+            assert http.get(f"/api/workbench/backtests/{deleted_id}").status_code == 404
+        assert http.get(f"/api/workbench/backtests/{cancelled_ids[2]}").status_code == 200
+
         assert http.post(f"/api/workbench/backtests/{second['report_id']}/cancel").is_success
         cancel_resp = http.post(f"/api/workbench/backtests/{cancel_id}/cancel")
         assert cancel_resp.status_code == 200, cancel_resp.text

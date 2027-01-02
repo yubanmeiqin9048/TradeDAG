@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   ChevronRight,
+  GitCompareArrows,
   History,
   Pencil,
   Plus,
@@ -12,7 +13,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 
 import { backtestReportQueryOptions, backtestsListQueryOptions } from "@/shared/api/queries";
 import {
@@ -27,6 +28,7 @@ import { Badge } from "@/shared/ui/badge";
 import { ErrorBanner } from "@/shared/ui/banner";
 import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
+import { Checkbox } from "@/shared/ui/checkbox";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
 import { PaginationBar, usePagination } from "@/shared/ui/pagination";
@@ -45,6 +47,7 @@ import {
 } from "@/shared/ui/table";
 import { toast } from "@/shared/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
+import { Tip } from "@/shared/ui/tooltip";
 import { useAction } from "@/shared/hooks/use-command";
 import { beijingDateTime, roundDecimal, shortId, unsignedRatioPercent, yuan } from "@/shared/lib/format";
 import { refetchAll } from "@/shared/lib/query";
@@ -53,12 +56,29 @@ import { cn } from "@/shared/lib/utils";
 import { CreateBacktestSheet } from "./create-sheet";
 import { EditBacktestDialog } from "./edit-dialog";
 import {
+  MAX_COMPARE,
   TASK_STATUS_META,
+  comparisonId,
+  comparisonTarget,
   formatBenchmarkSecurity,
+  isBacktestReportSelectable,
+  isUnitSelectionId,
   maxDrawdownPercent,
+  mergeSelection,
   metricToneClass,
+  removeReportsFromSelection,
   signedRatioPercent,
+  toggleSelection,
 } from "./helpers";
+
+const MIN_COMPARE = 2;
+const SELECT_ALL_PAGE_SIZE = 200;
+const BATCH_DELETE_PREVIEW_LIMIT = 5;
+
+type SelectedReportMeta = {
+  name: string;
+  status: BacktestTaskStatus;
+};
 
 type StatusFilterKey = "all" | "running" | "completed" | "cancelled" | "abnormal";
 
@@ -87,11 +107,9 @@ function serverStatuses(filter: StatusFilterKey): BacktestTaskStatus[] | undefin
 }
 
 export interface BacktestReportListViewProps {
-  headerActionsExtra?: ReactNode;
-  renderSelectionHead?: () => ReactNode;
-  renderSelectionCell?: (report: BacktestReportSummary, unit?: BacktestReportSummary["units"][number]) => ReactNode;
-  initialExpanded?: string[];
-  onReportDeleted?: (reportId: string) => void;
+  selectedIds?: string[];
+  onSelectedIdsChange?: (updater: string[] | ((prev: string[]) => string[])) => void;
+  onCompare?: (ids: string[]) => void;
 }
 
 function PerformanceCells({
@@ -127,10 +145,14 @@ function PerformanceCells({
 
 function UnitRows({
   report,
-  renderSelectionCell,
+  hasSelection,
+  selectedSet,
+  onToggleUnit,
 }: {
   report: BacktestReportSummary;
-  renderSelectionCell: BacktestReportListViewProps["renderSelectionCell"];
+  hasSelection: boolean;
+  selectedSet: ReadonlySet<string>;
+  onToggleUnit?: (report: BacktestReportSummary, unitId: string, checked: boolean) => void;
 }) {
   const detail = useQuery(backtestReportQueryOptions(report.report_id));
   const scopes = new Map(detail.data?.units.map((scope) => [scope.scope_id, scope]));
@@ -138,7 +160,7 @@ function UnitRows({
     <>
       {detail.error && (
         <DataTableRow>
-          <td colSpan={renderSelectionCell ? 10 : 9} className="p-2 whitespace-normal">
+          <td colSpan={hasSelection ? 10 : 9} className="p-2 whitespace-normal">
             <ErrorBanner error={detail.error} />
             <Button size="sm" variant="ghost" onClick={() => void detail.refetch()}>重新加载单元绩效</Button>
           </td>
@@ -146,17 +168,24 @@ function UnitRows({
       )}
       {report.units.map((unit) => {
         const scope = scopes.get(unit.unit_id);
+        const id = comparisonId(report.report_id, unit.unit_id);
         return (
           <DataTableRow key={unit.unit_id} className="bg-inset/40">
-            {renderSelectionCell && (
+            {hasSelection && (
               <td className="py-2 pr-1 pl-3 align-middle">
-                <div className="flex items-center">{renderSelectionCell(report, unit)}</div>
+                <div className="flex items-center">
+                  <Checkbox
+                    aria-label={`勾选对比单元 ${report.name} · ${unit.name}`}
+                    checked={selectedSet.has(id)}
+                    onCheckedChange={(checked) => onToggleUnit?.(report, unit.unit_id, Boolean(checked))}
+                  />
+                </div>
               </td>
             )}
             <td
               className={cn(
                 "sticky left-0 z-10 min-w-0 bg-inset py-2 pr-2 align-middle",
-                renderSelectionCell ? "pl-6" : "pl-7",
+                hasSelection ? "pl-6" : "pl-7",
               )}
               colSpan={2}
             >
@@ -194,13 +223,13 @@ function UnitRows({
 }
 
 export function BacktestReportListView({
-  headerActionsExtra,
-  renderSelectionHead,
-  renderSelectionCell,
-  initialExpanded = [],
-  onReportDeleted,
+  selectedIds = [],
+  onSelectedIdsChange,
+  onCompare,
 }: BacktestReportListViewProps = {}) {
-  const [expanded, setExpanded] = useState(initialExpanded);
+  const [expanded, setExpanded] = useState<string[]>(() =>
+    selectedIds.filter(isUnitSelectionId).map((id) => comparisonTarget(id).report_id),
+  );
   const [createOpen, setCreateOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilterKey>("all");
   const [searchInput, setSearchInput] = useState("");
@@ -211,7 +240,10 @@ export function BacktestReportListView({
   });
   const [editingReport, setEditingReport] = useState<BacktestReportSummary | null>(null);
   const [deletingReport, setDeletingReport] = useState<BacktestReportSummary | null>(null);
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [selectedMeta, setSelectedMeta] = useState<Record<string, SelectedReportMeta>>({});
+  const [selectedAllScope, setSelectedAllScope] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSearchQuery(searchInput.trim()), 150);
@@ -270,10 +302,150 @@ export function BacktestReportListView({
     statusFilter,
   ]);
 
-  const displayedItems = listQuery.data?.items ?? [];
+  const displayedItems = useMemo(() => listQuery.data?.items ?? [], [listQuery.data?.items]);
+  const displayedById = useMemo(
+    () => new Map(displayedItems.map((item) => [item.report_id, item])),
+    [displayedItems],
+  );
+
+  const hasSelection = Boolean(onSelectedIdsChange);
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectableReports = useMemo(
+    () => displayedItems.filter((item) => isBacktestReportSelectable(item.status)),
+    [displayedItems],
+  );
+  const selectedPageReportCount = useMemo(
+    () => selectableReports.filter((item) => selectedSet.has(item.report_id)).length,
+    [selectableReports, selectedSet],
+  );
+  const allPageSelected =
+    selectableReports.length > 0 && selectedPageReportCount === selectableReports.length;
+  const somePageSelected = selectedPageReportCount > 0 && !allPageSelected;
+  const selectedReportIds = useMemo(
+    () => selectedIds.filter((id) => !isUnitSelectionId(id)),
+    [selectedIds],
+  );
+  const selectedUnitIds = useMemo(
+    () => selectedIds.filter((id) => isUnitSelectionId(id)),
+    [selectedIds],
+  );
+
+  const resolveReportMeta = (reportId: string): SelectedReportMeta | undefined => {
+    const live = displayedById.get(reportId);
+    if (live) return { name: live.name, status: live.status };
+    return selectedMeta[reportId];
+  };
+
+  const rememberReports = (reports: readonly BacktestReportSummary[]) => {
+    if (reports.length === 0) return;
+    setSelectedMeta((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const item of reports) {
+        const curr = prev[item.report_id];
+        if (!curr || curr.name !== item.name || curr.status !== item.status) {
+          next[item.report_id] = { name: item.name, status: item.status };
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  };
+
+  const filterScopeKey = JSON.stringify([statusFilter, searchQuery]);
+  const totalCount = listQuery.data?.total ?? 0;
 
   const cancelAction = useAction(async (reportId: string) => api.cancelBacktest(reportId));
   const deleteAction = useAction(async (reportId: string) => api.deleteBacktestReport(reportId));
+  const batchDeleteAction = useAction(async (reportIds: string[]) =>
+    api.batchDeleteBacktestReports({ report_ids: reportIds }),
+  );
+  const selectAllMatchingAction = useAction(async () => {
+    const collected: BacktestReportSummary[] = [];
+    let offset = 0;
+    let total = Infinity;
+    while (offset < total) {
+      const page = await api.listBacktests({
+        ...(statuses ? { status: statuses } : {}),
+        ...(searchQuery ? { query: searchQuery } : {}),
+        sort: sortState.sort,
+        order: sortState.order,
+        offset,
+        limit: SELECT_ALL_PAGE_SIZE,
+      });
+      total = page.total;
+      if (page.items.length === 0) break;
+      collected.push(...page.items);
+      offset += page.items.length;
+    }
+    return collected;
+  });
+
+  const handleToggleReport = (report: BacktestReportSummary, checked: boolean) => {
+    if (!onSelectedIdsChange) return;
+    if (checked) {
+      rememberReports([report]);
+    } else {
+      setSelectedAllScope(null);
+    }
+    onSelectedIdsChange((prev) => toggleSelection(prev, report.report_id, checked));
+  };
+
+  const handleToggleUnit = (report: BacktestReportSummary, unitId: string, checked: boolean) => {
+    if (!onSelectedIdsChange) return;
+    if (checked) {
+      rememberReports([report]);
+    }
+    onSelectedIdsChange((prev) =>
+      toggleSelection(prev, comparisonId(report.report_id, unitId), checked),
+    );
+  };
+
+  const handleSelectCurrentPage = () => {
+    if (!onSelectedIdsChange || selectableReports.length === 0) return;
+    rememberReports(selectableReports);
+    const pageIds = selectableReports.map((item) => item.report_id);
+    onSelectedIdsChange((prev) => mergeSelection(prev, pageIds));
+  };
+
+  const handleTogglePageSelectAll = (checked: boolean) => {
+    if (!onSelectedIdsChange || selectableReports.length === 0) return;
+    if (checked) {
+      handleSelectCurrentPage();
+      return;
+    }
+    const pageIdSet = new Set(selectableReports.map((item) => item.report_id));
+    setSelectedAllScope(null);
+    onSelectedIdsChange((prev) => prev.filter((id) => !pageIdSet.has(id)));
+  };
+
+  const handleSelectAllMatching = async () => {
+    if (!onSelectedIdsChange) return;
+    const allItems = await selectAllMatchingAction.run();
+    if (!allItems) return;
+    const selectable = allItems.filter((item) => isBacktestReportSelectable(item.status));
+    const skippedRunning = allItems.length - selectable.length;
+    rememberReports(selectable);
+    onSelectedIdsChange((prev) =>
+      mergeSelection(
+        prev,
+        selectable.map((item) => item.report_id),
+      ),
+    );
+    setSelectedAllScope(filterScopeKey);
+    if (skippedRunning > 0) {
+      toast.info(
+        `已全选 ${selectable.length} 份可操作报告`,
+        `已跳过 ${skippedRunning} 项运行中任务`,
+      );
+    }
+  };
+
+  const handleClearSelection = () => {
+    setSelectedAllScope(null);
+    setSelectedMeta({});
+    onSelectedIdsChange?.([]);
+  };
 
   const handleCancel = async (task: BacktestReportSummary) => {
     setCancellingId(task.report_id);
@@ -293,14 +465,148 @@ export function BacktestReportListView({
     const targetId = deletingReport.report_id;
     const res = await deleteAction.run(targetId);
     if (res) {
-      onReportDeleted?.(targetId);
+      const removed = new Set([targetId]);
+      onSelectedIdsChange?.((prev) => removeReportsFromSelection(prev, removed));
+      setSelectedMeta((prev) => {
+        if (!(targetId in prev)) return prev;
+        const next = { ...prev };
+        delete next[targetId];
+        return next;
+      });
+      setSelectedAllScope(null);
       toast.success("已删除历史回测报告", deletingReport.name);
       await refetchAll(listQuery, activeTasksQuery.isEnabled && activeTasksQuery);
     }
   };
 
+  const handleConfirmBatchDelete = async () => {
+    if (selectedReportIds.length === 0) return;
+    const targetIds = [...selectedReportIds];
+    const res = await batchDeleteAction.run(targetIds);
+    if (res) {
+      const removed = new Set([...res.deleted_ids, ...res.missing_ids]);
+      onSelectedIdsChange?.((prev) => removeReportsFromSelection(prev, removed));
+      setSelectedMeta((prev) => {
+        const next = { ...prev };
+        for (const id of removed) delete next[id];
+        return next;
+      });
+      setSelectedAllScope(null);
+      if (res.deleted_ids.length > 0 && res.missing_ids.length === 0) {
+        toast.success(`已删除 ${res.deleted_ids.length} 份历史回测报告`);
+      } else if (res.deleted_ids.length > 0) {
+        toast.success(
+          `已删除 ${res.deleted_ids.length} 份历史回测报告`,
+          `另有 ${res.missing_ids.length} 份已不存在`,
+        );
+      } else {
+        toast.info("所选回测报告已不存在");
+      }
+      await refetchAll(listQuery, activeTasksQuery.isEnabled && activeTasksQuery);
+    }
+  };
+
+  const hasNonCompletedSelected = selectedIds.some((id) => {
+    const meta = resolveReportMeta(comparisonTarget(id).report_id);
+    return meta != null && meta.status !== "completed";
+  });
+  const canCompare =
+    !hasNonCompletedSelected &&
+    selectedIds.length >= MIN_COMPARE &&
+    selectedIds.length <= MAX_COMPARE;
+  const compareLabel = selectedIds.length
+    ? `并排对比（${selectedIds.length}）`
+    : "并排对比（选 2–5 项）";
+  const compareTip = canCompare
+    ? "对比收益、回撤、配置和成交差异"
+    : hasNonCompletedSelected
+      ? "仅已完成的回测报告可参与并排对比，请取消勾选未完成项"
+      : selectedIds.length > MAX_COMPARE
+        ? `并排对比最多支持 ${MAX_COMPARE} 个组合或单元，当前已勾选 ${selectedIds.length} 项`
+        : "勾选 2 至 5 个已完成报告或单元，展开已完成报告可选单元";
+
+  const canSelectAllMatching =
+    allPageSelected && totalCount > displayedItems.length && selectedAllScope !== filterScopeKey;
+
+  const selectionSummaryLabel =
+    selectedReportIds.length > 0 && selectedUnitIds.length > 0
+      ? `已选 ${selectedReportIds.length} 份报告、${selectedUnitIds.length} 个单元`
+      : selectedReportIds.length > 0
+        ? `已选 ${selectedReportIds.length} 份报告`
+        : `已选 ${selectedUnitIds.length} 个单元`;
+
+  const batchDeletePreviewNames = selectedReportIds
+    .slice(0, BATCH_DELETE_PREVIEW_LIMIT)
+    .map((id) => resolveReportMeta(id)?.name ?? id);
+  const batchDeleteOverflowCount = Math.max(
+    0,
+    selectedReportIds.length - batchDeletePreviewNames.length,
+  );
+
+  const selectionBar =
+    hasSelection && selectedIds.length > 0 ? (
+      <div
+        role="region"
+        aria-label="已选回测报告批量操作"
+        className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/60 px-3 py-1.5"
+      >
+        <div className="flex flex-wrap items-center gap-2 text-xs text-body">
+          <span className="font-medium text-foreground">{selectionSummaryLabel}</span>
+          {selectableReports.length > 0 && !allPageSelected && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-6 px-2 text-xs text-primary hover:text-primary"
+              onClick={handleSelectCurrentPage}
+            >
+              全选本页（{selectableReports.length}）
+            </Button>
+          )}
+          {canSelectAllMatching && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              pending={selectAllMatchingAction.pending}
+              pendingText="全选中…"
+              className="h-6 px-2 text-xs text-primary hover:text-primary"
+              onClick={() => void handleSelectAllMatching()}
+            >
+              全选全部（共 {totalCount} 份）
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-6 gap-1 px-2 text-xs text-muted-foreground"
+            onClick={handleClearSelection}
+          >
+            <X className="size-3" />
+            清空勾选
+          </Button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {selectedReportIds.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => setBatchDeleteOpen(true)}
+              className="h-7 gap-1.5 text-fail-fg hover:border-fail-border hover:bg-fail-surface"
+            >
+              <Trash2 className="size-3.5" />
+              删除所选（{selectedReportIds.length}）
+            </Button>
+          )}
+        </div>
+      </div>
+    ) : null;
+
   const hasFilters = statusFilter !== "all" || Boolean(searchQuery);
-  const hasSelectionColumn = Boolean(renderSelectionHead || renderSelectionCell);
+  const hasSelectionColumn = hasSelection;
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col gap-3 overflow-hidden px-3 py-3 sm:px-4 sm:py-3.5">
@@ -347,7 +653,23 @@ export function BacktestReportListView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {headerActionsExtra}
+          {onCompare && (
+            <Tip content={compareTip}>
+              <span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={canCompare ? "primary" : "secondary"}
+                  disabled={!canCompare}
+                  onClick={() => onCompare(selectedIds)}
+                  className="gap-1.5"
+                >
+                  <GitCompareArrows className="size-3.5" />
+                  {compareLabel}
+                </Button>
+              </span>
+            </Tip>
+          )}
           <RefreshButton
             tip="刷新回测任务与报告列表"
             aria-label="刷新回测任务与报告列表"
@@ -366,11 +688,17 @@ export function BacktestReportListView({
         </div>
       </section>
 
-      {(listQuery.error || cancelAction.error || deleteAction.error) && (
+      {(listQuery.error ||
+        cancelAction.error ||
+        deleteAction.error ||
+        batchDeleteAction.error ||
+        selectAllMatchingAction.error) && (
         <div className="flex-none space-y-2">
           {listQuery.error && <ErrorBanner error={listQuery.error} />}
           {cancelAction.error && <ErrorBanner error={cancelAction.error} />}
           {deleteAction.error && <ErrorBanner error={deleteAction.error} />}
+          {batchDeleteAction.error && <ErrorBanner error={batchDeleteAction.error} />}
+          {selectAllMatchingAction.error && <ErrorBanner error={selectAllMatchingAction.error} />}
         </div>
       )}
 
@@ -468,6 +796,7 @@ export function BacktestReportListView({
         </Card>
       ) : displayedItems.length === 0 ? (
         <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {selectionBar}
           <div className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto">
             <EmptyState
               icon={History}
@@ -496,6 +825,7 @@ export function BacktestReportListView({
         </Card>
       ) : (
         <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {selectionBar}
           <DataTable
             containerClassName="min-h-0 flex-1 overflow-auto"
             className={cn(
@@ -519,7 +849,29 @@ export function BacktestReportListView({
               <tr>
                 {hasSelectionColumn && (
                   <DataTableHead className="pr-1 pl-3 first:pl-3">
-                    {renderSelectionHead?.()}
+                    <div className="flex items-center">
+                      <Tip
+                        content={
+                          selectableReports.length === 0
+                            ? "当前页无可勾选的已终结回测报告"
+                            : allPageSelected
+                              ? "取消全选当前页"
+                              : "全选当前页可操作报告"
+                        }
+                      >
+                        <span className="inline-flex">
+                          <Checkbox
+                            aria-label="全选当前页回测报告"
+                            checked={allPageSelected}
+                            indeterminate={somePageSelected}
+                            disabled={selectableReports.length === 0}
+                            onCheckedChange={(checked) =>
+                              handleTogglePageSelectAll(Boolean(checked))
+                            }
+                          />
+                        </span>
+                      </Tip>
+                    </div>
                   </DataTableHead>
                 )}
                 <SortableHead
@@ -606,7 +958,27 @@ export function BacktestReportListView({
                     <DataTableRow>
                       {hasSelectionColumn && (
                         <td className="py-2 pr-1 pl-3 align-middle">
-                          <div className="flex items-center">{renderSelectionCell?.(report)}</div>
+                          <div className="flex items-center">
+                            {isRunning ? (
+                              <Tip content="运行中的回测任务不可对比或删除，请先取消">
+                                <span className="inline-flex">
+                                  <Checkbox
+                                    aria-label={`勾选报告 ${report.name}`}
+                                    checked={false}
+                                    disabled
+                                  />
+                                </span>
+                              </Tip>
+                            ) : (
+                              <Checkbox
+                                aria-label={`勾选报告 ${report.name}`}
+                                checked={selectedSet.has(report.report_id)}
+                                onCheckedChange={(checked) =>
+                                  handleToggleReport(report, Boolean(checked))
+                                }
+                              />
+                            )}
+                          </div>
                         </td>
                       )}
                       <td
@@ -771,7 +1143,12 @@ export function BacktestReportListView({
                       </td>
                     </DataTableRow>
                     {hasUnits && isExpanded && (
-                      <UnitRows report={report} renderSelectionCell={renderSelectionCell} />
+                      <UnitRows
+                        report={report}
+                        hasSelection={hasSelectionColumn}
+                        selectedSet={selectedSet}
+                        onToggleUnit={handleToggleUnit}
+                      />
                     )}
                   </Fragment>
                 );
@@ -826,6 +1203,47 @@ export function BacktestReportListView({
         confirmLabel="确认删除"
         pending={deleteAction.pending}
         onConfirm={handleConfirmDelete}
+      />
+
+      <ConfirmDialog
+        open={batchDeleteOpen && selectedReportIds.length > 0}
+        onOpenChange={setBatchDeleteOpen}
+        tone="danger"
+        title={
+          selectedReportIds.length === 1
+            ? "确认删除回测报告"
+            : `确认删除 ${selectedReportIds.length} 份回测报告`
+        }
+        description={
+          selectedReportIds.length === 1 ? (
+            <>
+              永久删除报告「{batchDeletePreviewNames[0]}」及对应的资产快照、交易明细与轮次记录。删除后无法恢复。
+            </>
+          ) : (
+            <>
+              永久删除已选的 {selectedReportIds.length} 份历史回测报告及对应的资产快照、交易明细与轮次记录。删除后无法恢复。
+            </>
+          )
+        }
+        details={
+          selectedReportIds.length > 1 ? (
+            <ul className="space-y-1">
+              {batchDeletePreviewNames.map((name, idx) => (
+                <li key={`${selectedReportIds[idx]}`} className="truncate">
+                  · {name}
+                </li>
+              ))}
+              {batchDeleteOverflowCount > 0 && (
+                <li className="text-muted-foreground">
+                  …及其他 {batchDeleteOverflowCount} 份报告
+                </li>
+              )}
+            </ul>
+          ) : undefined
+        }
+        confirmLabel="确认删除"
+        pending={batchDeleteAction.pending}
+        onConfirm={handleConfirmBatchDelete}
       />
     </div>
   );

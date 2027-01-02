@@ -1163,6 +1163,40 @@ class BacktestStore:
                     conn.execute("ROLLBACK")
                 raise
 
+    def delete_reports(self, report_ids: Sequence[str]) -> tuple[str, ...]:
+        unique_ids = tuple(dict.fromkeys(report_ids))
+        if not unique_ids:
+            return ()
+        chunk_size = 500
+        with self._lock:
+            conn = self._require_conn()
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                existing: set[str] = set()
+                for offset in range(0, len(unique_ids), chunk_size):
+                    chunk = unique_ids[offset : offset + chunk_size]
+                    placeholders = ",".join("?" for _ in chunk)
+                    rows = conn.execute(
+                        f"SELECT report_id FROM backtest_reports WHERE report_id IN ({placeholders})",
+                        chunk,
+                    ).fetchall()
+                    existing.update(str(row[0]) for row in rows)
+                if existing:
+                    existing_list = [rid for rid in unique_ids if rid in existing]
+                    for offset in range(0, len(existing_list), chunk_size):
+                        chunk = existing_list[offset : offset + chunk_size]
+                        placeholders = ",".join("?" for _ in chunk)
+                        conn.execute(
+                            f"DELETE FROM backtest_reports WHERE report_id IN ({placeholders})",
+                            chunk,
+                        )
+                conn.execute("COMMIT")
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+        return tuple(rid for rid in unique_ids if rid in existing)
+
     def load_report_core(self, report_id: str) -> StoredReportCore | None:
         with self._lock:
             conn = self._require_conn()

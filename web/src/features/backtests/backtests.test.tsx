@@ -2616,3 +2616,169 @@ it("回测报告概览与四项分析视图在宽屏直接锁定一屏高度而�
   await screen.findByRole("region", { name: "卖出原单统计" });
   assertOneScreenContainer();
 });
+
+it("历史回测列表支持多选后全选当前页与批量删除，同时自动跳过运行中任务并保持单元勾选语义", async () => {
+  const user = userEvent.setup();
+  mockBaseShell();
+
+  const running = makeReportSummary({
+    report_id: "bt-bulk-run",
+    name: "运行中策略回测",
+    status: "running",
+  });
+  const done1 = makeReportSummary({
+    report_id: "bt-bulk-done-1",
+    name: "已完成双因子甲",
+    status: "completed",
+  });
+  const done2 = makeReportSummary({
+    report_id: "bt-bulk-done-2",
+    name: "已完成双因子乙",
+    status: "completed",
+  });
+  const failed = makeReportSummary({
+    report_id: "bt-bulk-fail",
+    name: "失败回测记录",
+    status: "failed",
+    status_reason: "历史行情缺失",
+  });
+  const cancelled = makeReportSummary({
+    report_id: "bt-bulk-cancel",
+    name: "已取消回测记录",
+    status: "cancelled",
+  });
+
+  let currentItems = [running, done1, done2, failed, cancelled];
+  vi.spyOn(api, "listBacktests").mockImplementation(async (query) => {
+    let items = currentItems;
+    if (query?.status?.length) {
+      items = items.filter((item) => query.status!.includes(item.status));
+    }
+    return { items, total: items.length, refreshed_at: NOW };
+  });
+  const batchDeleteSpy = vi
+    .spyOn(api, "batchDeleteBacktestReports")
+    .mockImplementation(async ({ report_ids }) => {
+      const idSet = new Set(report_ids);
+      currentItems = currentItems.filter((item) => !idSet.has(item.report_id));
+      return { deleted_ids: report_ids, missing_ids: [] };
+    });
+
+  window.history.replaceState(null, "", "#/backtests");
+  renderApp();
+
+  expect(await screen.findByText("已完成双因子甲")).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "勾选报告 运行中策略回测" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  expect(screen.queryByRole("region", { name: "已选回测报告批量操作" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("checkbox", { name: "勾选报告 已完成双因子甲" }));
+
+  const batchBar = screen.getByRole("region", { name: "已选回测报告批量操作" });
+  expect(within(batchBar).getByText("已选 1 份报告")).toBeInTheDocument();
+  expect(within(batchBar).getByRole("button", { name: "全选本页（4）" })).toBeEnabled();
+  expect(within(batchBar).getByRole("button", { name: "删除所选（1）" })).toBeEnabled();
+
+  const selectAllHead = screen.getByRole("checkbox", { name: "全选当前页回测报告" });
+  expect(selectAllHead).toHaveAttribute("aria-checked", "mixed");
+
+  await user.click(within(batchBar).getByRole("button", { name: "全选本页（4）" }));
+  expect(selectAllHead).toBeChecked();
+  expect(within(batchBar).getByText("已选 4 份报告")).toBeInTheDocument();
+  expect(within(batchBar).queryByRole("button", { name: /全选本页/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "勾选报告 失败回测记录" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "勾选报告 已取消回测记录" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "勾选报告 运行中策略回测" })).not.toBeChecked();
+  expect(screen.getByRole("button", { name: "并排对比（4）" })).toBeDisabled();
+
+  await user.click(selectAllHead);
+  expect(screen.queryByRole("region", { name: "已选回测报告批量操作" })).not.toBeInTheDocument();
+
+  await user.click(selectAllHead);
+  const reopenedBar = screen.getByRole("region", { name: "已选回测报告批量操作" });
+  await user.click(within(reopenedBar).getByRole("button", { name: "删除所选（4）" }));
+
+  const dialog = await screen.findByRole("alertdialog", { name: "确认删除 4 份回测报告" });
+  expect(within(dialog).getByText(/已完成双因子甲/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/失败回测记录/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "确认删除" }));
+
+  await waitFor(() => {
+    expect(batchDeleteSpy).toHaveBeenCalledWith({
+      report_ids: ["bt-bulk-done-1", "bt-bulk-done-2", "bt-bulk-fail", "bt-bulk-cancel"],
+    });
+  });
+  await waitFor(() => {
+    expect(screen.queryByText("已完成双因子甲")).not.toBeInTheDocument();
+  });
+  expect(screen.queryByRole("region", { name: "已选回测报告批量操作" })).not.toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "全选当前页回测报告" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+}, 15_000);
+
+it("历史回测列表分页场景支持全选本页后继续全选全部匹配报告并一次批量删除", async () => {
+  const user = userEvent.setup();
+  mockBaseShell();
+
+  const allReports = Array.from({ length: 23 }, (_, idx) =>
+    makeReportSummary({
+      report_id: `bt-page-${idx + 1}`,
+      name: `分页回测报告-${idx + 1}`,
+      status: idx === 22 ? "failed" : "completed",
+    }),
+  );
+  let remaining = [...allReports];
+
+  vi.spyOn(api, "listBacktests").mockImplementation(async (query) => {
+    if (query?.status?.includes("running")) {
+      return { items: [], total: 0, refreshed_at: NOW };
+    }
+    const offset = query?.offset ?? 0;
+    const limit = query?.limit ?? 20;
+    return {
+      items: remaining.slice(offset, offset + limit),
+      total: remaining.length,
+      refreshed_at: NOW,
+    };
+  });
+  const batchDeleteSpy = vi
+    .spyOn(api, "batchDeleteBacktestReports")
+    .mockImplementation(async ({ report_ids }) => {
+      const idSet = new Set(report_ids);
+      remaining = remaining.filter((item) => !idSet.has(item.report_id));
+      return { deleted_ids: report_ids, missing_ids: [] };
+    });
+
+  window.history.replaceState(null, "", "#/backtests");
+  renderApp();
+
+  expect(await screen.findByText("分页回测报告-1")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("checkbox", { name: "全选当前页回测报告" }));
+  const batchBar = screen.getByRole("region", { name: "已选回测报告批量操作" });
+  expect(within(batchBar).getByText("已选 20 份报告")).toBeInTheDocument();
+
+  const selectAllBtn = within(batchBar).getByRole("button", { name: "全选全部（共 23 份）" });
+  await user.click(selectAllBtn);
+
+  await waitFor(() => {
+    expect(within(batchBar).getByText("已选 23 份报告")).toBeInTheDocument();
+  });
+  expect(within(batchBar).getByRole("button", { name: "删除所选（23）" })).toBeEnabled();
+
+  await user.click(within(batchBar).getByRole("button", { name: "删除所选（23）" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "确认删除 23 份回测报告" });
+  expect(within(dialog).getByText(/及其他 18 份报告/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "确认删除" }));
+
+  await waitFor(() => {
+    expect(batchDeleteSpy).toHaveBeenCalledWith({
+      report_ids: allReports.map((item) => item.report_id),
+    });
+  });
+  expect(await screen.findByText("尚无历史回测报告")).toBeInTheDocument();
+}, 15_000);

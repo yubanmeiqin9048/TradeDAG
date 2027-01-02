@@ -2088,26 +2088,25 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
 
     expect(await screen.findByText("标准撮合基线报告")).toBeInTheDocument();
 
-    const runningCheckbox = screen.getByRole("checkbox", { name: "勾选对比报告 运行中早盘回测" });
+    const runningCheckbox = screen.getByRole("checkbox", { name: "勾选报告 运行中早盘回测" });
     expect(runningCheckbox).toHaveAttribute("aria-disabled", "true");
 
     expect(screen.getByRole("button", { name: /并排对比/ })).toBeDisabled();
 
-    await user.click(screen.getByRole("checkbox", { name: "勾选对比报告 标准撮合基线报告" }));
+    await user.click(screen.getByRole("checkbox", { name: "勾选报告 标准撮合基线报告" }));
     expect(screen.getByRole("button", { name: /并排对比/ })).toBeDisabled();
 
-    await user.click(screen.getByRole("checkbox", { name: "勾选对比报告 精细分笔严苛费率报告" }));
-    await user.click(screen.getByRole("checkbox", { name: "勾选对比报告 画布转存草稿扩区报告" }));
-    await user.click(screen.getByRole("checkbox", { name: "勾选对比报告 第四份候选报告" }));
-    await user.click(screen.getByRole("checkbox", { name: "勾选对比报告 第五份候选报告" }));
+    await user.click(screen.getByRole("checkbox", { name: "勾选报告 精细分笔严苛费率报告" }));
+    await user.click(screen.getByRole("checkbox", { name: "勾选报告 画布转存草稿扩区报告" }));
+    await user.click(screen.getByRole("checkbox", { name: "勾选报告 第四份候选报告" }));
+    await user.click(screen.getByRole("checkbox", { name: "勾选报告 第五份候选报告" }));
+    await user.click(screen.getByRole("checkbox", { name: "勾选报告 第六份候选报告" }));
 
-    expect(screen.getByRole("checkbox", { name: "勾选对比报告 第六份候选报告" })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
+    expect(screen.getByRole("button", { name: "并排对比（6）" })).toBeDisabled();
 
-    await user.click(screen.getByRole("checkbox", { name: "勾选对比报告 第四份候选报告" }));
-    await user.click(screen.getByRole("checkbox", { name: "勾选对比报告 第五份候选报告" }));
+    await user.click(screen.getByRole("checkbox", { name: "勾选报告 第四份候选报告" }));
+    await user.click(screen.getByRole("checkbox", { name: "勾选报告 第五份候选报告" }));
+    await user.click(screen.getByRole("checkbox", { name: "勾选报告 第六份候选报告" }));
 
     const compareBtn = screen.getByRole("button", { name: /并排对比（3）/ });
     expect(compareBtn).toBeEnabled();

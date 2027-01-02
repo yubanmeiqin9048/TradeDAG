@@ -8,6 +8,7 @@ from tradedag_sdk.types import BEIJING, PositionKey, Security, Side
 
 from tradedag.backtest.models import (
     BacktestAttribution,
+    BacktestBatchDeleteResult,
     BacktestComparisonResponse,
     BacktestConfigPreview,
     BacktestDailyPosition,
@@ -34,6 +35,7 @@ from tradedag.backtest.service import BacktestService
 from tradedag.http.core import AdminDep, Key
 from tradedag.http.forms import (
     BacktestPreviewRequest,
+    BatchDeleteBacktestsRequest,
     CanvasReplayCancelRequest,
     CanvasReplayRequest,
     CompareBacktestsRequest,
@@ -98,6 +100,17 @@ def compare_backtest_reports(
         targets=body.targets,
         benchmark=body.benchmark,
     )
+
+
+@router.post("/backtests/batch-delete", operation_id="batch_delete_backtest_reports")
+def batch_delete_backtest_reports(
+    service: BacktestsDep,
+    body: BatchDeleteBacktestsRequest,
+) -> BacktestBatchDeleteResult:
+    """
+    批量删除多份已终结的历史回测报告。
+    """
+    return service.delete_reports(body.report_ids)
 
 
 @router.post("/backtests", operation_id="create_backtest")

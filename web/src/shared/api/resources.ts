@@ -169,6 +169,7 @@ export type CreateBacktestRequest = Pick<S["CreateBacktestRequest"], "start_date
 export type UpdateBacktestReportRequest = S["UpdateBacktestReportRequest"];
 export type SaveCanvasReplayReportRequest = Partial<S["SaveCanvasReplayReportRequest"]>;
 export type CompareBacktestsRequest = S["CompareBacktestsRequest"];
+export type BatchDeleteBacktestsRequest = S["BatchDeleteBacktestsRequest"];
 export type LockedBacktestWorkflowMeta = S["LockedBacktestWorkflowMeta"];
 export type LockedBacktestConfig = S["LockedBacktestConfig"];
 export type BacktestTaskProgress = S["BacktestTaskProgress"];
@@ -186,6 +187,7 @@ export type BacktestReportDetail = S["BacktestReportDetail"];
 export type BacktestDecision = S["BacktestDecision"];
 export type BacktestRoundSummary = S["BacktestRoundSummary"];
 export type BacktestDeleteResult = S["BacktestDeleteResult"];
+export type BacktestBatchDeleteResult = S["BacktestBatchDeleteResult"];
 export type ComparedBacktestReport = S["ComparedBacktestReport"];
 export type BacktestConfigDiffRow = S["BacktestConfigDiffRow"];
 export type BacktestAlignedComparisonPoint = S["BacktestAlignedComparisonPoint"];
@@ -575,6 +577,10 @@ export const api = {
   deleteBacktestReport: (reportId: string) =>
     openapiCall("DELETE", "/api/workbench/backtests/{report_id}", {
       path: { report_id: reportId },
+    }),
+  batchDeleteBacktestReports: (body: BatchDeleteBacktestsRequest) =>
+    openapiCall("POST", "/api/workbench/backtests/batch-delete", {
+      body,
     }),
   getBacktestAttribution: (reportId: string, query: BacktestAttributionQuery, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/backtests/{report_id}/attribution", {
