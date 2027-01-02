@@ -34,6 +34,9 @@ it("危险确认优先聚焦取消，提交中禁止 Escape 和重复操作，�
   const { rerender } = render(dialog(false));
   const popup = screen.getByRole("alertdialog", { name: "归档交易单元？" });
   expect(popup).toHaveAccessibleDescription("将停止生成新计划。");
+  expect(popup.className).toContain("grid-cols-1");
+  expect(popup.className).toContain("*:min-w-0");
+  expect(screen.getByRole("link", { name: "核对历史记录" }).parentElement?.className).toContain("min-w-0");
   const cancel = screen.getByRole("button", { name: "取消" });
   await waitFor(() => expect(cancel).toHaveFocus());
 

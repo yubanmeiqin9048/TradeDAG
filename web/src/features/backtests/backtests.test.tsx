@@ -578,6 +578,9 @@ it("任务列表实时呈现 SSE 推进进度条与一键取消，并支持状�
     await user.clear(searchBox);
     await screen.findByText("重启中断记录");
 
+    const doneReportLink = screen.getByRole("link", { name: "年度双因子报告" });
+    expect(doneReportLink).toHaveAttribute("href", "/#/backtests/bt-done-1");
+    expect(within(doneReportLink.closest("tr")!).queryByRole("link", { name: /^查看/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "编辑报告 年度双因子报告" }));
     const renameInput = await screen.findByLabelText("报告名称");
     await user.clear(renameInput);
@@ -2191,7 +2194,7 @@ it("历史回测列表页锁定外层一屏高度并在表内采用统一滚动�
     "max-h-[28vh]",
     "overflow-y-auto",
   );
-  expect(table).toHaveClass("table-fixed", "min-w-[1016px]");
+  expect(table).toHaveClass("table-fixed", "min-w-[974px]");
   expect(tableScroll).toHaveClass("w-full", "min-h-0", "flex-1", "overflow-auto");
   expect(screen.getByRole("columnheader", { name: "报告 / 工作流" })).toHaveClass(
     "sticky",

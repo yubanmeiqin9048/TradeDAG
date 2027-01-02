@@ -833,7 +833,7 @@ export function BacktestReportListView({
             containerClassName="min-h-0 flex-1 overflow-auto"
             className={cn(
               "table-fixed",
-              hasSelectionColumn ? "min-w-[1016px]" : "min-w-[978px]",
+              hasSelectionColumn ? "min-w-[974px]" : "min-w-[936px]",
             )}
           >
             <colgroup>
@@ -846,7 +846,7 @@ export function BacktestReportListView({
               <col className="w-[78px] 2xl:w-[88px]" />
               <col className="w-[72px] 2xl:w-[82px]" />
               <col className="w-[112px] 2xl:w-[124px]" />
-              <col className="w-[118px] 2xl:w-[126px]" />
+              <col className="w-[76px] 2xl:w-[88px]" />
             </colgroup>
             <DataTableHeader className="z-20">
               <tr>
@@ -1114,33 +1114,30 @@ export function BacktestReportListView({
 
                       <td className="py-2 pr-3 pl-1 text-right align-middle whitespace-nowrap 2xl:px-3">
                         <div className="inline-flex items-center justify-end gap-0.5 2xl:gap-1">
-                          <Link
-                            to="/backtests/$reportId"
-                            params={{ reportId: report.report_id }}
-                            className="inline-flex h-7 items-center gap-1 rounded-md border border-border-soft bg-card px-2 text-2xs font-medium text-foreground shadow-control transition-colors hover:bg-accent"
-                          >
-                            查看
-                          </Link>
-                          <Button
-                            type="button"
-                            size="icon"
-                            variant="ghost"
-                            aria-label={`编辑报告 ${report.name}`}
-                            onClick={() => setEditingReport(report)}
-                          >
-                            <Pencil className="size-3.5" />
-                          </Button>
-                          {!isRunning && (
+                          <Tip content="编辑报告">
                             <Button
                               type="button"
                               size="icon"
                               variant="ghost"
-                              aria-label={`删除报告 ${report.name}`}
-                              onClick={() => setDeletingReport(report)}
-                              className="text-muted-foreground hover:text-fail-fg"
+                              aria-label={`编辑报告 ${report.name}`}
+                              onClick={() => setEditingReport(report)}
                             >
-                              <Trash2 className="size-3.5" />
+                              <Pencil className="size-3.5" />
                             </Button>
+                          </Tip>
+                          {!isRunning && (
+                            <Tip content="删除报告">
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                aria-label={`删除报告 ${report.name}`}
+                                onClick={() => setDeletingReport(report)}
+                                className="text-muted-foreground hover:text-fail-fg"
+                              >
+                                <Trash2 className="size-3.5" />
+                              </Button>
+                            </Tip>
                           )}
                         </div>
                       </td>
@@ -1231,9 +1228,9 @@ export function BacktestReportListView({
         }
         details={
           selectedReportIds.length > 1 ? (
-            <ul className="space-y-1">
+            <ul className="min-w-0 space-y-1">
               {batchDeletePreviewNames.map((name, idx) => (
-                <li key={`${selectedReportIds[idx]}`} className="truncate">
+                <li key={`${selectedReportIds[idx]}`} className="truncate" title={name}>
                   · {name}
                 </li>
               ))}
