@@ -2140,7 +2140,7 @@ it("报告分栏账本四标签页支持统一分页、每页条数切换、页�
   expect(await within(ledgersRegion).findByText("快照单元-21")).toBeInTheDocument();
 }, 15_000);
 
-it("历史回测列表页锁定外层一屏高度且表内采用固定布局无横向滚动，展开单元行保持逐列对齐", async () => {
+it("历史回测列表页锁定外层一屏高度并在表内采用统一滚动容器，展开单元行保持列跨度一致", async () => {
   const user = userEvent.setup();
   mockBaseShell();
 
@@ -2178,9 +2178,8 @@ it("历史回测列表页锁定外层一屏高度且表内采用固定布局无�
     "max-h-[28vh]",
     "overflow-y-auto",
   );
-  expect(table).toHaveClass("table-fixed");
-  expect(tableScroll).toHaveClass("min-h-0", "flex-1", "overflow-y-auto", "overflow-x-hidden");
-  expect(tableScroll).not.toHaveClass("overflow-x-auto");
+  expect(table).toHaveClass("table-fixed", "min-w-[1016px]");
+  expect(tableScroll).toHaveClass("w-full", "min-h-0", "flex-1", "overflow-auto");
 
   const headerCount = table.querySelectorAll("thead th").length;
   expect(table.querySelectorAll("colgroup col")).toHaveLength(headerCount);

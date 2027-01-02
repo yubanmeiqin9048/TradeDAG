@@ -94,11 +94,6 @@ export interface BacktestReportListViewProps {
   onReportDeleted?: (reportId: string) => void;
 }
 
-const COL_RANGE = "hidden @[600px]:table-cell";
-const COL_DRAWDOWN = "hidden @[600px]:table-cell";
-const COL_EQUITY = "hidden @[760px]:table-cell";
-const COL_SECONDARY_METRIC = "hidden @[980px]:table-cell";
-
 function PerformanceCells({
   metrics,
   equity,
@@ -108,38 +103,24 @@ function PerformanceCells({
   equity?: string | null;
   capital: string;
 }) {
-  const numeric = "px-1.5 py-2 text-right font-mono whitespace-nowrap tabular-nums @[1260px]:px-2.5";
+  const numeric = "px-1.5 py-2 text-right font-mono whitespace-nowrap tabular-nums 2xl:px-2.5";
   return (
     <>
       <td className={cn(numeric, "font-semibold", metricToneClass(metrics.total_return))}>
         {metrics.total_return != null ? signedRatioPercent(metrics.total_return) : "—"}
       </td>
-      <td className={cn(numeric, COL_SECONDARY_METRIC, metricToneClass(metrics.cagr))}>
+      <td className={cn(numeric, metricToneClass(metrics.cagr))}>
         {metrics.cagr != null ? signedRatioPercent(metrics.cagr) : "—"}
       </td>
-      <td className={cn(numeric, COL_DRAWDOWN, Number(metrics.max_drawdown) > 0 && "text-loss-fg")}>
+      <td className={cn(numeric, Number(metrics.max_drawdown) > 0 && "text-loss-fg")}>
         {metrics.max_drawdown != null ? maxDrawdownPercent(metrics.max_drawdown) : "—"}
       </td>
-      <td className={cn(numeric, COL_SECONDARY_METRIC)}>
+      <td className={numeric}>
         {metrics.sharpe_ratio != null ? roundDecimal(metrics.sharpe_ratio, 2) : "—"}
       </td>
-      <td className={cn(numeric, "px-2 @[1260px]:px-2.5", COL_EQUITY, equity == null && "text-faint")}>
+      <td className={cn(numeric, "px-2 2xl:px-2.5", equity == null && "text-faint")}>
         {yuan(equity ?? capital)}
       </td>
-    </>
-  );
-}
-
-function UnitMetricPlaceholderCells({ pending }: { pending: boolean }) {
-  const cellClass = "px-1.5 py-2 text-right font-mono text-faint whitespace-nowrap @[1260px]:px-2.5";
-  const content = pending ? <Skeleton className="ml-auto h-3.5 w-12" /> : "—";
-  return (
-    <>
-      <td className={cellClass}>{content}</td>
-      <td className={cn(cellClass, COL_SECONDARY_METRIC)}>{content}</td>
-      <td className={cn(cellClass, COL_DRAWDOWN)}>{content}</td>
-      <td className={cn(cellClass, COL_SECONDARY_METRIC)}>{content}</td>
-      <td className={cn(cellClass, "px-2 @[1260px]:px-2.5", COL_EQUITY)}>{content}</td>
     </>
   );
 }
@@ -192,7 +173,7 @@ function UnitRows({
                 </Link>
               </div>
             </td>
-            <td className={cn("px-2 py-2 align-middle text-2xs whitespace-nowrap text-muted-foreground", COL_RANGE)}>
+            <td className="px-2 py-2 align-middle text-2xs whitespace-nowrap text-muted-foreground 2xl:px-3">
               <div className="truncate" title={`初始资金 ${yuan(unit.initial_capital)}`}>
                 初始资金 <span className="font-mono tabular-nums">{yuan(unit.initial_capital)}</span>
               </div>
@@ -200,9 +181,11 @@ function UnitRows({
             {scope ? (
               <PerformanceCells metrics={scope.metrics} equity={scope.ending_equity} capital={unit.initial_capital} />
             ) : (
-              <UnitMetricPlaceholderCells pending={detail.isPending} />
+              <td colSpan={5} className="px-3 py-2 text-center text-faint">
+                {detail.isPending ? <Skeleton className="h-4 w-full" /> : "暂无单元绩效"}
+              </td>
             )}
-            <td className="py-2 pr-3 pl-1.5" />
+            <td className="py-2 pr-3 pl-1" />
           </DataTableRow>
         );
       })}
@@ -320,7 +303,7 @@ export function BacktestReportListView({
   const hasSelectionColumn = Boolean(renderSelectionHead || renderSelectionCell);
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col gap-3 overflow-hidden px-3 py-3 sm:px-5 sm:py-4">
+    <div className="flex h-full min-h-0 w-full flex-col gap-3 overflow-hidden px-3 py-3 sm:px-4 sm:py-3.5">
       <section className="flex flex-none flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <ToggleGroup
@@ -512,22 +495,25 @@ export function BacktestReportListView({
           )}
         </Card>
       ) : (
-        <Card className="@container flex min-h-0 flex-1 flex-col overflow-hidden">
+        <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <DataTable
-            containerClassName="min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
-            className="table-fixed"
+            containerClassName="min-h-0 flex-1 overflow-auto"
+            className={cn(
+              "table-fixed",
+              hasSelectionColumn ? "min-w-[1016px]" : "min-w-[978px]",
+            )}
           >
             <colgroup>
-              {hasSelectionColumn && <col className="w-[38px] @[1260px]:w-[42px]" />}
+              {hasSelectionColumn && <col className="w-[38px] 2xl:w-[42px]" />}
               <col />
-              <col className="w-[74px] @[1260px]:w-[82px]" />
-              <col className="hidden w-[176px] @[600px]:table-column @[980px]:w-[188px] @[1260px]:w-[238px]" />
-              <col className="w-[82px] @[1260px]:w-[92px]" />
-              <col className="hidden w-[80px] @[980px]:table-column @[1260px]:w-[88px]" />
-              <col className="hidden w-[80px] @[600px]:table-column @[1260px]:w-[88px]" />
-              <col className="hidden w-[74px] @[980px]:table-column @[1260px]:w-[84px]" />
-              <col className="hidden w-[114px] @[760px]:table-column @[1260px]:w-[126px]" />
-              <col className="w-[74px] @[1260px]:w-[122px]" />
+              <col className="w-[70px] 2xl:w-[80px]" />
+              <col className="w-[182px] 2xl:w-[236px]" />
+              <col className="w-[80px] 2xl:w-[90px]" />
+              <col className="w-[78px] 2xl:w-[88px]" />
+              <col className="w-[78px] 2xl:w-[88px]" />
+              <col className="w-[72px] 2xl:w-[82px]" />
+              <col className="w-[112px] 2xl:w-[124px]" />
+              <col className="w-[118px] 2xl:w-[126px]" />
             </colgroup>
             <DataTableHeader>
               <tr>
@@ -540,16 +526,16 @@ export function BacktestReportListView({
                   active={sortState.sort === "created_at"}
                   order={sortState.order}
                   onSort={() => handleSort("created_at")}
-                  className={cn("px-2.5 @[1260px]:px-3.5", !hasSelectionColumn && "first:pl-3.5")}
+                  className={cn("px-2.5 2xl:px-3.5", !hasSelectionColumn && "first:pl-3")}
                 >
                   报告 / 工作流
                 </SortableHead>
-                <DataTableHead className="px-1.5 @[1260px]:px-2.5">状态</DataTableHead>
+                <DataTableHead className="px-1.5 2xl:px-2.5">状态</DataTableHead>
                 <SortableHead
                   active={sortState.sort === "start_date"}
                   order={sortState.order}
                   onSort={() => handleSort("start_date")}
-                  className={cn("px-2 @[1260px]:px-3", COL_RANGE)}
+                  className="px-2 2xl:px-3"
                 >
                   区间与口径
                 </SortableHead>
@@ -558,7 +544,7 @@ export function BacktestReportListView({
                   active={sortState.sort === "total_return"}
                   order={sortState.order}
                   onSort={() => handleSort("total_return")}
-                  className="px-1.5 @[1260px]:px-2.5"
+                  className="px-1.5 2xl:px-2.5"
                 >
                   总收益率
                 </SortableHead>
@@ -567,7 +553,7 @@ export function BacktestReportListView({
                   active={sortState.sort === "cagr"}
                   order={sortState.order}
                   onSort={() => handleSort("cagr")}
-                  className={cn("px-1.5 @[1260px]:px-2.5", COL_SECONDARY_METRIC)}
+                  className="px-1.5 2xl:px-2.5"
                 >
                   年化收益
                 </SortableHead>
@@ -576,7 +562,7 @@ export function BacktestReportListView({
                   active={sortState.sort === "max_drawdown"}
                   order={sortState.order}
                   onSort={() => handleSort("max_drawdown")}
-                  className={cn("px-1.5 @[1260px]:px-2.5", COL_DRAWDOWN)}
+                  className="px-1.5 2xl:px-2.5"
                 >
                   最大回撤
                 </SortableHead>
@@ -585,7 +571,7 @@ export function BacktestReportListView({
                   active={sortState.sort === "sharpe_ratio"}
                   order={sortState.order}
                   onSort={() => handleSort("sharpe_ratio")}
-                  className={cn("px-1.5 @[1260px]:px-2.5", COL_SECONDARY_METRIC)}
+                  className="px-1.5 2xl:px-2.5"
                 >
                   夏普比率
                 </SortableHead>
@@ -594,11 +580,11 @@ export function BacktestReportListView({
                   active={sortState.sort === "ending_equity"}
                   order={sortState.order}
                   onSort={() => handleSort("ending_equity")}
-                  className={cn("px-2 @[1260px]:px-2.5", COL_EQUITY)}
+                  className="px-2 2xl:px-2.5"
                 >
                   期末资产
                 </SortableHead>
-                <DataTableHead numeric className="pr-3 pl-1.5 last:pr-3 @[1260px]:px-3">
+                <DataTableHead numeric className="pr-3 pl-1 last:pr-3 2xl:px-3">
                   操作
                 </DataTableHead>
               </tr>
@@ -625,8 +611,8 @@ export function BacktestReportListView({
                       )}
                       <td
                         className={cn(
-                          "min-w-0 px-2.5 py-2 align-middle @[1260px]:px-3.5",
-                          !hasSelectionColumn && "pl-3.5",
+                          "min-w-0 px-2.5 py-2 align-middle 2xl:px-3.5",
+                          !hasSelectionColumn && "pl-3",
                         )}
                       >
                         <div className="flex min-w-0 flex-col gap-0.5">
@@ -723,25 +709,20 @@ export function BacktestReportListView({
                         </div>
                       </td>
 
-                      <td className="px-1.5 py-2 align-middle whitespace-nowrap @[1260px]:px-2.5">
+                      <td className="px-1.5 py-2 align-middle whitespace-nowrap 2xl:px-2.5">
                         <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
                       </td>
 
-                      <td
-                        className={cn(
-                          "min-w-0 px-2 py-2 align-middle whitespace-nowrap @[1260px]:px-3",
-                          COL_RANGE,
-                        )}
-                      >
+                      <td className="min-w-0 px-2 py-2 align-middle whitespace-nowrap 2xl:px-3">
                         <div className="flex min-w-0 flex-col gap-0.5 text-2xs" title={rangeTip}>
                           <span className="truncate font-mono text-foreground tabular-nums">
                             {report.start_date} ~ {report.end_date}
-                            <span className="hidden @[1260px]:inline">
+                            <span className="hidden 2xl:inline">
                               （{report.trading_days_count} 日）
                             </span>
                           </span>
                           <span className="truncate text-faint">
-                            <span className="font-mono tabular-nums @[1260px]:hidden">
+                            <span className="font-mono tabular-nums 2xl:hidden">
                               {report.trading_days_count} 日 ·{" "}
                             </span>
                             {modeLabel} · 基准{" "}
@@ -756,12 +737,12 @@ export function BacktestReportListView({
                         capital={report.initial_capital}
                       />
 
-                      <td className="py-2 pr-3 pl-1.5 text-right align-middle whitespace-nowrap @[1260px]:px-3">
-                        <div className="inline-flex items-center justify-end gap-0.5 @[1260px]:gap-1">
+                      <td className="py-2 pr-3 pl-1 text-right align-middle whitespace-nowrap 2xl:px-3">
+                        <div className="inline-flex items-center justify-end gap-0.5 2xl:gap-1">
                           <Link
                             to="/backtests/$reportId"
                             params={{ reportId: report.report_id }}
-                            className="hidden h-7 items-center gap-1 rounded-md border border-border-soft bg-card px-2 text-2xs font-medium text-foreground shadow-control transition-colors hover:bg-accent @[1260px]:inline-flex"
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-border-soft bg-card px-2 text-2xs font-medium text-foreground shadow-control transition-colors hover:bg-accent"
                           >
                             查看
                           </Link>
