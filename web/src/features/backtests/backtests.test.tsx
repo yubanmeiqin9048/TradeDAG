@@ -2139,3 +2139,68 @@ it("报告分栏账本四标签页支持统一分页、每页条数切换、页�
   });
   expect(await within(ledgersRegion).findByText("快照单元-21")).toBeInTheDocument();
 }, 15_000);
+
+it("历史回测列表页锁定外层一屏高度且表内采用固定布局无横向滚动，展开单元行保持逐列对齐", async () => {
+  const user = userEvent.setup();
+  mockBaseShell();
+
+  const detail = makeReportDetailFixture();
+  const running = makeReportSummary({
+    report_id: "bt-layout-run",
+    name: "运行中回测任务",
+    status: "running",
+  });
+  const completed = { ...detail.summary, report_id: "bt-layout-done", name: "已完成多单元报告" };
+
+  let resolveDetail!: (value: BacktestReportDetail) => void;
+  vi.spyOn(api, "listBacktests").mockResolvedValue({
+    items: [running, completed],
+    total: 2,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "getBacktestReport").mockImplementation(
+    () =>
+      new Promise<BacktestReportDetail>((resolve) => {
+        resolveDetail = resolve;
+      }),
+  );
+
+  window.history.replaceState(null, "", "#/backtests");
+  renderApp();
+
+  const reportLink = await screen.findByRole("link", { name: "已完成多单元报告" });
+  const table = reportLink.closest("table")!;
+  const tableScroll = table.parentElement!;
+  const pageRoot = screen.getByRole("region", { name: "运行中回测任务" }).parentElement!;
+
+  expect(pageRoot).toHaveClass("h-full", "min-h-0", "overflow-hidden");
+  expect(screen.getByRole("region", { name: "运行中回测任务" })).toHaveClass(
+    "max-h-[28vh]",
+    "overflow-y-auto",
+  );
+  expect(table).toHaveClass("table-fixed");
+  expect(tableScroll).toHaveClass("min-h-0", "flex-1", "overflow-y-auto", "overflow-x-hidden");
+  expect(tableScroll).not.toHaveClass("overflow-x-auto");
+
+  const headerCount = table.querySelectorAll("thead th").length;
+  expect(table.querySelectorAll("colgroup col")).toHaveLength(headerCount);
+
+  await user.click(screen.getByRole("button", { name: "展开单元绩效 已完成多单元报告" }));
+  const unitLink = await screen.findByRole("link", { name: completed.units[0]!.name });
+  const unitRow = unitLink.closest("tr")!;
+  const pendingSpan = Array.from(unitRow.children).reduce(
+    (sum, cell) => sum + ((cell as HTMLTableCellElement).colSpan || 1),
+    0,
+  );
+  expect(pendingSpan).toBe(headerCount);
+
+  act(() => {
+    resolveDetail({ ...detail, summary: completed });
+  });
+  expect(await within(unitRow).findByText("+24.10%")).toBeInTheDocument();
+  const loadedSpan = Array.from(unitRow.children).reduce(
+    (sum, cell) => sum + ((cell as HTMLTableCellElement).colSpan || 1),
+    0,
+  );
+  expect(loadedSpan).toBe(headerCount);
+});
