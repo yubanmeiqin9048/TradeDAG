@@ -10,7 +10,10 @@ import {
   type Definition,
   type EntryImpact,
   type FormulaInputRequirement,
+  type Position,
+  type Unit,
 } from "@/shared/api/resources";
+import { selectOption } from "@/test/ui";
 import { toast } from "@/shared/ui/toast";
 import { UnsavedGuardProvider } from "@/shared/hooks/use-unsaved-guard";
 import { constantOperand } from "@/features/workflow-editor/lib/graph";
@@ -1025,4 +1028,151 @@ it("窄屏（<900px）支持公式列表与编辑器单栏切换、未保存返�
   } finally {
     window.matchMedia = originalMatchMedia;
   }
+});
+
+it("单份持仓试算支持下拉选择交易单元与一键填入当前持仓，结果展示单元名称", async () => {
+  const def = makeDef({
+    formula_id: "f-holding",
+    name: "持仓评分",
+    text: "综合评分:C;",
+    parameters: [],
+    outputs: [{ name: "综合评分", kind: "number" }],
+    archived: false,
+  });
+  const archivedUnit: Unit = {
+    unit_id: "u-old",
+    config: { name: "历史旧仓", max_holdings: 3, max_single_position_pct: null, base_position_limit_pct: "1" },
+    archived: true,
+    cash: "0",
+    reserved_cash: "0",
+    environment: "live",
+    submission_paused: false,
+    occupied_holding_quota: 0,
+    blockers: [],
+  };
+  const liveUnit: Unit = {
+    unit_id: "u-live",
+    config: { name: "红利主仓", max_holdings: 5, max_single_position_pct: null, base_position_limit_pct: "1" },
+    archived: false,
+    cash: "50000",
+    reserved_cash: "0",
+    environment: "live",
+    submission_paused: false,
+    occupied_holding_quota: 1,
+    blockers: [],
+  };
+  const simUnit: Unit = {
+    unit_id: "u-sim",
+    config: { name: "模拟轮动", max_holdings: 5, max_single_position_pct: null, base_position_limit_pct: "1" },
+    archived: false,
+    cash: "100000",
+    reserved_cash: "0",
+    environment: "simulated",
+    submission_paused: false,
+    occupied_holding_quota: 1,
+    blockers: [],
+  };
+  const livePositions: Position[] = [
+    {
+      position: { unit_id: "u-live", security: { market: "SH", code: "600519", name: "贵州茅台" } },
+      shares: 100,
+      sellable_shares: 100,
+      reserved_shares: 0,
+      cost_price: "1500.00",
+    },
+  ];
+  const simPositions: Position[] = [
+    {
+      position: { unit_id: "u-sim", security: { market: "SZ", code: "159915", name: "创业板ETF" } },
+      shares: 2000,
+      sellable_shares: 2000,
+      reserved_shares: 0,
+      cost_price: "2.10",
+    },
+  ];
+
+  vi.spyOn(api, "formulas").mockResolvedValue(page([def]));
+  vi.spyOn(api, "references").mockResolvedValue(page([]));
+  vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+  const unitsSpy = vi.spyOn(api, "units").mockResolvedValue(page([archivedUnit, liveUnit, simUnit]));
+  const positionsSpy = vi.spyOn(api, "positions").mockImplementation(async ({ unit_id }) => {
+    if (unit_id === "u-live") return page(livePositions);
+    if (unit_id === "u-sim") return page(simPositions);
+    return page([]);
+  });
+  const trialSpy = vi.spyOn(api, "trialFormulaBatch").mockResolvedValue({
+    evaluated_at: NOW,
+    reference_security: null,
+    total: 1,
+    succeeded: 1,
+    not_computable: 0,
+    items: [
+      {
+        subject: { unit_id: "u-sim", security: { market: "SZ", code: "159915", name: "创业板ETF" } },
+        security_name: "创业板ETF",
+        status: "ok",
+        inputs: {},
+        outputs: { 综合评分: 88.5 },
+        matched: null,
+        problem: null,
+      },
+    ],
+    stamps: [],
+  });
+
+  render(<FormulasPage />);
+  expect(await screen.findByDisplayValue("持仓评分")).toBeInTheDocument();
+  expect(unitsSpy).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "单份持仓" }));
+  const unitTrigger = await screen.findByRole("combobox", { name: "试算交易单元" });
+  await waitFor(() => expect(unitTrigger).toHaveTextContent("红利主仓（实盘）"));
+
+  const liveHoldingButton = await screen.findByRole("button", { name: /贵州茅台\s*600519/ });
+  fireEvent.click(liveHoldingButton);
+  expect(screen.getByLabelText("试算证券代码")).toHaveValue("600519");
+
+  await selectOption(unitTrigger, "模拟轮动（模拟）");
+  await waitFor(() => expect(positionsSpy).toHaveBeenCalledWith({ unit_id: "u-sim", limit: 50 }, expect.any(AbortSignal)));
+
+  const simHoldingButton = await screen.findByRole("button", { name: /创业板ETF\s*159915/ });
+  fireEvent.click(simHoldingButton);
+  expect(screen.getByLabelText("试算证券代码")).toHaveValue("159915");
+  expect(screen.getByRole("combobox", { name: "交易所" })).toHaveTextContent("SZ");
+
+  fireEvent.click(screen.getByRole("button", { name: "试算" }));
+  await waitFor(() =>
+    expect(trialSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: "holding",
+        securities: [],
+        positions: [{ unit_id: "u-sim", security: { market: "SZ", code: "159915" } }],
+      }),
+    ),
+  );
+  expect(await screen.findByText(/SZ\.159915 创业板ETF · 模拟轮动/)).toBeInTheDocument();
+  expect(screen.getByText("88.5")).toBeInTheDocument();
+});
+
+it("尚无交易单元时，单份持仓试算禁用下拉与试算按钮并提示创建交易单元", async () => {
+  const def = makeDef({
+    formula_id: "f-holding-empty",
+    name: "持仓检测",
+    text: "评分:C;",
+    parameters: [],
+    outputs: [{ name: "评分", kind: "number" }],
+    archived: false,
+  });
+  vi.spyOn(api, "formulas").mockResolvedValue(page([def]));
+  vi.spyOn(api, "references").mockResolvedValue(page([]));
+  vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+  vi.spyOn(api, "units").mockResolvedValue(page([]));
+
+  render(<FormulasPage />);
+  expect(await screen.findByDisplayValue("持仓检测")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "单份持仓" }));
+  expect(await screen.findByText("暂无可选交易单元，请先创建交易单元后再试算")).toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "试算交易单元" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "试算" })).toBeDisabled();
 });

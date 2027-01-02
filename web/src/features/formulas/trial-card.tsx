@@ -1,12 +1,15 @@
+import { useQuery } from "@tanstack/react-query";
 import { Check, FlaskConical, Play } from "lucide-react";
 import { useImperativeHandle, useMemo, useState, type Ref } from "react";
 
+import { ACCOUNT_TOPICS, allUnitsQueryOptions, queryKeys } from "@/shared/api/queries";
 import {
   api,
   type BatchTrialResponse,
   type Definition,
   type FormulaInputRequirement,
   type KlineInput,
+  type Unit,
 } from "@/shared/api/resources";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -29,12 +32,14 @@ import {
   marketForCode,
 } from "@/features/workflow-editor/lib/graph";
 import {
+  ENVIRONMENT_LABEL,
   getReferenceIndices,
   INPUT_ADJUSTMENT_LABEL,
   INPUT_PERIOD_LABEL,
   PROBLEM_CODE_LABEL,
   TRIAL_STATUS_LABEL,
 } from "@/shared/lib/labels";
+import { workbenchQueryOptions } from "@/shared/lib/query";
 import { cn } from "@/shared/lib/utils";
 
 import { Field, FormulaErrorBanner, resolveDefinitionInputRequirement } from "./presets-and-refs";
@@ -44,6 +49,11 @@ export interface TrialCardHandle {
 }
 
 type TrialMode = "security" | "holding" | "collection";
+
+function unitOptionLabel(unit: Unit): string {
+  const env = ENVIRONMENT_LABEL[unit.environment];
+  return unit.archived ? `${unit.config.name}（${env} · 已归档）` : `${unit.config.name}（${env}）`;
+}
 
 function parseSecurityList(raw: string): Array<{ market: "SH" | "SZ"; code: string }> {
   const out: Array<{ market: "SH" | "SZ"; code: string }> = [];
@@ -99,6 +109,36 @@ export function TrialCard({
   const [batchResult, setBatchResult] = useState<BatchTrialResponse | null>(null);
   const batchTrial = useAction(api.trialFormulaBatch);
 
+  const unitsQuery = useQuery({
+    ...allUnitsQueryOptions(undefined),
+    enabled: trialMode === "holding",
+  });
+  const unitList = useMemo(() => {
+    const items = unitsQuery.data?.items ?? [];
+    return [...items.filter((u) => !u.archived), ...items.filter((u) => u.archived)];
+  }, [unitsQuery.data]);
+  const unitById = useMemo(() => new Map(unitList.map((u) => [u.unit_id, u])), [unitList]);
+  const unitOptions = useMemo(
+    () => unitList.map((u) => ({ value: u.unit_id, label: unitOptionLabel(u) })),
+    [unitList],
+  );
+  const effectiveUnitId = useMemo(() => {
+    if (unitId && unitById.has(unitId)) return unitId;
+    return unitList[0]?.unit_id ?? "";
+  }, [unitId, unitById, unitList]);
+  const positionsQuery = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.units.positions(effectiveUnitId, { offset: 0, limit: 50 }),
+      queryFn: (signal) => api.positions({ unit_id: effectiveUnitId, limit: 50 }, signal),
+      topics: ACCOUNT_TOPICS,
+      enabled: trialMode === "holding" && Boolean(effectiveUnitId),
+    }),
+  );
+  const unitPositions = useMemo(
+    () => (positionsQuery.data?.items ?? []).filter((p) => p.shares > 0),
+    [positionsQuery.data],
+  );
+
   const allOutputNames = def.outputs.map((o) => o.name).filter((n) => n.trim() !== "");
   const activeOutputs = useMemo(() => {
     const validSet = new Set(allOutputNames);
@@ -147,11 +187,17 @@ export function TrialCard({
           ? `证券「${invalidCollectionItem.market}.${invalidCollectionItem.code}」不是受支持的沪深普通 A 股、场内 ETF 或参考指数`
           : outputIssue ?? windowIssue
       : trialMode === "holding"
-        ? !unitId.trim() || !/^\d{6}$/.test(code)
-          ? "填写交易单元标识与 6 位沪深普通 A 股或场内 ETF 代码后试算"
-          : marketForCode(code) !== market
-            ? "请输入受支持的 6 位沪深普通 A 股或场内 ETF 代码"
-            : outputIssue ?? windowIssue
+        ? unitsQuery.isPending && !unitsQuery.data
+          ? "正在加载交易单元…"
+          : unitsQuery.error && unitList.length === 0
+            ? `交易单元读取失败（${unitsQuery.error.problem.message}）`
+            : unitList.length === 0
+              ? "暂无可选交易单元，请先创建交易单元后再试算"
+              : !effectiveUnitId || !/^\d{6}$/.test(code)
+                ? "选择交易单元并点选持仓或填写 6 位沪深普通 A 股、场内 ETF 代码后试算"
+                : marketForCode(code) !== market
+                  ? "请输入受支持的 6 位沪深普通 A 股或场内 ETF 代码"
+                  : outputIssue ?? windowIssue
         : !/^\d{6}$/.test(code)
           ? "填写 6 位证券代码后试算（Ctrl+Enter）"
           : !isMarketReferenceCode(market, code)
@@ -175,7 +221,7 @@ export function TrialCard({
             : [],
       positions:
         trialMode === "holding"
-          ? [{ unit_id: unitId.trim(), security: { market, code } }]
+          ? [{ unit_id: effectiveUnitId, security: { market, code } }]
           : [],
       definition: def,
       use: usePayload,
@@ -250,6 +296,42 @@ export function TrialCard({
                 ))}
               </div>
             )}
+            {trialMode === "holding" && effectiveUnitId && (
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-2xs text-faint">当前持仓：</span>
+                {positionsQuery.isPending && !positionsQuery.data ? (
+                  <span className="text-2xs text-faint">读取中…</span>
+                ) : positionsQuery.error && unitPositions.length === 0 ? (
+                  <span className="text-2xs text-faint">持仓读取失败，可直接输入证券代码</span>
+                ) : unitPositions.length === 0 ? (
+                  <span className="text-2xs text-faint">该单元暂无持仓，可直接输入证券代码试算</span>
+                ) : (
+                  unitPositions.map((pos) => {
+                    const sec = pos.position.security;
+                    const active = market === sec.market && code === sec.code;
+                    return (
+                      <button
+                        key={`${sec.market}.${sec.code}`}
+                        type="button"
+                        onClick={() => {
+                          setMarket(sec.market);
+                          setCode(sec.code);
+                        }}
+                        className={cn(
+                          "cursor-pointer rounded border px-1.5 py-0.5 text-2xs transition-colors",
+                          active
+                            ? "border-foreground/30 bg-card font-medium text-foreground shadow-xs"
+                            : "border-border-soft bg-inset text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {sec.name ? `${sec.name} ` : ""}
+                        <span className="font-mono">{sec.code}</span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
           </div>
           <div className="flex flex-wrap items-end gap-x-3 gap-y-2.5">
             {trialMode === "collection" ? (
@@ -268,13 +350,35 @@ export function TrialCard({
               <>
                 {trialMode === "holding" && (
                   <Field label="交易单元">
-                    <Input
-                      aria-label="试算交易单元"
-                      className="w-36 font-mono"
-                      placeholder="unit-1"
-                      value={unitId}
-                      onChange={(e) => setUnitId(e.target.value)}
-                    />
+                    <Select
+                      value={effectiveUnitId || null}
+                      items={unitOptions}
+                      disabled={(unitsQuery.isPending && !unitsQuery.data) || unitList.length === 0}
+                      onValueChange={(next) => {
+                        if (next) setUnitId(next);
+                      }}
+                    >
+                      <SelectTrigger aria-label="试算交易单元" className="w-48">
+                        <SelectValue
+                          placeholder={
+                            unitsQuery.isPending && !unitsQuery.data
+                              ? "加载交易单元…"
+                              : unitsQuery.error
+                                ? "交易单元读取失败"
+                                : "暂无交易单元"
+                          }
+                        />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {unitList.map((u) => (
+                            <SelectItem key={u.unit_id} value={u.unit_id}>
+                              {unitOptionLabel(u)}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
                   </Field>
                 )}
                 <Field label="证券">
@@ -506,7 +610,10 @@ export function TrialCard({
                 <div className="flex flex-col gap-1.5">
                   {batchResult.items.map((item, idx) => {
                     const sec = "security" in item.subject ? item.subject.security : item.subject;
-                    const unitTag = "unit_id" in item.subject ? ` · ${item.subject.unit_id}` : "";
+                    const unitTag =
+                      "unit_id" in item.subject
+                        ? ` · ${unitById.get(item.subject.unit_id)?.config.name ?? item.subject.unit_id}`
+                        : "";
                     const [statusText, statusTone] = TRIAL_STATUS_LABEL[item.status];
                     const problemTag = item.problem
                       ? PROBLEM_CODE_LABEL[item.problem.code] ?? item.problem.code
@@ -578,7 +685,18 @@ export function TrialCard({
                 </div>
               </div>
             ) : (
-              <span className="text-2xs text-faint">{trialDisabledReason ?? "点击右侧按钮或按 Ctrl+Enter 立即试算"}</span>
+              <span className="inline-flex flex-wrap items-center gap-2 text-2xs text-faint">
+                <span>{trialDisabledReason ?? "点击右侧按钮或按 Ctrl+Enter 立即试算"}</span>
+                {trialMode === "holding" && unitsQuery.error && unitList.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void unitsQuery.refetch()}
+                    className="cursor-pointer font-medium text-foreground hover:underline"
+                  >
+                    重试读取
+                  </button>
+                )}
+              </span>
             )}
           </div>
 
