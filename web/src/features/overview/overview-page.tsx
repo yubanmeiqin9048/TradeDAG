@@ -186,7 +186,7 @@ export function OverviewPage() {
   const { filter, environment, setFilter } = useEnvironmentFilter(query.env);
   const from = useOrigin();
 
-  const [range, setRange] = useState<OverviewRange>("all");
+  const [range, setRange] = useState<OverviewRange>("7d");
   const [unitId, setUnitId] = useState<string | null>(null);
   const [workflowId, setWorkflowId] = useState<string | null>(null);
   const [tradingDate, setTradingDate] = useState<string | null>(null);

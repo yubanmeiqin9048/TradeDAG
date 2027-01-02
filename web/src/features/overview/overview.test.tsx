@@ -666,7 +666,7 @@ it("展示逐笔与原单绩效、五种图表并按交易日筛选", async () =
   fireEvent.click(day);
   await waitFor(() =>
     expect(overviewSpy).toHaveBeenCalledWith(
-      { range: "all", trading_date: "2026-11-24" },
+      { range: "7d", trading_date: "2026-11-24" },
       expect.any(AbortSignal),
     ),
   );
@@ -679,6 +679,9 @@ it("按时间范围和页签展示服务端分页明细、多维归因与执行�
   const { overviewSpy, buysSpy, attrSpy } = renderAnalyticsOverview();
   const detailSection = await screen.findByRole("region", { name: "交易收益明细分析" });
   expect(await within(detailSection).findByText("SZ000002")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "近 7 天" })).toHaveAttribute("aria-pressed", "true");
+  expect(overviewSpy).toHaveBeenCalledWith({ range: "7d" }, expect.any(AbortSignal));
+  expect(buysSpy).toHaveBeenCalledWith(expect.objectContaining({ range: "7d" }), expect.any(AbortSignal));
 
   fireEvent.click(screen.getByRole("button", { name: "近 30 天" }));
   await waitFor(() =>
