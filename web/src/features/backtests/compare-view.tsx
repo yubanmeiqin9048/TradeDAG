@@ -864,7 +864,7 @@ function FillDifferences({
                               </DataTableCell>
                               <DataTableCell rowSpan={reports.length} className="py-2 align-top text-xs">
                                 {row.split_only ? (
-                                  <Badge tone="mute">仅拆分不同（{differenceLabels(row)}）</Badge>
+                                  <Badge tone="mute">仅拆分不同 · {differenceLabels(row)}</Badge>
                                 ) : (
                                   <div className="max-w-44 whitespace-normal leading-snug text-warn-fg">
                                     {differenceLabels(row)}
@@ -1178,7 +1178,8 @@ export function BacktestCompareView({
               {hasUnits ? "回测对比" : `${data.reports.length} 份回测报告对比`}
             </h1>
             <ComparisonPicker
-              label={`调整对比（${data.reports.length}）`}
+              label="调整对比"
+              count={data.reports.length}
               reports={sourceReports.map(({ summary }) => summary)}
               initialIds={comparisonIds}
               onCompare={(ids) => setCompareSearch({ ids: ids.join(",") }, false)}
@@ -1234,7 +1235,7 @@ export function BacktestCompareView({
                 />
               </label>
             )}
-            <div className="w-auto min-w-[9rem] max-w-[12rem]">
+            <div className="w-auto max-w-[13rem]">
               <Select items={benchmarkSelectItems} value={effectiveSelectValue} onValueChange={handleBenchmarkSelect}>
                 <SelectTrigger size="sm" aria-label="对比视图切换基准" className="h-7 text-xs">
                   <SelectValue />
@@ -1264,7 +1265,7 @@ export function BacktestCompareView({
                   placeholder="如 510300"
                   className="h-7 w-24 font-mono text-xs tabular-nums"
                 />
-                <Button type="submit" size="sm" variant="secondary" className="h-7 px-2">
+                <Button type="submit" size="sm" variant="secondary" className="h-7 px-2.5 text-xs">
                   切换
                 </Button>
               </form>
@@ -1389,7 +1390,7 @@ export function BacktestCompareView({
                     <div className="flex flex-wrap items-center justify-end gap-2.5">
                       <div className="flex items-center gap-1.5">
                         <span className="text-xs text-muted-foreground">对照基线</span>
-                        <div className="w-auto min-w-[8rem] max-w-[13rem]">
+                        <div className="w-auto max-w-[13rem]">
                           <Select
                             items={baselineSelectItems}
                             value={effectiveBaselineId}
@@ -1397,7 +1398,7 @@ export function BacktestCompareView({
                               if (next) setBaselineId(next);
                             }}
                           >
-                            <SelectTrigger size="sm" aria-label="绩效对照基线" className="h-6 text-xs">
+                            <SelectTrigger size="sm" aria-label="绩效对照基线" className="h-7 text-xs">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent align="end">

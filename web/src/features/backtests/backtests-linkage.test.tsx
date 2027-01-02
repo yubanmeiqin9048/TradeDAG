@@ -2102,13 +2102,13 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     await user.click(screen.getByRole("checkbox", { name: "勾选报告 第五份候选报告" }));
     await user.click(screen.getByRole("checkbox", { name: "勾选报告 第六份候选报告" }));
 
-    expect(screen.getByRole("button", { name: "并排对比（6）" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "并排对比 6" })).toBeDisabled();
 
     await user.click(screen.getByRole("checkbox", { name: "勾选报告 第四份候选报告" }));
     await user.click(screen.getByRole("checkbox", { name: "勾选报告 第五份候选报告" }));
     await user.click(screen.getByRole("checkbox", { name: "勾选报告 第六份候选报告" }));
 
-    const compareBtn = screen.getByRole("button", { name: /并排对比（3）/ });
+    const compareBtn = screen.getByRole("button", { name: /并排对比 3/ });
     expect(compareBtn).toBeEnabled();
     await user.click(compareBtn);
 
@@ -2195,7 +2195,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(within(fillSection).getByText("共同区间外")).toBeInTheDocument();
     expect(within(fillSection).getByText(/2 单 · 成交 3 笔/)).toHaveTextContent("2026-11-15");
     expect(within(fillSection).getByText(/1 单 · 成交 0 笔/)).toHaveTextContent("2026-09-01");
-    expect(within(fillSection).getByText("仅拆分不同（成交笔数）")).toBeInTheDocument();
+    expect(within(fillSection).getByText("仅拆分不同 · 成交笔数")).toBeInTheDocument();
     expect(within(fillSection).getByText("部分对象无成交")).toBeInTheDocument();
     expect(within(fillSection).getByText("无成交")).toBeInTheDocument();
     const splitOrder = within(fillSection).getAllByRole("row")[2]!;
@@ -2221,7 +2221,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(within(kpiSectionAfter).getByText("+7.45%")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /返回报告列表/ }));
-    expect(await screen.findByRole("button", { name: /并排对比（3）/ })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: /并排对比 3/ })).toBeEnabled();
   }, 15_000);
 
   it("运行轮次追溯左栏轮次列表与右栏节点成员明细支持独立紧凑分页、每页条数切换与页码直跳", async () => {

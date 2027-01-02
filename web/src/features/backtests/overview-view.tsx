@@ -77,7 +77,7 @@ function KpiCell({
         )}
       </div>
       {bar}
-      <dl className="mt-1.5 text-[11px] leading-4">
+      <dl className="mt-1.5 text-2xs leading-4">
         {rows.map((r) => (
           <div key={r.label} className="flex items-center justify-between gap-2">
             <dt className="truncate text-faint">{r.label}</dt>
@@ -498,7 +498,7 @@ export function BacktestOverviewView({
                     size="sm"
                     variant={logScale ? "secondary" : "ghost"}
                     aria-pressed={logScale}
-                    className={cn("h-6 px-2 text-2xs", logScale && "ring-1 ring-border")}
+                    className={cn("h-7 px-2.5 text-2xs", logScale && "ring-1 ring-border")}
                     onClick={() => setLogScale((prev) => !prev)}
                   >
                     对数
@@ -511,13 +511,13 @@ export function BacktestOverviewView({
                     }}
                     aria-label="图表切换"
                   >
-                    <ToggleGroupItem value="drawdown" className="h-6 px-2 text-2xs">
+                    <ToggleGroupItem value="drawdown" className="h-[22px] px-2 text-2xs">
                       水下回撤
                     </ToggleGroupItem>
-                    <ToggleGroupItem value="position" className="h-6 px-2 text-2xs">
+                    <ToggleGroupItem value="position" className="h-[22px] px-2 text-2xs">
                       每日仓位
                     </ToggleGroupItem>
-                    <ToggleGroupItem value="daily_pnl" className="h-6 px-2 text-2xs">
+                    <ToggleGroupItem value="daily_pnl" className="h-[22px] px-2 text-2xs">
                       每日盈亏
                     </ToggleGroupItem>
                   </ToggleGroup>
@@ -557,17 +557,17 @@ export function BacktestOverviewView({
                   }}
                   aria-label="侧栏切换"
                 >
-                  <ToggleGroupItem value="monthly" className="h-6 px-1.5 text-2xs">
+                  <ToggleGroupItem value="monthly" className="h-[22px] px-2 text-2xs">
                     月度收益
                   </ToggleGroupItem>
-                  <ToggleGroupItem value="excess" className="h-6 px-1.5 text-2xs" title={`基准 ${benchmarkLabel}`}>
+                  <ToggleGroupItem value="excess" className="h-[22px] px-2 text-2xs" title={`基准 ${benchmarkLabel}`}>
                     月度超额
                   </ToggleGroupItem>
-                  <ToggleGroupItem value="drawdowns" className="h-6 px-1.5 text-2xs">
+                  <ToggleGroupItem value="drawdowns" className="h-[22px] px-2 text-2xs">
                     回撤区间
                   </ToggleGroupItem>
                   {showUnitsTab && (
-                    <ToggleGroupItem value="units" className="h-6 px-1.5 text-2xs">
+                    <ToggleGroupItem value="units" className="h-[22px] px-2 text-2xs">
                       单元对比
                     </ToggleGroupItem>
                   )}
@@ -575,7 +575,7 @@ export function BacktestOverviewView({
               }
               aside={
                 resolvedSideMode !== "units" && (
-                  <Button type="button" size="sm" variant="ghost" className="h-6 gap-0.5 px-1.5 text-2xs" onClick={() => onOpenRisk(showMonthly ? "calendar" : "risk")}>
+                  <Button type="button" size="sm" variant="ghost" className="h-7 gap-0.5 px-2 text-2xs" onClick={() => onOpenRisk(showMonthly ? "calendar" : "risk")}>
                     明细
                     <ArrowRight className="size-3" />
                   </Button>

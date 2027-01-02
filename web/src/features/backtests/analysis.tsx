@@ -39,6 +39,7 @@ import {
   DataTableRow,
 } from "@/shared/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
+import { SidePill } from "@/features/trading-desk/plans/helpers";
 
 import { BacktestDrawdownChart, BacktestPositionChart, BacktestRollingChart } from "./charts";
 import { LimitDecisions, type DecisionTrace } from "./decisions";
@@ -220,9 +221,7 @@ function NodeContributionList({ rows }: { rows: readonly NodeContributionRow[] }
           <li key={`${row.workflow_id}:${row.node_id}:${row.side}`} className="px-4 py-2.5">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="flex min-w-0 items-center gap-1.5">
-                <Badge tone={row.side === "buy" ? "live" : "warn"} className="shrink-0 px-1.5 py-0 text-[10px]">
-                  {row.side === "buy" ? "买入" : "卖出"}
-                </Badge>
+                <SidePill side={row.side} />
                 <span className="truncate font-medium text-foreground" title={nodeLabel}>
                   {nodeLabel}
                 </span>
@@ -882,7 +881,7 @@ export function BacktestAttributionView({
               onChange={(e) => setEndInput(e.target.value)}
               className="h-7 w-34 font-mono text-xs tabular-nums"
             />
-            <Button type="submit" size="sm" variant="secondary" className="h-7 px-2.5 text-2xs">
+            <Button type="submit" size="sm" variant="secondary" className="h-7 px-2.5 text-xs">
               应用区间
             </Button>
             {period && (
@@ -890,7 +889,7 @@ export function BacktestAttributionView({
                 type="button"
                 size="sm"
                 variant="ghost"
-                className="h-7 px-2 text-2xs text-primary"
+                className="h-7 px-2 text-xs text-primary"
                 onClick={() => onPeriodChange(undefined)}
               >
                 恢复全期
@@ -1044,7 +1043,13 @@ function TradeBreakdown({
         <CardHeader
           title="平仓分布"
           aside={cycles && (
-            <Button size="sm" className="h-6" onClick={() => setView(cycles.closed.length ? "closed" : "holding")}>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="h-7 px-2.5 text-2xs"
+              onClick={() => setView(cycles.closed.length ? "closed" : "holding")}
+            >
               持仓周期
             </Button>
           )}
@@ -1076,10 +1081,24 @@ function TradeBreakdown({
               if (next) setView(next);
             }}
           >
-            <ToggleGroupItem value="closed" className="h-6">已结束 {cycles.closed.length}</ToggleGroupItem>
-            <ToggleGroupItem value="holding" className="h-6">持有中 {cycles.holding.length}</ToggleGroupItem>
+            <ToggleGroupItem value="closed" className="h-[22px] gap-1.5 px-2 text-2xs">
+              <span>已结束</span>
+              <span className="font-mono text-faint tabular-nums">{cycles.closed.length}</span>
+            </ToggleGroupItem>
+            <ToggleGroupItem value="holding" className="h-[22px] gap-1.5 px-2 text-2xs">
+              <span>持有中</span>
+              <span className="font-mono text-faint tabular-nums">{cycles.holding.length}</span>
+            </ToggleGroupItem>
           </ToggleGroup>
-          <Button size="sm" className="h-6" onClick={() => setView("distribution")}>平仓分布</Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="h-7 px-2.5 text-2xs"
+            onClick={() => setView("distribution")}
+          >
+            平仓分布
+          </Button>
         </div>
       }
       columns={["证券/单元", "开仓/清仓", "持有/余量", "买费/卖费", "分红/送转", "已实现"]}

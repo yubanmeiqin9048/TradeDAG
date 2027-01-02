@@ -189,7 +189,7 @@ export function PlanningSkips({
       <div className="flex flex-wrap items-center justify-between gap-1">
         <span className="font-medium text-warn-fg">规划跳过原因（共 {count} 次）</span>
         {entries.length > 0 && (
-          <div className="max-w-full min-w-0 basis-44">
+          <div className="w-auto max-w-52 min-w-0">
             <Select items={options} value={choice} onValueChange={(value) => {
               setChoice(value ?? "all");
               setExpanded(null);

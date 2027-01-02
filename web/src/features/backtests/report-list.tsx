@@ -509,9 +509,6 @@ export function BacktestReportListView({
     !hasNonCompletedSelected &&
     selectedIds.length >= MIN_COMPARE &&
     selectedIds.length <= MAX_COMPARE;
-  const compareLabel = selectedIds.length
-    ? `并排对比（${selectedIds.length}）`
-    : "并排对比（选 2–5 项）";
   const compareTip = canCompare
     ? "对比收益、回撤、配置和成交差异"
     : hasNonCompletedSelected
@@ -521,9 +518,6 @@ export function BacktestReportListView({
         : "勾选 2 至 5 个已完成报告或单元，展开已完成报告可选单元";
 
   const canBatchDelete = selectedReportIds.length > 0;
-  const batchDeleteLabel = canBatchDelete
-    ? `删除所选（${selectedReportIds.length}）`
-    : "删除所选";
   const batchDeleteTip = canBatchDelete
     ? "批量删除已勾选的回测报告（删除前需二次确认）"
     : selectedUnitIds.length > 0
@@ -567,7 +561,7 @@ export function BacktestReportListView({
           >
             {selectAllMatchingAction.pending
               ? "全选中…"
-              : `全选全部（共 ${totalCount} 份）`}
+              : `全选全部 ${totalCount} 份`}
           </button>
         )}
         <button
@@ -596,7 +590,7 @@ export function BacktestReportListView({
             className="max-w-full flex-wrap"
           >
             {STATUS_FILTER_OPTIONS.map((opt) => (
-              <ToggleGroupItem key={opt.key} value={opt.key}>
+              <ToggleGroupItem key={opt.key} value={opt.key} className="h-[22px] px-2.5 text-2xs">
                 {opt.label}
               </ToggleGroupItem>
             ))}
@@ -609,7 +603,7 @@ export function BacktestReportListView({
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="按报告名称或备注搜索…"
-              className="h-8 w-52 pl-8 pr-7 sm:w-60"
+              className="h-7 w-52 pl-8 pr-7 sm:w-60"
             />
             {searchInput && (
               <button
@@ -637,10 +631,22 @@ export function BacktestReportListView({
                   variant={canCompare ? "primary" : "secondary"}
                   disabled={!canCompare}
                   onClick={() => onCompare(selectedIds)}
-                  className="gap-1.5"
+                  className="h-7 gap-1.5 px-2.5 text-xs"
                 >
                   <GitCompareArrows className="size-3.5" />
-                  {compareLabel}
+                  <span>并排对比</span>
+                  {selectedIds.length > 0 && (
+                    <span
+                      className={cn(
+                        "inline-grid h-4 min-w-4 place-items-center rounded px-1 font-mono text-2xs leading-none font-semibold tabular-nums",
+                        canCompare
+                          ? "bg-primary-foreground/20"
+                          : "bg-inset text-muted-foreground",
+                      )}
+                    >
+                      {selectedIds.length}
+                    </span>
+                  )}
                 </Button>
               </span>
             </Tip>
@@ -651,17 +657,18 @@ export function BacktestReportListView({
                 <Button
                   type="button"
                   size="sm"
-                  variant="secondary"
+                  variant={canBatchDelete ? "danger" : "secondary"}
                   disabled={!canBatchDelete}
                   onClick={() => setBatchDeleteOpen(true)}
-                  className={cn(
-                    "gap-1.5",
-                    canBatchDelete &&
-                      "text-fail-fg hover:border-fail-border hover:bg-fail-surface",
-                  )}
+                  className="h-7 gap-1.5 px-2.5 text-xs"
                 >
                   <Trash2 className="size-3.5" />
-                  {batchDeleteLabel}
+                  <span>删除所选</span>
+                  {canBatchDelete && (
+                    <span className="inline-grid h-4 min-w-4 place-items-center rounded bg-destructive-foreground/20 px-1 font-mono text-2xs leading-none font-semibold tabular-nums">
+                      {selectedReportIds.length}
+                    </span>
+                  )}
                 </Button>
               </span>
             </Tip>
@@ -673,13 +680,14 @@ export function BacktestReportListView({
             onRefresh={() => refetchAll(listQuery, activeTasksQuery.isEnabled && activeTasksQuery)}
           />
           <Button
+            type="button"
             size="sm"
             variant="secondary"
-            className="gap-1.5"
+            className="h-7 gap-1.5 px-2.5 text-xs"
             onClick={() => setCreateOpen(true)}
           >
             <Plus className="size-3.5" />
-            新建回测
+            <span>新建回测</span>
           </Button>
         </div>
       </section>
@@ -736,12 +744,12 @@ export function BacktestReportListView({
                     <Button
                       type="button"
                       size="sm"
-                      variant="secondary"
+                      variant="danger"
                       aria-label={`取消回测 ${task.name}`}
                       pending={isCancelling}
                       pendingText="取消中…"
                       onClick={() => void handleCancel(task)}
-                      className="text-fail-fg hover:border-fail-border hover:bg-fail-surface"
+                      className="h-7 gap-1.5 px-2.5 text-xs"
                     >
                       {!isCancelling && <Square className="size-3 fill-current" />}
                       取消
@@ -1043,7 +1051,7 @@ export function BacktestReportListView({
                               <span
                                 key={`${wf.workflow_id}:${wf.revision_id}`}
                                 title={wf.workflow_name}
-                                className="inline-flex min-w-0 max-w-full items-center gap-1 rounded bg-inset px-1.5 py-0.5 text-[11px] text-body"
+                                className="inline-flex min-w-0 max-w-full items-center gap-1 rounded bg-inset px-1.5 py-0.5 text-2xs text-body"
                               >
                                 <span className="truncate">{wf.workflow_name}</span>
                                 <span className="shrink-0 font-mono text-faint">

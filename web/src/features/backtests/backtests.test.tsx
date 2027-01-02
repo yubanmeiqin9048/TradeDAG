@@ -1036,7 +1036,7 @@ it("从详情比较同报告单元，联动净值与回撤，返回列表后可�
   await user.click(screen.getByRole("button", { name: "展开单元绩效 另一份报告" }));
   await user.click(screen.getByRole("checkbox", { name: "勾选对比单元 另一份报告 · 主攻实盘单元" }));
   await user.click(screen.getByRole("button", { name: "收起单元绩效 另一份报告" }));
-  await user.click(screen.getByRole("button", { name: "并排对比（3）" }));
+  await user.click(screen.getByRole("button", { name: "并排对比 3" }));
   await waitFor(() => expect(compare).toHaveBeenCalledWith({
     targets: [...targets, { report_id: other.report_id, scope_id: live.scope_id }],
   }, expect.anything()));
@@ -2682,7 +2682,7 @@ it("历史回测列表支持多选后全选当前页与批量删除，同时自�
 
   const selectionStatus = screen.getByRole("status", { name: "已选回测报告状态" });
   expect(within(selectionStatus).getByText("已选 1 份报告")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "删除所选（1）" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "删除所选 1" })).toBeEnabled();
 
   const selectAllHead = screen.getByRole("checkbox", { name: "全选当前页回测报告" });
   expect(selectAllHead).toHaveAttribute("aria-checked", "mixed");
@@ -2693,14 +2693,14 @@ it("历史回测列表支持多选后全选当前页与批量删除，同时自�
   expect(screen.getByRole("checkbox", { name: "勾选报告 失败回测记录" })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: "勾选报告 已取消回测记录" })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: "勾选报告 运行中策略回测" })).not.toBeChecked();
-  expect(screen.getByRole("button", { name: "并排对比（4）" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "并排对比 4" })).toBeDisabled();
 
   await user.click(within(selectionStatus).getByRole("button", { name: "清空勾选" }));
   expect(screen.queryByRole("status", { name: "已选回测报告状态" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "删除所选" })).toBeDisabled();
 
   await user.click(selectAllHead);
-  await user.click(screen.getByRole("button", { name: "删除所选（4）" }));
+  await user.click(screen.getByRole("button", { name: "删除所选 4" }));
 
   const dialog = await screen.findByRole("alertdialog", { name: "确认删除 4 份回测报告" });
   expect(within(dialog).getByText(/已完成双因子甲/)).toBeInTheDocument();
@@ -2765,15 +2765,15 @@ it("历史回测列表分页场景支持全选本页后继续全选全部匹配�
   const selectionStatus = screen.getByRole("status", { name: "已选回测报告状态" });
   expect(within(selectionStatus).getByText("已选 20 份报告")).toBeInTheDocument();
 
-  const selectAllBtn = within(selectionStatus).getByRole("button", { name: "全选全部（共 23 份）" });
+  const selectAllBtn = within(selectionStatus).getByRole("button", { name: "全选全部 23 份" });
   await user.click(selectAllBtn);
 
   await waitFor(() => {
     expect(within(selectionStatus).getByText("已选 23 份报告")).toBeInTheDocument();
   });
-  expect(screen.getByRole("button", { name: "删除所选（23）" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "删除所选 23" })).toBeEnabled();
 
-  await user.click(screen.getByRole("button", { name: "删除所选（23）" }));
+  await user.click(screen.getByRole("button", { name: "删除所选 23" }));
   const dialog = await screen.findByRole("alertdialog", { name: "确认删除 23 份回测报告" });
   expect(within(dialog).getByText(/及其他 18 份报告/)).toBeInTheDocument();
   await user.click(within(dialog).getByRole("button", { name: "确认删除" }));

@@ -547,14 +547,16 @@ export function BacktestDiagnosticsView({
                     }}
                     aria-label="执行明细表切换"
                   >
-                    <ToggleGroupItem value="nodes" className="h-6 px-2.5 text-2xs">
-                      交易节点 ({nodesData.length})
+                    <ToggleGroupItem value="nodes" className="h-[22px] gap-1.5 px-2.5 text-2xs">
+                      <span>交易节点</span>
+                      <span className="font-mono text-faint tabular-nums">{nodesData.length}</span>
                     </ToggleGroupItem>
-                    <ToggleGroupItem value="entries" className="h-6 px-2.5 text-2xs">
-                      触发入口 ({entries.length})
+                    <ToggleGroupItem value="entries" className="h-[22px] gap-1.5 px-2.5 text-2xs">
+                      <span>触发入口</span>
+                      <span className="font-mono text-faint tabular-nums">{entries.length}</span>
                     </ToggleGroupItem>
                     {scope && (
-                      <ToggleGroupItem value="quality" className="h-6 px-2.5 text-2xs">
+                      <ToggleGroupItem value="quality" className="h-[22px] px-2.5 text-2xs">
                         成交质量
                       </ToggleGroupItem>
                     )}

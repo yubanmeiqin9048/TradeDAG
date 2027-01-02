@@ -323,20 +323,20 @@ export function BacktestLedgersCard({
                 }}
                 aria-label="按买卖方向筛选"
               >
-                <ToggleGroupItem value="all" className="h-7 px-2.5 text-2xs">
+                <ToggleGroupItem value="all" className="h-[22px] px-2.5 text-2xs">
                   全部方向
                 </ToggleGroupItem>
-                <ToggleGroupItem value="buy" className="h-7 px-2.5 text-2xs">
+                <ToggleGroupItem value="buy" className="h-[22px] px-2.5 text-2xs">
                   买入
                 </ToggleGroupItem>
-                <ToggleGroupItem value="sell" className="h-7 px-2.5 text-2xs">
+                <ToggleGroupItem value="sell" className="h-[22px] px-2.5 text-2xs">
                   卖出
                 </ToggleGroupItem>
               </ToggleGroup>
             )}
 
             {showStatusFilter && (
-              <div className="w-32">
+              <div className="w-auto max-w-36">
                 <Select
                   items={ORDER_STATUS_ITEMS}
                   value={filter?.status ?? "__all__"}
@@ -347,7 +347,7 @@ export function BacktestLedgersCard({
                     });
                   }}
                 >
-                  <SelectTrigger size="sm" aria-label="按委托终结状态筛选" className="h-7 text-2xs">
+                  <SelectTrigger size="sm" aria-label="按委托终结状态筛选" className="h-7 text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

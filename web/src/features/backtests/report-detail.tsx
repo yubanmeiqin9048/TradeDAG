@@ -142,7 +142,7 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
   const scopeSelectItems = useMemo(() => {
     const map: Record<string, string> = {};
     if (!detail) return map;
-    map.portfolio = `组合汇总（${detail.units.length} 单元）`;
+    map.portfolio = `组合汇总 · ${detail.units.length} 单元`;
     for (const u of detail.units) {
       map[u.scope_id] = u.name;
     }
@@ -341,7 +341,7 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
         type="button"
         size="sm"
         variant="secondary"
-        className="h-7 gap-1 px-2 text-2xs"
+        className="h-7 gap-1.5 px-2.5 text-xs"
         onClick={() => setConfigOpen(true)}
       >
         <SlidersHorizontal className="size-3.5" />
@@ -366,7 +366,7 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
         <Button
           type="button"
           size="sm"
-          variant="secondary"
+          variant="danger"
           pending={cancelAction.pending}
           pendingText="取消中…"
           onClick={async () => {
@@ -376,7 +376,7 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
               await refetchAll(detailQuery);
             }
           }}
-          className="h-7 px-2 text-2xs text-fail-fg hover:border-fail-border hover:bg-fail-surface"
+          className="h-7 gap-1.5 px-2.5 text-xs"
         >
           {!cancelAction.pending && <Square className="size-3 fill-current" />}
           取消回测
@@ -398,7 +398,7 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
 
   const scopeControls = activeScope && (
     <div className="flex flex-none flex-wrap items-center gap-1.5">
-      <div className="w-auto min-w-[9rem] max-w-[12rem]">
+      <div className="w-auto max-w-[13rem]">
         <Select
           items={scopeSelectItems}
           value={activeScope.scope_id}
@@ -407,11 +407,11 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
             updateSearch({ unit: next === "portfolio" ? undefined : next }, { replace: true });
           }}
         >
-          <SelectTrigger size="sm" aria-label="统计范围" className="h-7 text-2xs">
+          <SelectTrigger size="sm" aria-label="统计范围" className="h-7 text-xs">
             <SelectValue />
           </SelectTrigger>
           <SelectContent align="end">
-            <SelectItem value="portfolio">组合汇总（{detail.units.length} 单元）</SelectItem>
+            <SelectItem value="portfolio">组合汇总 · {detail.units.length} 单元</SelectItem>
             {detail.units.map((u) => (
               <SelectItem key={u.scope_id} value={u.scope_id}>
                 {u.name}
@@ -434,9 +434,9 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
           })}
         />
       )}
-      <div className="w-auto min-w-[9rem] max-w-[12rem]">
+      <div className="w-auto max-w-[13rem]">
         <Select items={benchmarkSelectItems} value={effectiveSelectValue} onValueChange={handleBenchmarkSelect}>
-          <SelectTrigger size="sm" aria-label="对比基准" className="h-7 text-2xs">
+          <SelectTrigger size="sm" aria-label="对比基准" className="h-7 text-xs">
             <SelectValue />
           </SelectTrigger>
           <SelectContent align="end">
@@ -464,7 +464,7 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
             placeholder="如 510300"
             className="h-7 w-24 font-mono text-xs tabular-nums"
           />
-          <Button type="submit" size="sm" variant="secondary" className="h-7 px-2">
+          <Button type="submit" size="sm" variant="secondary" className="h-7 px-2.5 text-xs">
             切换
           </Button>
         </form>
@@ -539,7 +539,7 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
                     {section.attention && (
                       <span
                         className={cn(
-                          "inline-grid h-4 min-w-4 place-items-center rounded-full border px-1 font-mono text-[10px] leading-none font-semibold tabular-nums",
+                          "inline-grid h-4 min-w-4 place-items-center rounded-full border px-1 font-mono text-2xs leading-none font-semibold tabular-nums",
                           section.attention.critical
                             ? "border-fail-border bg-fail-surface text-fail-fg"
                             : "border-warn-border bg-warn-surface text-warn-fg",
@@ -571,7 +571,7 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
                     >
                       {tab.label}
                       {tab.count !== undefined && (
-                        <span className="font-mono text-[10px] text-faint tabular-nums">{tab.count}</span>
+                        <span className="font-mono text-2xs text-faint tabular-nums">{tab.count}</span>
                       )}
                     </button>
                   );

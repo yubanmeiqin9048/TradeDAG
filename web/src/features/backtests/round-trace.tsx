@@ -587,13 +587,13 @@ export function BacktestRoundTracePanel({
       )}
     >
       {runFilter && (
-        <button className="cursor-pointer self-start px-4 py-2 text-xs text-primary hover:underline" onClick={() => setRunFilter(undefined)}>
+        <button type="button" className="cursor-pointer self-start px-4 py-2 text-xs text-primary hover:underline" onClick={() => setRunFilter(undefined)}>
           当前仅显示账本来源轮次 · 查看全部轮次
         </button>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border-soft bg-inset/25 px-4 py-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="w-36">
+          <div className="w-auto max-w-40">
             <Select
               items={dateItemsMap}
               value={dateFilter}
@@ -617,7 +617,7 @@ export function BacktestRoundTracePanel({
             </Select>
           </div>
 
-          <div className="w-44">
+          <div className="w-auto max-w-48">
             <Select
               items={workflowItemsMap}
               value={workflowFilter}
@@ -641,7 +641,7 @@ export function BacktestRoundTracePanel({
             </Select>
           </div>
 
-          <div className="w-48">
+          <div className="w-auto max-w-56">
             <Select
               items={entryItemsMap}
               value={entryFilter}
@@ -768,7 +768,7 @@ export function BacktestRoundTracePanel({
 
                     <div className="flex flex-wrap items-center gap-1 text-2xs">
                       {multiWorkflow && (
-                        <span className="rounded bg-inset px-1.5 py-0.5 text-[10.5px] text-body">
+                        <span className="rounded bg-inset px-1.5 py-0.5 text-2xs text-body">
                           {round.workflow_name}
                         </span>
                       )}
@@ -1291,7 +1291,7 @@ export function BacktestRoundTracePanel({
                                               type="button"
                                               size="sm"
                                               variant="ghost"
-                                              className="h-5 px-1.5 text-[10.5px]"
+                                              className="h-6 px-2 text-2xs"
                                               onClick={() => {
                                                 setStockInput("");
                                                 setStockQuery("");
@@ -1309,7 +1309,7 @@ export function BacktestRoundTracePanel({
                                                 <span
                                                   key={`${cf.source_node_id}:${cf.name}`}
                                                   className={cn(
-                                                    "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums",
+                                                    "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-2xs tabular-nums",
                                                     cf.value == null
                                                       ? "bg-warn-surface text-warn-fg"
                                                       : "bg-card text-body ring-1 ring-border-soft",
@@ -1348,7 +1348,7 @@ export function BacktestRoundTracePanel({
                                                   <span
                                                     key={ev.port_id}
                                                     className={cn(
-                                                      "inline-flex flex-wrap items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px]",
+                                                      "inline-flex flex-wrap items-center gap-1 rounded px-1.5 py-0.5 text-2xs",
                                                       isWarn
                                                         ? "bg-warn-surface text-warn-fg"
                                                         : ev.status === "matched"
@@ -1368,7 +1368,7 @@ export function BacktestRoundTracePanel({
                                                 );
                                               })}
                                               {m.stop_reason && ROUTE_STOP_REASON[m.stop_reason] && (
-                                                <span className="text-[10.5px] text-faint">
+                                                <span className="text-2xs text-faint">
                                                   （{ROUTE_STOP_REASON[m.stop_reason]}）
                                                 </span>
                                               )}
@@ -1376,7 +1376,7 @@ export function BacktestRoundTracePanel({
                                           )}
 
                                           {m.problem?.message && (
-                                            <p className="text-[10.5px] text-warn-fg">
+                                            <p className="text-2xs text-warn-fg">
                                               {m.problem.message}
                                               {m.problem.field && (
                                                 <> · 字段 {issueField(m.problem.field)}</>

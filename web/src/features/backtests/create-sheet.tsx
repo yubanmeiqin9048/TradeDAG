@@ -592,13 +592,13 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
                           <span className="truncate font-semibold text-foreground">{unit.name}</span>
                           <EnvironmentPill environment={unit.source_environment} />
                         </div>
-                        <span className="font-mono text-[11px] text-faint tabular-nums">
+                        <span className="font-mono text-2xs text-faint tabular-nums">
                           上限 {unit.max_holdings} 只 · {formatSinglePositionPct(unit.max_single_position_pct)} · 基准总仓位 {formatPositionLimitPct(unit.base_position_limit_pct)}
                         </span>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2.5">
-                        <span className="w-24 shrink-0 text-[11px] text-muted-foreground">
+                        <span className="w-24 shrink-0 text-2xs text-muted-foreground">
                           初始资金（元）
                         </span>
                         <Input
@@ -608,7 +608,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
                           placeholder={`默认 ${yuan(unit.initial_capital)} 元`}
                           className="h-7 max-w-44 flex-1 font-mono tabular-nums"
                         />
-                        <span className="shrink-0 text-[11px] text-muted-foreground">
+                        <span className="shrink-0 text-2xs text-muted-foreground">
                           起始总仓位（%）
                         </span>
                         <div className="relative w-24">
@@ -625,7 +625,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
                           </span>
                         </div>
                         <div className="ml-auto flex items-center gap-2">
-                          <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                          <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground">
                             <span>自定义费率</span>
                             <HelpTip
                               label={`自定义费率说明 ${unit.name}`}
@@ -647,7 +647,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
                         <div className="grid grid-cols-1 gap-2 border-t border-border-soft pt-2.5 sm:grid-cols-2">
                           {FEE_FIELDS.map((meta) => (
                             <div key={meta.key} className="flex flex-col gap-1">
-                              <span className="truncate text-[11px] text-faint">
+                              <span className="truncate text-2xs text-faint">
                                 {meta.compactLabel}
                               </span>
                               <Input
@@ -686,7 +686,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
                   const key = `${entry.workflow_id}:${entry.entry_id}`;
                   return (
                     <div key={key} className="flex flex-wrap items-center gap-2">
-                      <span className="w-44 shrink-0 truncate text-[11px] text-body" title={`${entry.workflow_name} · ${entry.entry_name}`}>
+                      <span className="w-44 shrink-0 truncate text-2xs text-body" title={`${entry.workflow_name} · ${entry.entry_name}`}>
                         {selectedWorkflowIds.length > 1
                           ? `${entry.workflow_name} · ${entry.entry_name}`
                           : entry.entry_name}
@@ -866,7 +866,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
         </SheetBody>
 
         <div className="flex flex-none items-center justify-between gap-3 border-t border-border-soft bg-inset/40 px-5 py-3">
-          <span className="text-[11px] text-faint">后台运行，可随时取消</span>
+          <span className="text-2xs text-faint">后台运行，可随时取消</span>
           <div className="flex items-center gap-2">
             <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
               取消
