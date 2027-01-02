@@ -339,9 +339,9 @@ it("发送胜出时显示原单状态并定位到对应委托，即使它不在�
     </TooltipProvider>,
   );
   expect(await screen.findByText(/券商编号 0082/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "按原身份查询" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "查询终端" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "撤单" })).toBeDisabled();
-  expect(screen.getByText("已请求")).toBeInTheDocument();
+  expect(screen.getAllByText("撤单中").length).toBeGreaterThanOrEqual(1);
 });
 
 it("支持键盘上下键切换计划、全部/实盘/模拟环境筛选以及确认后自动递进下一笔最紧计划", async () => {

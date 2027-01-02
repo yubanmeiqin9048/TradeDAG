@@ -2,7 +2,6 @@ import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   Activity,
-  ArrowUpRight,
   FileSearch,
   FileText,
   Layers,
@@ -59,9 +58,10 @@ import {
   CANCEL,
   cancelTone,
   FACT_META,
+  orderOutcomeBadge,
   orderTerminationLabel,
-  RECON,
   sendTone,
+  shortRunLabel,
   SIM_MATCH_MODE,
   SIM_MATCH_OUTCOME,
   terminationTone,
@@ -144,8 +144,12 @@ export function OrderDetail({
   const [evidenceOpen, setEvidenceOpen] = useState(false);
   const [evidenceSession, setEvidenceSession] = useState(0);
 
-  const [label, tone] = RECON[order.reconciliation];
-  const unitName = p ? (unitMap.get(p.position.unit_id)?.config.name ?? shortId(p.position.unit_id, "U-")) : undefined;
+  const [outcomeLabel, outcomeTone] = orderOutcomeBadge(order, "full");
+  const security = p?.position.security ?? order.security ?? undefined;
+  const side = p?.side ?? order.side ?? undefined;
+  const unitId = p?.position.unit_id ?? order.unit_id ?? undefined;
+  const limitPrice = p?.limit_price ?? order.limit_price ?? undefined;
+  const unitName = unitId ? (unitMap.get(unitId)?.config.name ?? shortId(unitId, "U-")) : undefined;
   const wfMap = useMemo(
     () => new Map<string, Workflow>((workflows.data?.items ?? []).map((w) => [w.workflow_id, w])),
     [workflows.data],
@@ -155,8 +159,10 @@ export function OrderDetail({
   const fillItems = fills.data?.items ?? [];
   const evidenceItems = evidence.data?.items ?? [];
   const matchItems = matches.data?.items ?? [];
+  const isReconciled = order.reconciliation === "reconciled";
   const canCancel = Boolean(order.actions?.can_cancel);
-  const cancelDisabledReason = canCancel ? null : (order.actions?.cancel_blocked_reason ?? null);
+  const showCancelAction = !isReconciled || canCancel;
+  const cancelDisabledReason = !canCancel && !isReconciled ? (order.actions?.cancel_blocked_reason ?? null) : null;
   const canQuery = Boolean(order.actions?.can_query);
   const canAddEvidence = Boolean(order.actions?.can_add_evidence);
   const isUnknown = Boolean(order.actions?.is_unknown);
@@ -175,10 +181,10 @@ export function OrderDetail({
     const updated = await query.run(id);
     if (updated) {
       changed();
-      const [nextLabel] = RECON[updated.reconciliation];
+      const [nextLabel] = orderOutcomeBadge(updated, "full");
       toast.success(
-        "已按原身份查询最新状态",
-        `${shortId(id, "O-")} · ${nextLabel}（${orderTerminationLabel(updated)}，成交 ${shares(updated.filled_shares)} 股）`,
+        "已查询最新状态",
+        `${shortId(id, "O-")} · ${nextLabel}（成交 ${shares(updated.filled_shares)} 股）`,
       );
     }
   };
@@ -188,7 +194,7 @@ export function OrderDetail({
     if (updated) {
       changed();
       toast.success(
-        isSimulated ? "已撤销模拟委托余量" : "撤单请求已提交",
+        isSimulated ? "已撤销模拟余单" : "撤单请求已提交",
         isSimulated
           ? `${shortId(id, "O-")} · 余量已撤销并释放虚拟预占`
           : `${shortId(id, "O-")} · 撤单状态：${CANCEL[updated.cancel_state]}`,
@@ -196,14 +202,34 @@ export function OrderDetail({
     }
   };
 
-  const plannedShares = p?.shares ?? 0;
+  const plannedShares = p?.shares ?? order.planned_shares ?? 0;
   const fillRatio =
     plannedShares > 0 ? Math.min(100, Math.round((order.filled_shares / plannedShares) * 100)) : null;
   const remainingShares = order.remaining_shares ?? null;
-  const avgPrice = avgFillPrice(order.filled_amount, order.filled_shares, p?.position.security);
+  const avgPrice = avgFillPrice(order.filled_amount, order.filled_shares, security);
 
   const needsActionPrimary = canAddEvidence && (order.reconciliation === "needs_evidence" || isUnknown);
   const terminationText = orderTerminationLabel(order);
+  const executionStatusText =
+    order.termination === "open"
+      ? order.filled_shares > 0
+        ? "部分成交"
+        : isSimulated
+          ? "挂单等待"
+          : "挂单中"
+      : terminationText;
+  const simLedgerStatus: [string, Tone] =
+    order.termination === "filled"
+      ? ["已入虚拟账本", "ok"]
+      : order.termination === "remainder_cancelled"
+        ? [order.filled_shares > 0 ? "已入账 · 余量释放" : "预占已释放", "mute"]
+        : [order.filled_shares > 0 ? "余量预占中" : "资金/持仓预占中", "live"];
+  const liveReconStatus: [string, Tone] =
+    order.reconciliation === "reconciled"
+      ? ["已核对入账", "ok"]
+      : order.reconciliation === "needs_evidence"
+        ? ["需补录凭证", "warn"]
+        : ["等待终端回报", "live"];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
@@ -217,7 +243,7 @@ export function OrderDetail({
             </Button>
           }
         >
-          正在通过直达链接查看原单 <span className="font-mono font-medium">{shortId(id, "O-")}</span>（当前不在左侧筛选队列中）。
+          正在通过直达链接查看委托 <span className="font-mono font-medium">{shortId(id, "O-")}</span>（当前不在左侧筛选队列中）。
         </Banner>
       )}
 
@@ -226,13 +252,12 @@ export function OrderDetail({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <EnvironmentPill environment={order.environment} full />
-              <Badge tone={tone} dot>
-                {label}
+              <Badge tone={outcomeTone} dot>
+                {outcomeLabel}
               </Badge>
-              <CopyableId value={id} prefix="O-" label="原单编号" />
-              {p && unitName && (
+              {unitId && unitName && (
                 <PeekLink
-                  target={{ kind: "unit", id: p.position.unit_id }}
+                  target={{ kind: "unit", id: unitId }}
                   className="inline-flex items-center gap-1 rounded bg-inset px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:text-foreground"
                 >
                   <Layers className="size-2.5 text-faint" />
@@ -242,77 +267,72 @@ export function OrderDetail({
             </div>
 
             <h2 className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-lg font-semibold">
-              {p ? (
+              {security && side ? (
                 <>
-                  <span className={p.side === "buy" ? "text-buy-fg" : "text-sell-fg"}>{SIDE[p.side]}</span>
+                  <span className={side === "buy" ? "text-buy-fg" : "text-sell-fg"}>{SIDE[side]}</span>
                   <span className="text-[16px] text-foreground">
-                    <SecurityLabel security={p.position.security} />
+                    <SecurityLabel security={security} />
                   </span>
-                  <span className="text-xs font-normal text-muted-foreground">
-                    计划 {shares(p.shares)} 股 · 限价 <span className="font-mono text-body">{formatPrice(p.limit_price, p.position.security)}</span> 元
-                  </span>
+                  {plannedShares > 0 && (
+                    <span className="text-xs font-normal text-muted-foreground">
+                      委托 {shares(plannedShares)} 股
+                      {limitPrice && (
+                        <>
+                          {" · 限价 "}
+                          <span className="font-mono text-body">{formatPrice(limitPrice, security)}</span> 元
+                        </>
+                      )}
+                    </span>
+                  )}
                 </>
               ) : (
-                <span>原单 {shortId(id, "O-")}</span>
+                <span>委托 {shortId(id, "O-")}</span>
               )}
             </h2>
 
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-faint">
-              <Tip content={`完整计划编号：${order.plan_id}`}>
-                <PeekLink
-                  target={{ kind: "plan", id: order.plan_id }}
-                  className="inline-flex items-center gap-0.5 font-mono text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  计划 {shortId(order.plan_id, "P-")}
-                  <ArrowUpRight className="size-3" />
-                </PeekLink>
-              </Tip>
-              <span aria-hidden className="text-border">
-                ·
-              </span>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-2xs text-faint">
               {isSimulated ? (
+                <span className="font-mono text-muted-foreground">
+                  提交于 {order.effective_at ? beijingDateTime(order.effective_at) : UNKNOWN}
+                </span>
+              ) : (
                 <>
-                  <span className="font-mono text-muted-foreground">
-                    生效于 {order.effective_at ? beijingDateTime(order.effective_at) : UNKNOWN}
-                  </span>
-                  {p?.cycle_id && (
+                  {order.trading_date && (
                     <>
-                      <span aria-hidden className="text-border">
-                        ·
-                      </span>
-                      <Link
-                        to="/units/$unitId" params={{ unitId: p.position.unit_id }} search={{ from }}
-                        className="font-mono text-muted-foreground hover:text-foreground hover:underline"
-                      >
-                        模拟周期 {shortId(p.cycle_id, "C-")}
-                      </Link>
+                      <span className="font-mono text-muted-foreground">交易日 {order.trading_date}</span>
+                      <span aria-hidden className="text-border">·</span>
                     </>
                   )}
+                  {order.external_order_id ? (
+                    <CopyableId
+                      value={order.external_order_id}
+                      label="券商委托编号"
+                      display={`券商编号 ${order.external_order_id}`}
+                    />
+                  ) : (
+                    <span className="font-mono">券商编号 {UNKNOWN}</span>
+                  )}
                 </>
-              ) : order.external_order_id ? (
-                <CopyableId
-                  value={order.external_order_id}
-                  label="券商委托编号"
-                  display={`券商编号 ${order.external_order_id}`}
-                />
-              ) : (
-                <span className="font-mono">券商编号 {UNKNOWN}</span>
               )}
+              <span aria-hidden className="text-border">·</span>
+              <CopyableId value={id} prefix="O-" label="委托编号" />
             </div>
           </div>
 
           <div className="flex flex-none flex-wrap items-center gap-2">
             {canQuery && (
-              <Button
-                size="sm"
-                variant="secondary"
-                pending={query.pending}
-                pendingText="查询中…"
-                onClick={() => void handleQuery()}
-              >
-                {!query.pending && <RefreshCw />}
-                {query.uncertain ? "按原身份重试查询" : "按原身份查询"}
-              </Button>
+              <Tip content="按原委托身份向终端查询最新状态，不会重复下单">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  pending={query.pending}
+                  pendingText="查询中…"
+                  onClick={() => void handleQuery()}
+                >
+                  {!query.pending && <RefreshCw />}
+                  {query.uncertain ? "重试查询" : "查询终端"}
+                </Button>
+              </Tip>
             )}
             {canAddEvidence && (
               <Button size="sm" variant={needsActionPrimary ? "primary" : "secondary"} onClick={() => setEvidenceOpen(true)}>
@@ -320,33 +340,35 @@ export function OrderDetail({
                 补录证据
               </Button>
             )}
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={!canCancel}
-              pending={cancel.pending}
-              pendingText={isSimulated ? "撤销中…" : "请求中…"}
-              onClick={() => setCancelOpen(true)}
-            >
-              {!cancel.pending && <XCircle />}
-              {cancel.uncertain ? "重试撤单" : isSimulated ? "撤销余单" : "撤单"}
-            </Button>
+            {showCancelAction && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!canCancel}
+                pending={cancel.pending}
+                pendingText={isSimulated ? "撤销中…" : "请求中…"}
+                onClick={() => setCancelOpen(true)}
+              >
+                {!cancel.pending && <XCircle />}
+                {cancel.uncertain ? "重试撤单" : isSimulated ? "撤销余单" : "撤单"}
+              </Button>
+            )}
           </div>
         </div>
 
         {!isSimulated && isUnknown && (
           <Banner tone="warn" variant="strip" className="border-t border-b-0">
-            原单可能已发送，结果未知。系统不会重发。请按原身份查询终端，或依据券商凭证补录证据。
+            委托可能已发送，结果未知。系统不会重发，请向终端查询状态，或依据券商凭证补录证据。
           </Banner>
         )}
         {!isSimulated && !isUnknown && order.reconciliation === "needs_evidence" && (
           <Banner tone="warn" variant="strip" className="border-t border-b-0">
-            当前缺少终态或成交凭证，需补录券商证据后方可完成核对并入账至单元持仓与资金。
+            当前缺少终态或成交凭证，请补录券商证据以完成核对并入账至单元持仓与资金。
           </Banner>
         )}
         {isSimulated && order.waiting_reason && (
           <Banner tone="info" variant="strip" className="border-t border-b-0">
-            <span className="font-semibold">当前等待 / 未成交原因：</span>
+            <span className="font-semibold">当前挂单原因：</span>
             <span>{order.waiting_reason}</span>
           </Banner>
         )}
@@ -354,57 +376,38 @@ export function OrderDetail({
         {isSimulated ? (
           <div className="grid grid-cols-2 border-t border-border-soft bg-overlay/[.018] sm:grid-cols-4 [&>div]:px-[18px] [&>div]:py-3 [&>div:nth-child(even)]:border-l [&>div:nth-child(even)]:border-border-soft [&>div:nth-child(n+3)]:border-t [&>div:nth-child(n+3)]:border-border-soft sm:[&>div:nth-child(n+3)]:border-t-0 sm:[&>div+div]:border-l sm:[&>div+div]:border-border-soft">
             <StageCell
-              step="1"
-              label="本地生效"
+              label="提交时间"
               value={order.effective_at ? beijingTime(order.effective_at) : "已生效"}
               tone="ok"
             />
             <StageCell
-              step="2"
-              label="终态"
-              value={terminationText}
+              label="成交状态"
+              value={executionStatusText}
               tone={terminationTone(order.termination, order.send_state)}
-              calm={order.reconciliation === "reconciled" && order.termination === "remainder_cancelled"}
+              calm={isReconciled && order.termination === "remainder_cancelled"}
             />
             <StageCell
-              step="3"
-              label="剩余未成"
+              label="未成余量"
               value={remainingShares != null ? `${shares(remainingShares)} 股` : UNKNOWN}
               tone={remainingShares && remainingShares > 0 ? "live" : "mute"}
             />
-            <StageCell
-              step="4"
-              label="余量处理"
-              value={
-                order.cancel_state === "confirmed"
-                  ? "已手动撤余"
-                  : order.termination === "remainder_cancelled"
-                    ? "日终自动释放"
-                    : order.termination === "filled"
-                      ? "全部成交"
-                      : "继续挂单"
-              }
-              tone={
-                order.cancel_state === "confirmed" || order.termination === "filled"
-                  ? "ok"
-                  : order.termination === "open"
-                    ? "live"
-                    : "mute"
-              }
-            />
+            <StageCell label="账本状态" value={simLedgerStatus[0]} tone={simLedgerStatus[1]} />
           </div>
         ) : (
           <div className="grid grid-cols-2 border-t border-border-soft bg-overlay/[.018] sm:grid-cols-4 [&>div]:px-[18px] [&>div]:py-3 [&>div:nth-child(even)]:border-l [&>div:nth-child(even)]:border-border-soft [&>div:nth-child(n+3)]:border-t [&>div:nth-child(n+3)]:border-border-soft sm:[&>div:nth-child(n+3)]:border-t-0 sm:[&>div+div]:border-l sm:[&>div+div]:border-border-soft">
-            <StageCell step="1" label="发送" value={SEND_STATE[order.send_state]} tone={sendTone(order.send_state)} />
-            <StageCell step="2" label="受理" value={ACCEPTANCE[order.acceptance]} tone={acceptanceTone(order.acceptance)} />
+            <StageCell label="终端报单" value={SEND_STATE[order.send_state]} tone={sendTone(order.send_state)} />
+            <StageCell label="券商受理" value={ACCEPTANCE[order.acceptance]} tone={acceptanceTone(order.acceptance)} />
             <StageCell
-              step="3"
-              label="终态"
-              value={terminationText}
+              label="成交结果"
+              value={executionStatusText}
               tone={terminationTone(order.termination, order.send_state)}
-              calm={order.reconciliation === "reconciled" && order.termination === "remainder_cancelled"}
+              calm={isReconciled && order.termination === "remainder_cancelled"}
             />
-            <StageCell step="4" label="撤单" value={CANCEL[order.cancel_state]} tone={cancelTone(order.cancel_state)} />
+            {order.cancel_state !== "none" ? (
+              <StageCell label="撤单状态" value={CANCEL[order.cancel_state]} tone={cancelTone(order.cancel_state)} />
+            ) : (
+              <StageCell label="核对入账" value={liveReconStatus[0]} tone={liveReconStatus[1]} />
+            )}
           </div>
         )}
 
@@ -420,15 +423,15 @@ export function OrderDetail({
               {shares(order.filled_shares)}
               <em className="ml-1 font-sans text-2xs font-normal text-faint not-italic">股</em>
             </b>
-            {p && (
+            {plannedShares > 0 && side && (
               <div className="mt-2">
                 <Progress
                   value={fillRatio ?? 0}
                   aria-label="成交进度"
-                  indicatorClassName={p.side === "buy" ? "bg-buy" : "bg-sell"}
+                  indicatorClassName={side === "buy" ? "bg-buy" : "bg-sell"}
                 />
                 <p className="mt-1 font-mono text-[11px] text-faint">
-                  计划 {shares(p.shares)} 股
+                  委托 {shares(plannedShares)} 股
                   {remainingShares !== null && remainingShares > 0 && ` · 余量 ${shares(remainingShares)} 股`}
                 </p>
               </div>
@@ -442,12 +445,16 @@ export function OrderDetail({
               <em className="ml-1 font-sans text-2xs font-normal text-faint not-italic">元</em>
             </b>
             <p className="mt-1.5 font-mono text-[11px] text-faint">
-              {avgPrice ? `成交均价 ${avgPrice} 元` : p ? `委托限价 ${formatPrice(p.limit_price, p.position.security)} 元` : "暂无成交均价"}
+              {avgPrice
+                ? `成交均价 ${avgPrice} 元`
+                : limitPrice
+                  ? `委托限价 ${formatPrice(limitPrice, security)} 元`
+                  : "暂无成交均价"}
             </p>
           </div>
 
           <div className="min-w-0">
-            <span className="block text-2xs text-faint">计算费用</span>
+            <span className="block text-2xs text-faint">交易费用</span>
             <b className="mt-0.5 block truncate font-mono text-[16px] font-semibold tabular-nums">
               {yuan(order.calculated_fee)}
               <em className="ml-1 font-sans text-2xs font-normal text-faint not-italic">元</em>
@@ -459,56 +466,53 @@ export function OrderDetail({
         </div>
 
         {p && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border-soft bg-overlay/[.018] px-[18px] py-2.5 text-2xs">
-            <span className="font-semibold text-body">上游溯源</span>
-            {batch.data ? (
-              <>
-                <span className="text-faint">
-                  工作流{" "}
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-border-soft bg-overlay/[.018] px-[18px] py-2.5 text-2xs">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="font-medium text-muted-foreground">来源</span>
+              {batch.data ? (
+                <>
                   <Link
                     to="/workflows/$workflowId" params={{ workflowId: batch.data.workflow_id }} search={{ from }}
                     className="font-medium text-foreground hover:underline"
                   >
                     {workflowName}
                   </Link>
-                </span>
-                <span className="text-faint">
-                  轮次{" "}
-                  <Link
-                    to="/workflows/$workflowId/runs/$runId" params={{ workflowId: batch.data.workflow_id, runId: batch.data.run_id }} search={{ from }}
-                    className="font-mono font-medium text-foreground hover:underline"
-                  >
-                    {shortId(batch.data.run_id, "#")}
-                  </Link>
-                </span>
-              </>
-            ) : null}
-            <span className="text-faint">
-              节点 <span className="font-mono font-medium text-body">{p.main_node_id}</span>
-            </span>
-            <span className="text-faint">
-              批次 <span className="font-mono font-medium text-body">{shortId(p.batch_id, "B-")}</span>
-            </span>
-            <span className="text-faint">
-              计划{" "}
-              <PeekLink
-                target={{ kind: "plan", id: p.plan_id }}
-                className="font-mono font-medium text-foreground hover:underline"
-              >
-                {shortId(p.plan_id, "P-")}
-              </PeekLink>
-            </span>
-            {p.cycle_id && (
-              <span className="text-faint">
-                周期{" "}
-                <Link
-                  to="/fills" search={{ unit_id: p.position.unit_id, cycle_id: p.cycle_id, from }}
-                  className="font-mono font-medium text-foreground hover:underline"
+                  <span aria-hidden className="text-border">·</span>
+                  <Tip content={`完整轮次编号：${batch.data.run_id}`}>
+                    <Link
+                      to="/workflows/$workflowId/runs/$runId" params={{ workflowId: batch.data.workflow_id, runId: batch.data.run_id }} search={{ from }}
+                      className="font-mono text-muted-foreground hover:text-foreground hover:underline"
+                    >
+                      轮次 {shortRunLabel(batch.data.run_id)}
+                    </Link>
+                  </Tip>
+                  <span aria-hidden className="text-border">·</span>
+                </>
+              ) : null}
+              <Tip content={`完整计划编号：${p.plan_id}`}>
+                <PeekLink
+                  target={{ kind: "plan", id: p.plan_id }}
+                  className="font-mono text-muted-foreground hover:text-foreground hover:underline"
                 >
-                  {shortId(p.cycle_id, "C-")}
-                </Link>
-              </span>
-            )}
+                  计划 {shortId(p.plan_id, "P-")}
+                </PeekLink>
+              </Tip>
+              {p.cycle_id && (
+                <>
+                  <span aria-hidden className="text-border">·</span>
+                  <Link
+                    to="/units/$unitId" params={{ unitId: p.position.unit_id }} search={{ from }}
+                    className="font-mono text-muted-foreground hover:text-foreground hover:underline"
+                  >
+                    模拟周期 {shortId(p.cycle_id, "C-")}
+                  </Link>
+                </>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-faint">
+              <span>节点 {p.main_node_id}</span>
+              <span>批次 {shortId(p.batch_id, "B-")}</span>
+            </div>
           </div>
         )}
 
@@ -532,6 +536,7 @@ export function OrderDetail({
           fills={fills}
           items={fillItems}
           isSimulated={isSimulated}
+          security={security}
           pagination={fillsPaging}
           order={fillsOrder}
           onOrderChange={setFillsOrder}
@@ -637,13 +642,11 @@ export function OrderDetail({
 }
 
 function StageCell({
-  step,
   label,
   value,
   tone,
   calm = false,
 }: {
-  step: string;
   label: string;
   value: string;
   tone: Tone;
@@ -651,10 +654,7 @@ function StageCell({
 }) {
   return (
     <div className="min-w-0">
-      <div className="flex items-center gap-1.5 text-2xs text-faint">
-        <span className="font-mono text-2xs opacity-70">{step}</span>
-        <span>{label}</span>
-      </div>
+      <div className="text-2xs text-faint">{label}</div>
       <div className="mt-1 flex items-center gap-1.5">
         <StatusDot tone={tone} />
         <b
@@ -683,6 +683,7 @@ function BookedFillsCard({
   fills,
   items,
   isSimulated,
+  security,
   pagination,
   order,
   onOrderChange,
@@ -691,6 +692,7 @@ function BookedFillsCard({
   fills: UseQueryResult<{ items: BookedFill[]; total: number; refreshed_at: string }, ApiError>;
   items: BookedFill[];
   isSimulated: boolean;
+  security?: PriceSecurity;
   pagination: UsePaginationResult;
   order: SortOrder;
   onOrderChange: (next: SortOrder) => void;
@@ -703,11 +705,11 @@ function BookedFillsCard({
       <CardHeader
         title={
           <>
-            已入账成交
+            成交明细
             {fills.data && <CountBadge value={fills.data.total} />}
           </>
         }
-        hint={isSimulated ? "模拟撮合实时计入虚拟单元持仓与资金" : "核对后计入单元持仓与资金"}
+        hint={isSimulated ? "已计入虚拟单元持仓与资金" : "核对后计入单元持仓与资金"}
         aside={
           <div className="flex items-center gap-2">
             {items.length > 0 && (
@@ -736,7 +738,7 @@ function BookedFillsCard({
         <EmptyState
           compact
           tone="warn"
-          title="入账成交读取失败"
+          title="成交明细读取失败"
           description={fills.error.problem.message}
           className="min-h-0 flex-1"
           action={
@@ -750,8 +752,8 @@ function BookedFillsCard({
         <DataTable containerClassName="min-h-0 flex-1 overflow-auto">
           <DataTableHeader>
               <tr>
-                <DataTableHead className="first:pl-4">成交编号</DataTableHead>
-                <DataTableHead numeric>交易日</DataTableHead>
+                <DataTableHead className="first:pl-4">交易日 / 编号</DataTableHead>
+                <DataTableHead numeric>成交价（元）</DataTableHead>
                 <DataTableHead numeric>股数</DataTableHead>
                 <DataTableHead numeric className="last:pr-4">成交金额（元）</DataTableHead>
               </tr>
@@ -760,12 +762,18 @@ function BookedFillsCard({
               {items.map((f) => {
                 const codeVal = isSimulated ? f.fill_id : f.broker_fill_id || f.fill_id;
                 const displayVal = isSimulated ? shortId(f.fill_id, "F-") : f.broker_fill_id || shortId(f.fill_id, "F-");
+                const fillPrice = avgFillPrice(f.amount, f.shares, security);
                 return (
                   <DataTableRow key={f.fill_id}>
                     <DataTableCell className="first:pl-4">
-                      <CopyableId value={codeVal} label="成交编号" display={displayVal} />
+                      <div className="font-mono text-xs text-foreground">{f.trading_date}</div>
+                      <div className="mt-0.5 text-2xs text-faint">
+                        <CopyableId value={codeVal} label="成交编号" display={displayVal} />
+                      </div>
                     </DataTableCell>
-                    <DataTableCell numeric className="text-muted-foreground">{f.trading_date}</DataTableCell>
+                    <DataTableCell numeric className="font-mono tabular-nums text-body">
+                      {fillPrice ?? "—"}
+                    </DataTableCell>
                     <DataTableCell numeric className="tabular-nums">{shares(f.shares)}</DataTableCell>
                     <DataTableCell numeric className="font-medium tabular-nums last:pr-4">{yuan(f.amount)}</DataTableCell>
                   </DataTableRow>
@@ -839,11 +847,11 @@ function SimulatedMatchesCard({
       <CardHeader
         title={
           <>
-            模拟撮合依据
+            模拟撮合记录
             {matches.data && <CountBadge value={matches.data.total} />}
           </>
         }
-        hint="依据实时对手盘五档与集合竞价结果生成，非券商真实成交凭证"
+        hint="按实时对手盘五档与集合竞价撮合，非券商真实成交凭证"
         aside={
           <div className="flex items-center gap-2">
             <SortOrderToggle
@@ -925,6 +933,23 @@ function SimulatedMatchLine({
   const [outcomeLabel, outcomeTone] = SIM_MATCH_OUTCOME[m.outcome];
   const isAuction = m.mode === "open_auction" || m.mode === "close_auction";
   const levelPrefix = side === "buy" ? "卖" : side === "sell" ? "买" : "档";
+  const hasFee = Boolean(m.fee_delta && m.fee_delta !== "0" && m.fee_delta !== "0.00");
+  const primaryTime = m.quote_source_time ? beijingDateTime(m.quote_source_time) : null;
+  const receivedTime = m.quote_received_at ? beijingDateTime(m.quote_received_at) : null;
+  const observedTime = beijingDateTime(m.observed_at);
+
+  const metaNotes: string[] = [];
+  if (!m.quote_received_at) {
+    metaNotes.push("采集时间不可用");
+  } else if (receivedTime && receivedTime !== primaryTime) {
+    metaNotes.push(`盘口采集 ${receivedTime}`);
+  }
+  if (!primaryTime || (observedTime !== primaryTime && observedTime !== receivedTime)) {
+    metaNotes.push(`判定 ${observedTime}`);
+  }
+  if (m.quote_sequence != null) {
+    metaNotes.push(`行情序号 ${m.quote_sequence}`);
+  }
 
   return (
     <li className="px-4 py-3 transition-colors hover:bg-overlay/[.015]">
@@ -933,58 +958,47 @@ function SimulatedMatchLine({
           {outcomeLabel}
         </Badge>
         <Badge tone="mute">{SIM_MATCH_MODE[m.mode]}</Badge>
-        {m.quote_sequence != null && (
-          <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-            序号 {m.quote_sequence}
-          </span>
-        )}
-        <span className="ml-auto font-mono text-2xs whitespace-nowrap text-faint">
-          判定于 {beijingDateTime(m.observed_at)}
+        <span
+          className={cn(
+            "ml-auto font-mono text-2xs whitespace-nowrap tabular-nums",
+            primaryTime ? "text-muted-foreground" : "font-sans font-medium text-body",
+          )}
+        >
+          {primaryTime ? `行情 ${primaryTime}` : "行情时间不可用"}
         </span>
       </div>
 
-      <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 text-2xs text-muted-foreground sm:grid-cols-2">
-        <div className="flex items-baseline justify-between gap-2">
-          <dt className="text-faint">委托生效时间</dt>
-          <dd className="font-mono text-body">{beijingDateTime(m.effective_at)}</dd>
-        </div>
-        <div className="flex items-baseline justify-between gap-2">
-          <dt className="text-faint">盘口采集时间</dt>
-          <dd className="font-mono text-body">
-            {m.quote_received_at ? beijingDateTime(m.quote_received_at) : "采集时间不可用"}
-          </dd>
-        </div>
-        <div className="flex items-baseline justify-between gap-2">
-          <dt className="text-faint">市场行情时间</dt>
-          <dd className={cn("font-mono", m.quote_source_time ? "text-body" : "text-body")}>
-            {m.quote_source_time ? beijingDateTime(m.quote_source_time) : "行情时间不可用"}
-          </dd>
-        </div>
-        <div className="flex items-baseline justify-between gap-2">
-          <dt className="text-faint">本次成交 / 余量</dt>
-          <dd className="font-mono text-body">
-            +{shares(m.filled_shares)} 股 · 累计 {shares(m.cumulative_filled_shares)} · 余 {shares(m.remaining_shares)} 股
-          </dd>
-        </div>
-      </dl>
-
-      {(m.filled_shares > 0 || (m.fee_delta && m.fee_delta !== "0" && m.fee_delta !== "0.00")) && (
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-2xs text-body">
-          <span>本次金额 {yuan(m.filled_amount)} 元</span>
-          <span className="text-muted-foreground">费用差额 {yuan(m.fee_delta)} 元</span>
-        </div>
-      )}
+      <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-2xs">
+        {m.filled_shares > 0 ? (
+          <>
+            <span className="text-muted-foreground">
+              本次成交 <b className="font-mono font-semibold text-foreground tabular-nums">+{shares(m.filled_shares)} 股</b>
+            </span>
+            <span className="font-mono text-body tabular-nums">金额 {yuan(m.filled_amount)} 元</span>
+            {hasFee && <span className="font-mono text-muted-foreground tabular-nums">费用 {yuan(m.fee_delta)} 元</span>}
+            {m.remaining_shares > 0 ? (
+              <span className="font-mono text-muted-foreground tabular-nums">余 {shares(m.remaining_shares)} 股</span>
+            ) : m.cumulative_filled_shares > m.filled_shares ? (
+              <span className="font-mono text-faint tabular-nums">累计 {shares(m.cumulative_filled_shares)} 股</span>
+            ) : null}
+          </>
+        ) : (
+          <span className="font-mono text-muted-foreground tabular-nums">
+            本次未成交 · 剩余 {shares(m.remaining_shares)} 股
+          </span>
+        )}
+      </div>
 
       {isAuction && (
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-border-soft bg-inset/60 px-2.5 py-1.5 text-2xs">
           <span>
-            竞价最终价：
+            竞价成交价：
             <b className="font-mono font-semibold text-foreground">
               {m.auction_price != null ? `${formatPrice(m.auction_price, security)} 元` : "数据缺失"}
             </b>
           </span>
           <span>
-            竞价总成交量：
+            竞价成交量：
             <b className="font-mono font-semibold text-foreground">
               {m.auction_shares != null ? `${shares(m.auction_shares)} 股` : "数据缺失"}
             </b>
@@ -996,29 +1010,40 @@ function SimulatedMatchLine({
         <div className="mt-2 overflow-x-auto rounded-md border border-border-soft bg-inset/50">
           <table className="w-full text-[11px]">
             <thead>
-              <tr className="border-b border-border-soft text-faint [&>th]:px-2 [&>th]:py-1 [&>th]:text-right [&>th]:font-medium [&>th:first-child]:text-left">
+              <tr className="border-b border-border-soft text-faint [&>th]:px-2.5 [&>th]:py-1 [&>th]:text-right [&>th]:font-medium [&>th:first-child]:text-left">
                 <th>档位</th>
                 <th>价格</th>
-                <th>可见股数</th>
-                <th>可用股数</th>
                 <th>成交股数</th>
                 <th>金额（元）</th>
+                <th>对手盘量</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-border-soft font-mono">
-              {m.levels.map((lv) => (
-                <tr key={lv.fill_id} className="[&>td]:px-2 [&>td]:py-1 [&>td]:text-right [&>td:first-child]:text-left">
-                  <td className="font-sans text-muted-foreground">
-                    {levelPrefix}
-                    {lv.rank}
-                  </td>
-                  <td className="font-medium text-foreground">{formatPrice(lv.price, security)}</td>
-                  <td className="text-muted-foreground">{shares(lv.visible_shares)}</td>
-                  <td className="text-muted-foreground">{shares(lv.available_shares)}</td>
-                  <td className="font-semibold text-foreground">{shares(lv.filled_shares)}</td>
-                  <td className="text-body">{yuan(lv.amount)}</td>
-                </tr>
-              ))}
+            <tbody className="divide-y divide-border-soft font-mono tabular-nums">
+              {m.levels.map((lv) => {
+                const reduced = lv.available_shares !== lv.visible_shares;
+                return (
+                  <tr key={lv.fill_id} className="[&>td]:px-2.5 [&>td]:py-1 [&>td]:text-right [&>td:first-child]:text-left">
+                    <td className="font-sans text-muted-foreground">
+                      {levelPrefix}
+                      {lv.rank}
+                    </td>
+                    <td className="font-medium text-foreground">{formatPrice(lv.price, security)}</td>
+                    <td className="font-semibold text-foreground">{shares(lv.filled_shares)}</td>
+                    <td className="text-body">{yuan(lv.amount)}</td>
+                    <td className="text-muted-foreground">
+                      {reduced ? (
+                        <Tip content={`本单前可用 ${shares(lv.available_shares)} 股，盘口挂量 ${shares(lv.visible_shares)} 股`}>
+                          <span>
+                            可用 {shares(lv.available_shares)} / {shares(lv.visible_shares)}
+                          </span>
+                        </Tip>
+                      ) : (
+                        shares(lv.visible_shares)
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -1028,6 +1053,10 @@ function SimulatedMatchLine({
         <p className="mt-2 rounded-md border border-border-soft bg-inset px-2.5 py-1.5 text-2xs leading-relaxed text-body">
           {m.waiting_reason}
         </p>
+      )}
+
+      {metaNotes.length > 0 && (
+        <p className="mt-2 font-mono text-[11px] text-faint tabular-nums">{metaNotes.join(" · ")}</p>
       )}
     </li>
   );
@@ -1148,13 +1177,12 @@ function EvidenceLine({ e }: { e: Evidence }) {
           {meta.label}
         </Badge>
         <span className="font-mono text-2xs text-muted-foreground">{e.trading_date}</span>
-        <CopyableId value={e.evidence_id} prefix="E-" label="证据编号" />
-        <span className="ml-auto font-mono text-2xs whitespace-nowrap text-faint">观察于 {beijingDateTime(e.observed_at)}</span>
+        <span className="ml-auto font-mono text-2xs whitespace-nowrap text-faint">记录于 {beijingDateTime(e.observed_at)}</span>
       </div>
 
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-body">
         <span className="font-mono">
-          累计 <b className="font-semibold">{e.cumulative_shares ?? UNKNOWN}</b> 股
+          累计成交 <b className="font-semibold">{e.cumulative_shares ?? UNKNOWN}</b> 股
         </span>
         <span className="font-mono text-muted-foreground">
           {e.cumulative_amount ? `${yuan(e.cumulative_amount)} 元` : "金额未知"}
@@ -1162,8 +1190,8 @@ function EvidenceLine({ e }: { e: Evidence }) {
         {e.cancelled_shares !== null && e.cancelled_shares > 0 && (
           <span className="font-mono text-body">已撤 {shares(e.cancelled_shares)} 股</span>
         )}
-        {e.external_order_id && <span className="font-mono text-faint">券商号 {e.external_order_id}</span>}
-        <span className="font-mono text-faint">明细 {e.fills.length} 笔</span>
+        {e.external_order_id && <span className="font-mono text-faint">券商编号 {e.external_order_id}</span>}
+        <CopyableId value={e.evidence_id} prefix="E-" label="证据编号" />
       </div>
 
       <p className="mt-1.5 flex items-start gap-1.5 text-xs leading-relaxed text-muted-foreground">

@@ -289,7 +289,7 @@ export function FillsPage() {
                     </Button>
                   ) : (
                     <ButtonLink to="/execution" size="sm" variant="secondary" className="gap-1">
-                      查看原单与核对
+                      查看委托记录
                       <ArrowUpRight className="size-3" />
                     </ButtonLink>
                   )

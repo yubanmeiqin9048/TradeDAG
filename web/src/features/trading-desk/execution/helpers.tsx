@@ -11,17 +11,17 @@ import { cn } from "@/shared/lib/utils";
 export type FilterKey = Order["reconciliation"] | "open" | "all";
 
 export const RECON: Record<Order["reconciliation"], [string, Tone]> = {
-  tracking: ["跟踪中", "live"],
+  tracking: ["进行中", "live"],
   needs_evidence: ["需补证据", "warn"],
-  reconciled: ["已核对", "ok"],
+  reconciled: ["已完结", "ok"],
 };
 
 export const CANCEL: Record<Order["cancel_state"], string> = {
-  none: "未请求",
-  requested: "已请求",
+  none: "无撤单",
+  requested: "撤单中",
   unknown: "结果未知",
-  confirmed: "已确认",
-  rejected: "被拒绝",
+  confirmed: "已撤单",
+  rejected: "撤单被拒",
 };
 
 export const FACT_META: Record<EvidenceInput["fact"], { label: string; tone: Tone; desc: string }> = {
@@ -59,10 +59,53 @@ export const SIM_MATCH_OUTCOME: Record<SimulatedMatch["outcome"], [string, Tone]
 
 export function orderTerminationLabel(order: Order): string {
   if (order.environment === "simulated" && order.termination === "remainder_cancelled") {
-    if (order.cancel_state === "confirmed") return "已手动撤余";
-    if (order.cancel_state === "none") return "日终释放余量";
+    if (order.cancel_state === "confirmed") return order.filled_shares > 0 ? "已手动撤余" : "已全部撤销";
+    if (order.cancel_state === "none") return order.filled_shares > 0 ? "日终释放余量" : "日终自动撤单";
   }
   return formatOrderTerminationLabel(order.termination, order.filled_shares);
+}
+
+export function orderOutcomeBadge(order: Order, variant: "compact" | "full" = "compact"): [string, Tone] {
+  const isUnknown = Boolean(
+    order.actions?.is_unknown ?? (order.environment === "live" && order.send_state === "possibly_sent" && order.reconciliation !== "reconciled"),
+  );
+  if (isUnknown) return ["结果未知", "warn"];
+  if (order.reconciliation === "needs_evidence") return ["需补证据", "warn"];
+
+  const compact = variant === "compact";
+  switch (order.termination) {
+    case "filled":
+      return [compact ? "已成交" : "已全部成交", "ok"];
+    case "open":
+      if (order.filled_shares > 0) return ["部分成交", "live"];
+      if (order.cancel_state === "requested") return ["撤单中", "live"];
+      if (order.cancel_state === "unknown") return ["撤单未知", "warn"];
+      return ["挂单中", "live"];
+    case "remainder_cancelled": {
+      const tone: Tone = order.reconciliation === "reconciled" ? "mute" : "warn";
+      if (order.filled_shares <= 0) {
+        if (order.environment === "simulated" && order.cancel_state === "none") {
+          return [compact ? "日终撤单" : "日终自动撤单", tone];
+        }
+        return [compact ? "已撤单" : "已全部撤销", tone];
+      }
+      if (order.environment === "simulated" && order.cancel_state === "none") {
+        return [compact ? "日终撤余" : "部成日终撤余", tone];
+      }
+      return [compact ? "部成已撤" : "部分成交已撤余", tone];
+    }
+    case "rejected":
+      return ["已拒绝", "fail"];
+    case "not_sent":
+      return ["未发送", "mute"];
+    default:
+      return RECON[order.reconciliation];
+  }
+}
+
+export function shortRunLabel(runId: string): string {
+  const cleaned = runId.replace(/^(?:(?:run|sim)-)+/i, "") || runId;
+  return `#${cleaned.slice(0, 4).toUpperCase()}`;
 }
 
 export const SOURCE_PRESETS = ["交割单", "券商成交回报", "终端委托截图"] as const;
@@ -70,11 +113,11 @@ export const SOURCE_PRESETS = ["交割单", "券商成交回报", "终端委托�
 export const FILTERS: FilterKey[] = ["all", "open", "needs_evidence", "tracking", "reconciled"];
 
 export const FILTER_META: Record<FilterKey, { label: string; icon: LucideIcon; hint: string }> = {
-  open: { label: "未完成", icon: Clock, hint: "尚未核清终结的全部原单（跟踪中加需补证据）" },
-  needs_evidence: { label: "需补证据", icon: FileSearch, hint: "待录入券商回报或交割凭证" },
-  tracking: { label: "跟踪中", icon: Send, hint: "等待终端回报或终态确认" },
-  reconciled: { label: "已核对", icon: CheckCircle2, hint: "已确认终态并完成持仓资金入账" },
-  all: { label: "全部", icon: Layers, hint: "含跟踪中、需补证据与已核对的全部原单" },
+  open: { label: "未完成", icon: Clock, hint: "尚未结束或待核对的全部委托" },
+  needs_evidence: { label: "需补证据", icon: FileSearch, hint: "实盘缺少券商回报或交割凭证，需补录后入账" },
+  tracking: { label: "进行中", icon: Send, hint: "模拟挂单撮合中，或实盘等待终端回报与终态确认" },
+  reconciled: { label: "已完结", icon: CheckCircle2, hint: "已确认结果并完成持仓与资金入账" },
+  all: { label: "全部", icon: Layers, hint: "含进行中、需补证据与已完结的全部委托" },
 };
 
 export function sendTone(s: Order["send_state"]): Tone {

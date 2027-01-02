@@ -18,7 +18,7 @@ export type PluginsTab = "plugins" | "backups";
 
 export const tabs = {
   orders: [
-    { id: "execution", label: "原单与核对", to: "/execution" },
+    { id: "execution", label: "委托记录", to: "/execution" },
     { id: "fills", label: "成交记录", to: "/fills" },
     { id: "plans", label: "交易计划", to: "/plans" },
   ],

@@ -1013,11 +1013,11 @@ class WorkbenchExecution(Planner):
 
     def project_order_in_tx(self, tx: ReadTx, order: Order) -> Order:
         """
-        为原单填充后端权威操作资格（OrderActions）及精确剩余股数，供全部 HTTP 读/写端点共用。
+        为原单填充后端权威操作资格（OrderActions）、精确剩余股数及标的摘要，供全部 HTTP 读/写端点共用。
         """
         today = self.clock.now().astimezone(BEIJING).date()
         origin = self.store.get_order_origin(tx, order.order_id)
-        plan = self.store.get_plan(tx, order.plan_id)
+        plan = origin.plan
         is_unknown = order.reconciliation == "tracking" and order.send_state == "possibly_sent"
         can_query = order.environment == "live" and order.reconciliation != "reconciled"
         can_add_evidence = order.environment == "live" and order.reconciliation != "reconciled"
@@ -1061,6 +1061,12 @@ class WorkbenchExecution(Planner):
                 can_add_evidence=can_add_evidence,
                 is_unknown=is_unknown,
             ),
+            security=plan.position.security,
+            side=plan.side,
+            unit_id=plan.position.unit_id,
+            planned_shares=plan.shares,
+            limit_price=plan.limit_price,
+            trading_date=origin.trading_date,
         )
 
     def project_orders_in_tx(self, tx: ReadTx, orders: Sequence[Order]) -> tuple[Order, ...]:

@@ -118,13 +118,13 @@ it("先显示原单要点，各明细进入视口后才读取", async () => {
   render(<ExecutionPage />);
 
   expect(await screen.findByText("SH600519")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "按原身份查询" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "查询终端" })).toBeEnabled();
   expect(fills).not.toHaveBeenCalled();
   expect(evidence).not.toHaveBeenCalled();
   expect(screen.queryByText("尚无入账成交")).not.toBeInTheDocument();
   expect(screen.queryByText("尚无券商证据")).not.toBeInTheDocument();
 
-  reveal(screen.getByRole("heading", { name: "已入账成交" }));
+  reveal(screen.getByRole("heading", { name: "成交明细" }));
   expect(await screen.findByText("尚无入账成交")).toBeInTheDocument();
   expect(fills).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 20, order: "asc" }, expect.any(AbortSignal));
   expect(evidence).not.toHaveBeenCalled();
@@ -169,7 +169,8 @@ it("阻挡链接能打开已核对且已离开队列的原单", async () => {
 
   expect(await screen.findByText(/券商编号 00572/)).toBeInTheDocument();
   expect(screen.getByText(/当前不在左侧筛选队列中/)).toBeInTheDocument();
-  expect(screen.getByText(/当前终态为「已全部成交」/)).toBeInTheDocument();
+  expect(screen.getAllByText("已全部成交").length).toBeGreaterThanOrEqual(1);
+  expect(screen.queryByRole("button", { name: /撤单/ })).not.toBeInTheDocument();
 });
 
 it("支持左栏状态导航与搜索筛选、展示执行进度与成交汇总及证据时间线", async () => {
@@ -284,19 +285,19 @@ it("支持左栏状态导航与搜索筛选、展示执行进度与成交汇总�
   expect(await screen.findByRole("tab", { name: /全部/ })).toHaveAttribute("aria-selected", "true");
   expect(await screen.findByText("#00991")).toBeInTheDocument();
   expect(screen.getByText("#00882")).toBeInTheDocument();
-  expect(await screen.findByText(/原单可能已发送，结果未知。系统不会重发/)).toBeInTheDocument();
+  expect(await screen.findByText(/委托可能已发送，结果未知。系统不会重发/)).toBeInTheDocument();
   expect(await screen.findByText("动量主仓")).toBeInTheDocument();
   expect(screen.getByText("SH600519")).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("tab", { name: /已核对/ }));
+  fireEvent.click(screen.getByRole("tab", { name: /已完结/ }));
 
   expect(await screen.findByText("成交均价 100.05 元")).toBeInTheDocument();
   expect(await screen.findByText("合计（2 笔）")).toBeInTheDocument();
   expect(await screen.findByText("交割单 2026-11-20 第 5 行")).toBeInTheDocument();
 
-  const searchInput = screen.getByLabelText("搜索原单");
+  const searchInput = screen.getByLabelText("搜索委托");
   fireEvent.change(searchInput, { target: { value: "not-found-xyz" } });
-  expect(screen.getByText("没有匹配的原单")).toBeInTheDocument();
+  expect(screen.getByText("没有匹配的委托")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "清空搜索" }));
   expect(await screen.findByText("#00882")).toBeInTheDocument();
   expect((await screen.findAllByText("000101")).length).toBeGreaterThanOrEqual(1);
@@ -359,7 +360,7 @@ it("按原身份查询与通过 ConfirmDialog 确认撤单（不使用 window.co
 
   expect(await screen.findByText(/券商编号 00777/)).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "按原身份查询" }));
+  fireEvent.click(screen.getByRole("button", { name: "查询终端" }));
   await waitFor(() => expect(querySpy).toHaveBeenCalledTimes(1));
 
   fireEvent.click(screen.getByRole("button", { name: "撤单" }));
@@ -433,7 +434,7 @@ it("在右侧 Sheet 抽屉中补录券商证据，并在 commit_unknown 后沿�
 
   render(<ExecutionPage />);
 
-  expect(await screen.findByText(/原单可能已发送，结果未知/)).toBeInTheDocument();
+  expect(await screen.findByText(/委托可能已发送，结果未知/)).toBeInTheDocument();
 
   expect(screen.getAllByRole("button", { name: "补录证据" })).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "补录证据" }));
@@ -497,7 +498,7 @@ it("首屏挂载仅发起 1 次 /orders 分页查询与 1 次 /orders/summary �
 
   expect(await screen.findByRole("tab", { name: /5\s*全部/ })).toBeInTheDocument();
   expect(screen.getByRole("tab", { name: /1\s*需补证据/ })).toBeInTheDocument();
-  expect(screen.getByRole("tab", { name: /2\s*跟踪中/ })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: /2\s*进行中/ })).toBeInTheDocument();
   expect(ordersSpy).toHaveBeenCalledTimes(1);
   expect(summarySpy).toHaveBeenCalledTimes(1);
 });
@@ -511,20 +512,20 @@ it("汇总失败不会把分页结果推算成分类总数，刷新失败也不�
   render(<ExecutionPage />);
   expect(await screen.findByRole("alert")).toHaveTextContent("分类数量暂不可用");
   expect(screen.getByRole("tab", { name: /—\s*需补证据/ })).toBeInTheDocument();
-  expect(screen.getByRole("tab", { name: /—\s*跟踪中/ })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "刷新原单列表" }));
+  expect(screen.getByRole("tab", { name: /—\s*进行中/ })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "刷新委托列表" }));
   await waitFor(() => expect(summary).toHaveBeenCalledTimes(2));
-  await waitFor(() => expect(screen.getByRole("button", { name: "刷新原单列表" })).not.toBeDisabled());
-  expect(screen.getByRole("button", { name: "刷新原单列表" })).not.toHaveAttribute("data-feedback", "done");
+  await waitFor(() => expect(screen.getByRole("button", { name: "刷新委托列表" })).not.toBeDisabled());
+  expect(screen.getByRole("button", { name: "刷新委托列表" })).not.toHaveAttribute("data-feedback", "done");
   summary.mockResolvedValue({ total: 350, tracking: 250, needs_evidence: 50, reconciled: 50,
     possibly_sent: 25, refreshed_at: NOW });
   fireEvent.click(screen.getByRole("button", { name: "重试统计" }));
-  expect(await screen.findByRole("tab", { name: /250\s*跟踪中/ })).toBeInTheDocument();
+  expect(await screen.findByRole("tab", { name: /250\s*进行中/ })).toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   summary.mockRejectedValue(new ApiError(503, { code: "read_failed", message: "统计再次失败" }));
-  fireEvent.click(screen.getByRole("button", { name: "刷新原单列表" }));
+  fireEvent.click(screen.getByRole("button", { name: "刷新委托列表" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("分类数量保留上次成功结果，可能已过时");
-  expect(screen.getByRole("tab", { name: /250\s*跟踪中/ })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: /250\s*进行中/ })).toBeInTheDocument();
 });
 
 it("模拟原单详情展示撮合依据、竞价跳过与不可用行情时间、完整溯源链，并隔离实盘核对与补证", async () => {
@@ -717,23 +718,23 @@ it("模拟原单详情展示撮合依据、竞价跳过与不可用行情时间�
   render(<ExecutionPage />);
 
   expect(await screen.findByText("SZ000001")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /按原身份查询/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /查询终端/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /补录证据/ })).not.toBeInTheDocument();
   expect(screen.queryByText(/券商编号/)).not.toBeInTheDocument();
   expect(evidenceSpy).not.toHaveBeenCalled();
 
   expect(screen.getByText(/对手盘不足，余量 1,200 股继续挂单等待/)).toBeInTheDocument();
   expect(await screen.findByRole("link", { name: "五档实时模拟策略" })).toHaveAttribute("href", expect.stringContaining("#/workflows/wf-sim-01?from="));
-  expect(screen.getByText("buy-sim")).toBeInTheDocument();
+  expect(screen.getByText(/buy-sim/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: /模拟周期 C-CYCL/i })).toBeInTheDocument();
 
-  reveal(screen.getByRole("heading", { name: "模拟撮合依据" }));
+  reveal(screen.getByRole("heading", { name: "模拟撮合记录" }));
   expect(await screen.findByText(/开盘集合竞价跳过：缺少可靠的最终竞价价格或成交股数/)).toBeInTheDocument();
   expect(screen.getByText("行情时间不可用")).toBeInTheDocument();
   expect(screen.getByText("10.02")).toBeInTheDocument();
-  expect(screen.getByText("序号 50")).toBeInTheDocument();
+  expect(screen.getByText(/行情序号 50/)).toBeInTheDocument();
   expect(matchesSpy).toHaveBeenCalledWith(simOrder.order_id, { offset: 0, limit: 20, order: "asc" }, expect.any(AbortSignal));
-  const matchesCard = screen.getByRole("heading", { name: /模拟撮合依据/ }).closest("section")!;
+  const matchesCard = screen.getByRole("heading", { name: /模拟撮合记录/ }).closest("section")!;
   fireEvent.click(within(matchesCard).getByRole("button", { name: "当前最早在前，点击切换为最新在前" }));
   await waitFor(() =>
     expect(matchesSpy).toHaveBeenCalledWith(simOrder.order_id, { offset: 0, limit: 20, order: "desc" }, expect.any(AbortSignal)),
@@ -1028,11 +1029,11 @@ it("原单详情、撮合依据与补证抽屉对场内 ETF 限价、成交均�
   render(<ExecutionPage />);
 
   expect(await screen.findByText("成交均价 1.230 元")).toBeInTheDocument();
-  expect(screen.getByText(/计划 1,000 股 · 限价/)).toHaveTextContent("1.230 元");
-  expect(screen.getByText("1,230.00")).toBeInTheDocument();
+  expect(screen.getByText(/委托 1,000 股 · 限价/)).toHaveTextContent("1.230 元");
+  expect(screen.getAllByText("1,230.00").length).toBeGreaterThanOrEqual(1);
   expect(screen.getByText("计划预估 5.00 元")).toBeInTheDocument();
 
-  reveal(screen.getByRole("heading", { name: "模拟撮合依据" }));
+  reveal(screen.getByRole("heading", { name: "模拟撮合记录" }));
   expect(await screen.findByText("1.220 元")).toBeInTheDocument();
   const matchRow = await screen.findByRole("row", { name: /卖1/ });
   expect(matchRow).toHaveTextContent("1.230");
@@ -1108,7 +1109,7 @@ it("左侧原单列表与详情子表支持独立分页、页码直跳与每页�
   expect(await screen.findByText("交割单第 1 页")).toBeInTheDocument();
 
   expect(ordersSpy).toHaveBeenCalledWith(
-    expect.objectContaining({ offset: 0, limit: 50, order: "asc" }),
+    expect.objectContaining({ offset: 0, limit: 50, order: "desc" }),
     expect.any(AbortSignal),
   );
   expect(fillsSpy).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 20, order: "asc" }, expect.any(AbortSignal));
@@ -1120,15 +1121,15 @@ it("左侧原单列表与详情子表支持独立分页、页码直跳与每页�
   fireEvent.keyDown(listJump, { key: "Enter" });
   await waitFor(() =>
     expect(ordersSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ offset: 100, limit: 50, order: "asc" }),
+      expect.objectContaining({ offset: 100, limit: 50, order: "desc" }),
       expect.any(AbortSignal),
     ),
   );
 
-  fireEvent.click(within(listSection).getByRole("button", { name: "当前最早在前，点击切换为最新在前" }));
+  fireEvent.click(within(listSection).getByRole("button", { name: "当前最新在前，点击切换为最早在前" }));
   await waitFor(() =>
     expect(ordersSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ offset: 0, limit: 50, order: "desc" }),
+      expect.objectContaining({ offset: 0, limit: 50, order: "asc" }),
       expect.any(AbortSignal),
     ),
   );
@@ -1137,12 +1138,12 @@ it("左侧原单列表与详情子表支持独立分页、页码直跳与每页�
   await user.click(await screen.findByRole("option", { name: "20 条/页" }));
   await waitFor(() =>
     expect(ordersSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ offset: 0, limit: 20, order: "desc" }),
+      expect.objectContaining({ offset: 0, limit: 20, order: "asc" }),
       expect.any(AbortSignal),
     ),
   );
 
-  const fillsCard = screen.getByRole("heading", { name: /已入账成交/ }).closest("section")!;
+  const fillsCard = screen.getByRole("heading", { name: /成交明细/ }).closest("section")!;
   const fillsJump = within(fillsCard).getByRole("textbox", { name: "跳转页码" });
   fireEvent.change(fillsJump, { target: { value: "2" } });
   fireEvent.keyDown(fillsJump, { key: "Enter" });
@@ -1229,7 +1230,139 @@ it("窄窗 <900px 下点击原单通过右侧抽屉展示执行与核对详情",
 
   fireEvent.click(orderBtn);
   const drawer = within(await screen.findByRole("dialog"));
-  expect(drawer.getByRole("heading", { name: "原单执行与核对" })).toBeInTheDocument();
+  expect(drawer.getByRole("heading", { name: "委托详情" })).toBeInTheDocument();
   expect(await drawer.findByText("SH600519")).toBeInTheDocument();
   expect(drawer.getByText(/券商编号 00612/)).toBeInTheDocument();
+});
+
+it("左侧委托列表直接展示标的、买卖方向、交易单元、均价金额，支持按股票与单元搜索，并正确缩短带前缀轮次号", async () => {
+  const simUnit: Unit = {
+    unit_id: "unit-sim-alpha",
+    config: { name: "双因子模拟", max_holdings: 5, max_single_position_pct: null, base_position_limit_pct: "1" },
+    archived: false,
+    cash: "100000.00",
+    reserved_cash: "0.00",
+    environment: "simulated",
+    cycle_id: "cycle-2ba1",
+    submission_paused: false,
+    occupied_holding_quota: 1,
+    blockers: [],
+  };
+  const simPlan: Plan = {
+    ...SAMPLE_PLAN,
+    plan_id: "plan-82d4",
+    batch_id: "batch-5edf",
+    main_node_id: "n-c996e8f4fb",
+    position: { unit_id: simUnit.unit_id, security: { market: "SH", code: "601208", name: "东材科技" } },
+    side: "buy",
+    limit_price: "19.75",
+    shares: 1000,
+    estimated_fee: "5.20",
+    cycle_id: "cycle-2ba1",
+    environment: "simulated",
+  };
+  const simOrder: Order = {
+    order_id: "afcb-0001",
+    plan_id: simPlan.plan_id,
+    external_order_id: null,
+    send_state: "not_sent",
+    acceptance: "accepted",
+    termination: "filled",
+    cancel_state: "none",
+    filled_shares: 1000,
+    filled_amount: "19370.00",
+    calculated_fee: "5.19",
+    reconciliation: "reconciled",
+    environment: "simulated",
+    effective_at: "2025-08-29T01:27:05+00:00",
+    remaining_shares: 0,
+    waiting_reason: null,
+    security: simPlan.position.security,
+    side: "buy",
+    unit_id: simUnit.unit_id,
+    planned_shares: 1000,
+    limit_price: "19.75",
+    trading_date: "2025-08-29",
+    actions: {
+      can_cancel: false,
+      cancel_blocked_reason: "模拟原单已终结，不支持撤单",
+      can_query: false,
+      can_add_evidence: false,
+      is_unknown: false,
+    },
+  };
+  const simFill: BookedFill = {
+    fill_id: "499f-fill-1",
+    broker_fill_id: "",
+    order_id: simOrder.order_id,
+    external_order_id: "",
+    trading_date: "2025-08-29",
+    shares: 1000,
+    amount: "19370.00",
+  };
+
+  vi.spyOn(api, "orders").mockResolvedValue({ items: [simOrder], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "orderSummary").mockResolvedValue({
+    total: 1,
+    tracking: 0,
+    needs_evidence: 0,
+    reconciled: 1,
+    possibly_sent: 0,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "plan").mockResolvedValue(simPlan);
+  vi.spyOn(api, "batch").mockResolvedValue({
+    batch_id: simPlan.batch_id,
+    workflow_id: "wf-alpha",
+    run_id: "sim-9a2f1c3d",
+    intents: [],
+    plan_seconds: 60,
+  });
+  vi.spyOn(api, "workflows").mockResolvedValue({
+    items: [
+      {
+        workflow_id: "wf-alpha",
+        name: "阿尔法双因子",
+        revision_id: "rev-1",
+        paused: false,
+        archived: false,
+        live_authorized: false,
+        simulated_authorized: true,
+        entry_count: 1,
+        live_authorized_entries: 0,
+        simulated_authorized_entries: 1,
+        running_entries: 1,
+        run_state: "running",
+        has_draft: false,
+      },
+    ],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "units").mockResolvedValue({ items: [simUnit], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "fills").mockResolvedValue({ items: [simFill], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "orderMatches").mockResolvedValue(EMPTY_PAGE);
+
+  render(<ExecutionPage />);
+
+  const listSection = (await screen.findByRole("tab", { name: /全部/ })).closest("section")!;
+  expect(await within(listSection).findByText("东材科技")).toBeInTheDocument();
+  expect(within(listSection).getByText("SH601208")).toBeInTheDocument();
+  expect(within(listSection).getByText("双因子模拟")).toBeInTheDocument();
+  expect(within(listSection).getByText("已成交")).toBeInTheDocument();
+  expect(within(listSection).getByText(/均 19\.37/)).toBeInTheDocument();
+
+  expect(await screen.findByRole("link", { name: "轮次 #9A2F" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /撤销余单/ })).not.toBeInTheDocument();
+  expect(screen.queryByText(/撤单不可用/)).not.toBeInTheDocument();
+  expect(screen.getByText("交易费用")).toBeInTheDocument();
+
+  const fillsCard = screen.getByRole("heading", { name: /成交明细/ }).closest("section")!;
+  expect(await within(fillsCard).findByText("19.37")).toBeInTheDocument();
+
+  const searchInput = screen.getByLabelText("搜索委托");
+  fireEvent.change(searchInput, { target: { value: "东材科技" } });
+  expect(within(listSection).getByText("东材科技")).toBeInTheDocument();
+  fireEvent.change(searchInput, { target: { value: "双因子模拟" } });
+  expect(within(listSection).getByText("东材科技")).toBeInTheDocument();
 });

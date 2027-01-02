@@ -610,7 +610,7 @@ export function PlansPage() {
                     <ChevronRight className="size-3" />
                   </ButtonLink>
                   <ButtonLink to="/execution" size="sm" variant="secondary">
-                    查看原单与核对
+                    查看委托记录
                   </ButtonLink>
                 </div>
               }
@@ -625,7 +625,7 @@ export function PlansPage() {
               action={
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <ButtonLink to="/execution" size="sm" variant="secondary">
-                    查看原单与核对
+                    查看委托记录
                     <ChevronRight className="size-3" />
                   </ButtonLink>
                   <ButtonLink to="/workflows" size="sm" variant="ghost">

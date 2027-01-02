@@ -1094,6 +1094,12 @@ class Order:
     actions: Annotated[OrderActions, Field(description="当前原单可执行的操作资格（不含瞬时分钟级禁撤窗）")] = field(
         default_factory=OrderActions
     )
+    security: Annotated[Security | None, Field(description="委托标的证券；投影视图按关联计划填充")] = None
+    side: Annotated[Side | None, Field(description="买卖方向；投影视图按关联计划填充")] = None
+    unit_id: Annotated[str | None, Field(description="归属交易单元身份；投影视图按关联计划填充")] = None
+    planned_shares: Annotated[int | None, Field(description="计划委托股数；投影视图按关联计划填充")] = None
+    limit_price: Annotated[Decimal | None, Field(description="委托限价（元/股）；投影视图按关联计划填充")] = None
+    trading_date: Annotated[date | None, Field(description="原委托北京交易日；投影视图按原单来源填充")] = None
 
 
 @dataclass(frozen=True)

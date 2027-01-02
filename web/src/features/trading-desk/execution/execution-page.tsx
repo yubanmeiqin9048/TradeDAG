@@ -7,6 +7,7 @@ import { ORDER_TOPICS, orderQueryOptions, queryKeys, unitsPageQueryOptions } fro
 import { api, type Unit } from "@/shared/api/resources";
 import { EnvironmentFilterControl } from "@/shared/components/environment-filter";
 import { EnvironmentPill } from "@/shared/components/environment-pill";
+import { SecurityLabel, securityText } from "@/shared/components/security-label";
 import { Badge } from "@/shared/ui/badge";
 import { Banner } from "@/shared/ui/banner";
 import { Button, ButtonLink } from "@/shared/ui/button";
@@ -24,8 +25,9 @@ import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Tip } from "@/shared/ui/tooltip";
 import { useEnvironmentFilter } from "@/shared/hooks/use-environment-filter";
 import { useMediaQuery } from "@/shared/hooks/use-media-query";
-import { shares, shortId, yuan } from "@/shared/lib/format";
-import { SEND_STATE } from "@/shared/lib/labels";
+import { avgFillPrice } from "@/shared/lib/decimal";
+import { beijingDateTime, formatPrice, shares, shortId, yuan } from "@/shared/lib/format";
+import { SIDE } from "@/shared/lib/labels";
 import { refetchAll, workbenchQueryOptions } from "@/shared/lib/query";
 import { cn } from "@/shared/lib/utils";
 
@@ -35,7 +37,7 @@ import {
   FILTERS,
   OrderDetailSkeleton,
   OrderListSkeleton,
-  orderTerminationLabel,
+  orderOutcomeBadge,
   RECON,
   type FilterKey,
 } from "./helpers";
@@ -58,7 +60,7 @@ export function ExecutionPage() {
   const compact = useMediaQuery("(max-width: 899px)");
   const [detailOpen, setDetailOpen] = useState(Boolean(selected));
   const [search, setSearch] = useState("");
-  const [order, setOrder] = useState<SortOrder>("asc");
+  const [order, setOrder] = useState<SortOrder>("desc");
   const prevCompact = useRef(compact);
   const prevSelected = useRef(selected);
 
@@ -124,10 +126,13 @@ export function ExecutionPage() {
   const visibleList = useMemo(() => {
     if (!keyword) return list;
     return list.filter((o) => {
-      const hay = `${o.order_id} ${shortId(o.order_id, "O-")} ${o.plan_id} ${shortId(o.plan_id, "P-")} ${o.external_order_id ?? ""}`.toLowerCase();
+      const unitName = o.unit_id ? (unitMap.get(o.unit_id)?.config.name ?? o.unit_id) : "";
+      const sec = o.security ? `${securityText(o.security)} ${o.security.code}` : "";
+      const sideText = o.side ? SIDE[o.side] : "";
+      const hay = `${sec} ${sideText} ${unitName} ${o.order_id} ${shortId(o.order_id, "O-")} ${o.plan_id} ${shortId(o.plan_id, "P-")} ${o.external_order_id ?? ""}`.toLowerCase();
       return hay.includes(keyword);
     });
-  }, [list, keyword]);
+  }, [list, keyword, unitMap]);
 
   const current = selected
     ? detail.data?.order_id === selected
@@ -207,7 +212,7 @@ export function ExecutionPage() {
     <Card className="flex flex-1 items-center justify-center">
       <EmptyState
         tone="warn"
-        title={`无法读取原单 ${shortId(selected, "O-")}`}
+        title={`无法读取委托 ${shortId(selected, "O-")}`}
         description={detail.error.problem.message}
         action={
           <div className="flex items-center gap-2">
@@ -216,7 +221,7 @@ export function ExecutionPage() {
               重试读取
             </Button>
             <Button size="sm" variant="ghost" onClick={() => selectFilter("all")}>
-              浏览全部原单
+              浏览全部委托
             </Button>
           </div>
         }
@@ -228,8 +233,8 @@ export function ExecutionPage() {
     <Card className="flex flex-1 items-center justify-center">
       <EmptyState
         icon={ClipboardCheck}
-        title="选择一个原单查看执行与核对明细"
-        description="确认交易计划生成原单后，实盘可在此跟踪终端回报、按原身份查询或补录证据；模拟可查看实时撮合依据与余量状态"
+        title="选择一笔委托查看执行与成交明细"
+        description="确认交易计划生成委托后，实盘可在此查询终端回报或补录券商证据，模拟可查看实时盘口撮合与成交明细"
         action={
           <ButtonLink to="/plans" variant="secondary">
             查看交易计划
@@ -255,7 +260,7 @@ export function ExecutionPage() {
                 </Button>
               }
             >
-              原单统计读取失败（{summary.error.problem.message}），
+              委托统计读取失败（{summary.error.problem.message}），
               {sum ? "分类数量保留上次成功结果，可能已过时" : "分类数量暂不可用"}。
             </Banner>
           )}
@@ -271,7 +276,7 @@ export function ExecutionPage() {
                 </Button>
               }
             >
-              原单列表读取失败（{orders.error.problem.message}），当前显示上次成功数据；请勿将空白列表视为无待核对原单。
+              委托列表读取失败（{orders.error.problem.message}），当前显示上次成功数据；请勿将空白列表视为无待核对委托。
             </Banner>
           )}
         </div>
@@ -294,14 +299,14 @@ export function ExecutionPage() {
           <CardHeader
             title={
               <>
-                原单
+                委托
                 <CountBadge value={orders.data?.total ?? 0} />
               </>
             }
             aside={
               <RefreshButton
-                tip="刷新原单列表"
-                aria-label="刷新原单列表"
+                tip="刷新委托列表"
+                aria-label="刷新委托列表"
                 refreshing={orders.isRefetching || summary.isRefetching}
                 onRefresh={refreshAll}
               />
@@ -339,7 +344,7 @@ export function ExecutionPage() {
 
             <Tabs value={filter} onValueChange={(next) => selectFilter(next as FilterKey)}>
               <TabsList
-                aria-label="原单核对状态筛选"
+                aria-label="委托状态筛选"
                 className="grid w-full grid-cols-5 gap-0.5"
               >
                 {FILTERS.map((f) => {
@@ -409,14 +414,14 @@ export function ExecutionPage() {
                   <Input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="搜索原单号、计划号或券商编号"
-                    aria-label="搜索原单"
+                    placeholder="搜索股票、单元或编号"
+                    aria-label="搜索委托"
                     className="h-7 pr-7 pl-8 text-2xs"
                   />
                   {search && (
                     <button
                       type="button"
-                      aria-label="清空原单搜索"
+                      aria-label="清空委托搜索"
                       onClick={() => setSearch("")}
                       className="absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded text-faint hover:bg-overlay/5 hover:text-foreground"
                     >
@@ -442,13 +447,14 @@ export function ExecutionPage() {
             ) : visibleList.length > 0 ? (
               <ul ref={listRef}>
                 {visibleList.map((o) => {
-                  const [label, tone] = RECON[o.reconciliation];
+                  const [badgeLabel, badgeTone] = orderOutcomeBadge(o, "compact");
                   const on = current?.order_id === o.order_id;
-                  const uncertainSend = Boolean(o.actions?.is_unknown);
                   const isSim = o.environment === "simulated";
-                  const statusSummary = isSim
-                    ? `${o.termination === "open" ? "模拟撮合中" : "模拟已终结"} · ${orderTerminationLabel(o)}`
-                    : `${SEND_STATE[o.send_state]} · ${orderTerminationLabel(o)}`;
+                  const unitName = o.unit_id
+                    ? (unitMap.get(o.unit_id)?.config.name ?? shortId(o.unit_id, "U-"))
+                    : undefined;
+                  const avgPrice = avgFillPrice(o.filled_amount, o.filled_shares, o.security);
+                  const timeText = o.effective_at ? beijingDateTime(o.effective_at) : (o.trading_date ?? undefined);
                   return (
                     <li key={o.order_id}>
                       <button
@@ -461,40 +467,76 @@ export function ExecutionPage() {
                         )}
                       >
                         <div className="flex items-center gap-1.5">
-                          <EnvironmentPill environment={o.environment} />
-                          <span className="font-mono text-xs font-semibold text-foreground">
-                            {shortId(o.order_id, "O-")}
-                          </span>
-                          {!isSim && o.external_order_id && (
-                            <span className="truncate rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-                              #{o.external_order_id}
+                          {o.security && o.side ? (
+                            <>
+                              <span
+                                className={cn(
+                                  "flex-none text-xs font-semibold",
+                                  o.side === "buy" ? "text-buy-fg" : "text-sell-fg",
+                                )}
+                              >
+                                {SIDE[o.side]}
+                              </span>
+                              <span className="min-w-0 truncate text-xs text-foreground">
+                                <SecurityLabel security={o.security} />
+                              </span>
+                            </>
+                          ) : (
+                            <span className="font-mono text-xs font-semibold text-foreground">
+                              {shortId(o.order_id, "O-")}
                             </span>
                           )}
-                          <Badge tone={tone} dot className="ml-auto">
-                            {label}
+                          <Badge tone={badgeTone} dot className="ml-auto flex-none">
+                            {badgeLabel}
                           </Badge>
                         </div>
 
-                        <div className="mt-1.5 flex items-center justify-between gap-2 text-2xs">
-                          <span
-                            className={cn("truncate", uncertainSend ? "font-medium text-body" : "text-muted-foreground")}
-                          >
-                            {statusSummary}
-                          </span>
-                          {!isSim && o.cancel_state !== "none" && (
-                            <span className="flex-none text-2xs text-faint">撤单 {CANCEL[o.cancel_state]}</span>
+                        <div className="mt-1.5 flex items-center gap-1.5 text-2xs">
+                          <EnvironmentPill environment={o.environment} />
+                          {unitName && <span className="min-w-0 truncate text-muted-foreground">{unitName}</span>}
+                          {!isSim && o.external_order_id && (
+                            <span className="flex-none rounded bg-inset px-1.5 py-px font-mono text-[10px] text-muted-foreground">
+                              #{o.external_order_id}
+                            </span>
                           )}
-                          {isSim && o.remaining_shares != null && o.remaining_shares > 0 && (
-                            <span className="flex-none font-mono text-2xs text-faint">余 {shares(o.remaining_shares)} 股</span>
+                          {timeText && (
+                            <span className="ml-auto flex-none font-mono text-[11px] text-faint tabular-nums">
+                              {timeText}
+                            </span>
                           )}
                         </div>
 
-                        <div className="mt-1 flex items-center justify-between text-2xs text-faint">
-                          <span className="font-mono">计划 {shortId(o.plan_id, "P-")}</span>
-                          <span className="font-mono">
-                            成交 <b className="font-semibold text-foreground">{shares(o.filled_shares)}</b> 股
-                            {o.filled_shares > 0 && (
-                              <span className="ml-1 text-muted-foreground">· {yuan(o.filled_amount)}</span>
+                        <div className="mt-1 flex items-center justify-between gap-2 text-2xs text-faint">
+                          <span className="min-w-0 truncate font-mono tabular-nums">
+                            {o.filled_shares > 0 ? (
+                              o.planned_shares && o.filled_shares < o.planned_shares ? (
+                                <>已成 {shares(o.filled_shares)} / {shares(o.planned_shares)} 股</>
+                              ) : (
+                                <>
+                                  成交 {shares(o.filled_shares)} 股
+                                  {avgPrice && <span className="text-muted-foreground"> · 均 {avgPrice}</span>}
+                                </>
+                              )
+                            ) : o.planned_shares ? (
+                              <>
+                                委托 {shares(o.planned_shares)} 股
+                                {o.limit_price && (
+                                  <span className="text-muted-foreground"> · 限 {formatPrice(o.limit_price, o.security)}</span>
+                                )}
+                              </>
+                            ) : (
+                              <>计划 {shortId(o.plan_id, "P-")}</>
+                            )}
+                          </span>
+                          <span className="flex-none font-mono tabular-nums">
+                            {o.filled_shares > 0 ? (
+                              <b className="font-semibold text-foreground">{yuan(o.filled_amount)}</b>
+                            ) : o.remaining_shares != null && o.remaining_shares > 0 ? (
+                              <span className="text-muted-foreground">余 {shares(o.remaining_shares)} 股</span>
+                            ) : !isSim && o.cancel_state !== "none" ? (
+                              <span className="text-muted-foreground">{CANCEL[o.cancel_state]}</span>
+                            ) : (
+                              <span>0 股</span>
                             )}
                           </span>
                         </div>
@@ -507,7 +549,7 @@ export function ExecutionPage() {
               <EmptyState
                 compact
                 tone="warn"
-                title="原单列表读取失败"
+                title="委托列表读取失败"
                 description={orders.error.problem.message}
                 action={
                   <Button size="sm" variant="secondary" onClick={() => void refreshAll()}>
@@ -520,8 +562,8 @@ export function ExecutionPage() {
               <EmptyState
                 compact
                 icon={Search}
-                title="没有匹配的原单"
-                description={`未找到包含「${search.trim()}」的原单编号、计划编号或券商编号`}
+                title="没有匹配的委托"
+                description={`未找到包含「${search.trim()}」的股票、单元或委托编号`}
                 action={
                   <Button size="sm" variant="secondary" onClick={() => setSearch("")}>
                     清空搜索
@@ -535,22 +577,22 @@ export function ExecutionPage() {
                 icon={filter === "needs_evidence" ? CheckCircle2 : ClipboardCheck}
                 title={
                   filter === "all"
-                    ? "尚无原单"
+                    ? "尚无委托记录"
                     : filter === "open"
-                      ? "没有未完成的原单"
-                      : `没有${RECON[filter][0]}的原单`
+                      ? "没有未完成的委托"
+                      : `没有${RECON[filter][0]}的委托`
                 }
                 description={
                   filter === "needs_evidence"
-                    ? "当前没有需要人工补录券商证据的原单"
+                    ? "当前没有需要人工补录券商证据的委托"
                     : filter === "all"
-                      ? "交易计划自动提交或人工确认生成原单后，将在此持续跟踪与核对"
-                      : "可切换至「全部」浏览历史与在途原单"
+                      ? "交易计划自动提交或人工确认生成委托后，将在此持续跟踪与核对"
+                      : "可切换至「全部」浏览历史与在途委托"
                 }
                 action={
                   filter !== "all" ? (
                     <Button size="sm" variant="secondary" onClick={() => selectFilter("all")}>
-                      查看全部原单
+                      查看全部委托
                     </Button>
                   ) : (
                     <ButtonLink to="/plans" size="sm" variant="secondary" className="gap-1">
@@ -587,8 +629,8 @@ export function ExecutionPage() {
         <Sheet open={detailOpen && Boolean(current || selected)} onOpenChange={setDetailOpen}>
           <SheetContent className="w-[min(720px,94vw)] bg-background p-0">
             <SheetHeader className="bg-card px-4 py-3">
-              <SheetTitle>原单执行与核对</SheetTitle>
-              <SheetDescription className="sr-only">查看原单执行进度、成交记录与券商证据</SheetDescription>
+              <SheetTitle>委托详情</SheetTitle>
+              <SheetDescription className="sr-only">查看委托执行进度、成交明细与核对依据</SheetDescription>
             </SheetHeader>
             <SheetBody className="p-4">{detailContent}</SheetBody>
           </SheetContent>

@@ -749,7 +749,7 @@ function ActionPulse({
                     onClick={() => setOpen(false)}
                     className="font-medium text-foreground hover:underline"
                   >
-                    原单与核对
+                    委托记录
                   </Link>
                 </div>
                 {unknownOrders.length + evidenceOrders.length > 0 ? (

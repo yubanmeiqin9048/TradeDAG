@@ -41,7 +41,7 @@ interface PageTarget {
 
 const PAGE_TARGETS: PageTarget[] = [
   { id: "overview", label: "总览", hint: "执行 · 交易数据分析看板", to: "/", keywords: "overview zonglan 首页 收益 分析 看板", icon: LayoutDashboard },
-  { id: "execution", label: "原单与核对", hint: "委托与成交 · 委托跟踪与补证", to: "/execution", keywords: "execution orders 委托 原单", icon: Receipt },
+  { id: "execution", label: "委托记录", hint: "委托与成交 · 委托跟踪与核对", to: "/execution", keywords: "execution orders 委托 原单 核对", icon: Receipt },
   { id: "fills", label: "成交记录", hint: "委托与成交 · 成交明细", to: "/fills", keywords: "fills chengjiao 成交", icon: Receipt },
   { id: "plans", label: "交易计划", hint: "委托与成交 · 待确认与失效计划", to: "/plans", keywords: "plans pending jihua 计划 待确认", icon: Inbox },
   { id: "workflows", label: "工作流", hint: "策略 · 节点图与运行记录", to: "/workflows", keywords: "workflows gongzuoliu 策略", icon: WorkflowIcon },

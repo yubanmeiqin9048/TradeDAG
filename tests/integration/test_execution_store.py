@@ -999,7 +999,14 @@ def test_send_unknown_preserves_order_and_reservation_and_fixed_plan_invariants(
             with pytest.raises(Rejected) as conflict:
                 execution.cancel_plan(plan1.plan_id)
             assert isinstance(conflict.value.problem, PlanCancellationConflict)
-            assert conflict.value.problem.order == execution.project_order(order1)
+            projected_order1 = execution.project_order(order1)
+            assert conflict.value.problem.order == projected_order1
+            assert projected_order1.security == plan1.position.security
+            assert projected_order1.side == plan1.side
+            assert projected_order1.unit_id == plan1.position.unit_id
+            assert projected_order1.planned_shares == plan1.shares
+            assert projected_order1.limit_price == plan1.limit_price
+            assert projected_order1.trading_date == NOW.date()
 
         _seed_authorized_run(uow, wf_store, workflow_id="wf-2", run_id="run-2")
         intent2 = Intent(

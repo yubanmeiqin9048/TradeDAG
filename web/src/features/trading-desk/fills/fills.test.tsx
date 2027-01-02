@@ -185,7 +185,7 @@ it("历史模拟周期深链按 cycle_id 过滤，并支持跨页保留所选环
   const filterGroup = screen.getByRole("group", { name: "交易类型筛选" });
   fireEvent.click(within(filterGroup).getByRole("button", { name: "模拟" }));
 
-  fireEvent.click(screen.getByRole("link", { name: "原单与核对" }));
+  fireEvent.click(screen.getByRole("link", { name: "委托记录" }));
   await waitFor(() =>
     expect(ordersSpy).toHaveBeenCalledWith(
       expect.objectContaining({ environment: "simulated" }),
