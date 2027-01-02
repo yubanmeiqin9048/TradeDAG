@@ -190,6 +190,18 @@ describe("PaginationBar", () => {
     expect(screen.getByText("附加操作")).toBeInTheDocument();
     expect(onPageChange).not.toHaveBeenCalled();
 
+    rerender(
+      <PaginationBar
+        page={1}
+        pageSize={50}
+        total={0}
+        extra={<span>已选 2 项</span>}
+        onPageChange={onPageChange}
+      />,
+    );
+    expect(screen.getByText("已选 2 项")).toBeInTheDocument();
+    expect(onPageChange).not.toHaveBeenCalled();
+
     rerender(<PaginationBar page={3} pageSize={50} total={0} onPageChange={onPageChange} />);
     expect(screen.getByText((_, node) => node?.tagName === "SPAN" && node.textContent === "共 0 条")).toBeInTheDocument();
     expect(onPageChange).toHaveBeenCalledWith(1);

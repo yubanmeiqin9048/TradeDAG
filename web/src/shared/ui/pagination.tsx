@@ -137,6 +137,7 @@ export interface PaginationBarProps {
   unitLabel?: string;
   density?: "default" | "compact";
   leadingExtra?: ReactNode;
+  extra?: ReactNode;
   disabled?: boolean;
   className?: string;
 }
@@ -152,6 +153,7 @@ export function PaginationBar({
   unitLabel = "条",
   density = "default",
   leadingExtra,
+  extra,
   disabled = false,
   className,
 }: PaginationBarProps) {
@@ -194,7 +196,7 @@ export function PaginationBar({
     [sizeOptions, unitLabel],
   );
 
-  if (safeTotal === 0 && page <= 1 && !leadingExtra) {
+  if (safeTotal === 0 && page <= 1 && !leadingExtra && !extra) {
     return null;
   }
 
@@ -289,6 +291,8 @@ export function PaginationBar({
             </Select>
           </div>
         )}
+
+        {extra}
       </div>
 
       <div className={cn("flex flex-wrap items-center", isCompact ? "gap-1.5" : "gap-2")}>

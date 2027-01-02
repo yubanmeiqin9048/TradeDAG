@@ -993,11 +993,13 @@ it("从详情比较同报告单元，联动净值与回撤，返回列表后可�
   renderApp();
   await user.click(await screen.findByRole("button", { name: "对比单元" }, { timeout: 10_000 }));
   const picker = await screen.findByRole("dialog", { name: "选择对比对象" });
+  const compareButton = within(picker).getByRole("button", { name: /开始对比/ });
+  expect(compareButton).toHaveClass("bg-primary");
   const simCheckbox = within(picker).getByRole("checkbox", { name: sim.name });
   await user.click(simCheckbox);
-  expect(within(picker).getByRole("button", { name: /开始对比/ })).toBeDisabled();
+  expect(compareButton).toBeDisabled();
   await user.click(simCheckbox);
-  await user.click(within(picker).getByRole("button", { name: /开始对比/ }));
+  await user.click(compareButton);
   const metrics = await screen.findByRole("region", { name: "核心绩效指标并排对比" });
   const targets = detail.units.map((unit) => ({ report_id: first.report_id, scope_id: unit.scope_id }));
   expect(compare).toHaveBeenCalledWith({ targets, benchmark: "SZ399006" }, expect.anything());
@@ -2672,33 +2674,33 @@ it("历史回测列表支持多选后全选当前页与批量删除，同时自�
     "aria-disabled",
     "true",
   );
+  expect(screen.getByRole("button", { name: "删除所选" })).toBeDisabled();
+  expect(screen.queryByRole("status", { name: "已选回测报告状态" })).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "已选回测报告批量操作" })).not.toBeInTheDocument();
 
   await user.click(screen.getByRole("checkbox", { name: "勾选报告 已完成双因子甲" }));
 
-  const batchBar = screen.getByRole("region", { name: "已选回测报告批量操作" });
-  expect(within(batchBar).getByText("已选 1 份报告")).toBeInTheDocument();
-  expect(within(batchBar).getByRole("button", { name: "全选本页（4）" })).toBeEnabled();
-  expect(within(batchBar).getByRole("button", { name: "删除所选（1）" })).toBeEnabled();
+  const selectionStatus = screen.getByRole("status", { name: "已选回测报告状态" });
+  expect(within(selectionStatus).getByText("已选 1 份报告")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "删除所选（1）" })).toBeEnabled();
 
   const selectAllHead = screen.getByRole("checkbox", { name: "全选当前页回测报告" });
   expect(selectAllHead).toHaveAttribute("aria-checked", "mixed");
 
-  await user.click(within(batchBar).getByRole("button", { name: "全选本页（4）" }));
+  await user.click(selectAllHead);
   expect(selectAllHead).toBeChecked();
-  expect(within(batchBar).getByText("已选 4 份报告")).toBeInTheDocument();
-  expect(within(batchBar).queryByRole("button", { name: /全选本页/ })).not.toBeInTheDocument();
+  expect(within(selectionStatus).getByText("已选 4 份报告")).toBeInTheDocument();
   expect(screen.getByRole("checkbox", { name: "勾选报告 失败回测记录" })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: "勾选报告 已取消回测记录" })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: "勾选报告 运行中策略回测" })).not.toBeChecked();
   expect(screen.getByRole("button", { name: "并排对比（4）" })).toBeDisabled();
 
-  await user.click(selectAllHead);
-  expect(screen.queryByRole("region", { name: "已选回测报告批量操作" })).not.toBeInTheDocument();
+  await user.click(within(selectionStatus).getByRole("button", { name: "清空勾选" }));
+  expect(screen.queryByRole("status", { name: "已选回测报告状态" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "删除所选" })).toBeDisabled();
 
   await user.click(selectAllHead);
-  const reopenedBar = screen.getByRole("region", { name: "已选回测报告批量操作" });
-  await user.click(within(reopenedBar).getByRole("button", { name: "删除所选（4）" }));
+  await user.click(screen.getByRole("button", { name: "删除所选（4）" }));
 
   const dialog = await screen.findByRole("alertdialog", { name: "确认删除 4 份回测报告" });
   expect(within(dialog).getByText(/已完成双因子甲/)).toBeInTheDocument();
@@ -2713,7 +2715,8 @@ it("历史回测列表支持多选后全选当前页与批量删除，同时自�
   await waitFor(() => {
     expect(screen.queryByText("已完成双因子甲")).not.toBeInTheDocument();
   });
-  expect(screen.queryByRole("region", { name: "已选回测报告批量操作" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("status", { name: "已选回测报告状态" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "删除所选" })).toBeDisabled();
   expect(screen.getByRole("checkbox", { name: "全选当前页回测报告" })).toHaveAttribute(
     "aria-disabled",
     "true",
@@ -2759,18 +2762,18 @@ it("历史回测列表分页场景支持全选本页后继续全选全部匹配�
   expect(await screen.findByText("分页回测报告-1")).toBeInTheDocument();
 
   await user.click(screen.getByRole("checkbox", { name: "全选当前页回测报告" }));
-  const batchBar = screen.getByRole("region", { name: "已选回测报告批量操作" });
-  expect(within(batchBar).getByText("已选 20 份报告")).toBeInTheDocument();
+  const selectionStatus = screen.getByRole("status", { name: "已选回测报告状态" });
+  expect(within(selectionStatus).getByText("已选 20 份报告")).toBeInTheDocument();
 
-  const selectAllBtn = within(batchBar).getByRole("button", { name: "全选全部（共 23 份）" });
+  const selectAllBtn = within(selectionStatus).getByRole("button", { name: "全选全部（共 23 份）" });
   await user.click(selectAllBtn);
 
   await waitFor(() => {
-    expect(within(batchBar).getByText("已选 23 份报告")).toBeInTheDocument();
+    expect(within(selectionStatus).getByText("已选 23 份报告")).toBeInTheDocument();
   });
-  expect(within(batchBar).getByRole("button", { name: "删除所选（23）" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "删除所选（23）" })).toBeEnabled();
 
-  await user.click(within(batchBar).getByRole("button", { name: "删除所选（23）" }));
+  await user.click(screen.getByRole("button", { name: "删除所选（23）" }));
   const dialog = await screen.findByRole("alertdialog", { name: "确认删除 23 份回测报告" });
   expect(within(dialog).getByText(/及其他 18 份报告/)).toBeInTheDocument();
   await user.click(within(dialog).getByRole("button", { name: "确认删除" }));

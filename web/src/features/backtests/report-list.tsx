@@ -401,17 +401,12 @@ export function BacktestReportListView({
     );
   };
 
-  const handleSelectCurrentPage = () => {
-    if (!onSelectedIdsChange || selectableReports.length === 0) return;
-    rememberReports(selectableReports);
-    const pageIds = selectableReports.map((item) => item.report_id);
-    onSelectedIdsChange((prev) => mergeSelection(prev, pageIds));
-  };
-
   const handleTogglePageSelectAll = (checked: boolean) => {
     if (!onSelectedIdsChange || selectableReports.length === 0) return;
     if (checked) {
-      handleSelectCurrentPage();
+      rememberReports(selectableReports);
+      const pageIds = selectableReports.map((item) => item.report_id);
+      onSelectedIdsChange((prev) => mergeSelection(prev, pageIds));
       return;
     }
     const pageIdSet = new Set(selectableReports.map((item) => item.report_id));
@@ -525,6 +520,16 @@ export function BacktestReportListView({
         ? `并排对比最多支持 ${MAX_COMPARE} 个组合或单元，当前已勾选 ${selectedIds.length} 项`
         : "勾选 2 至 5 个已完成报告或单元，展开已完成报告可选单元";
 
+  const canBatchDelete = selectedReportIds.length > 0;
+  const batchDeleteLabel = canBatchDelete
+    ? `删除所选（${selectedReportIds.length}）`
+    : "删除所选";
+  const batchDeleteTip = canBatchDelete
+    ? "批量删除已勾选的回测报告（删除前需二次确认）"
+    : selectedUnitIds.length > 0
+      ? "仅支持批量删除整份回测报告，单元勾选仅用于并排对比"
+      : "勾选已完成、已取消或异常的回测报告后可批量删除";
+
   const canSelectAllMatching =
     allPageSelected && totalCount > displayedItems.length && selectedAllScope !== filterScopeKey;
 
@@ -543,67 +548,37 @@ export function BacktestReportListView({
     selectedReportIds.length - batchDeletePreviewNames.length,
   );
 
-  const selectionBar =
+  const selectionFooterExtra =
     hasSelection && selectedIds.length > 0 ? (
       <div
-        role="region"
-        aria-label="已选回测报告批量操作"
-        className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/60 px-3 py-1.5"
+        role="status"
+        aria-live="polite"
+        aria-label="已选回测报告状态"
+        className="inline-flex flex-wrap items-center gap-2 whitespace-nowrap"
       >
-        <div className="flex flex-wrap items-center gap-2 text-xs text-body">
-          <span className="font-medium text-foreground">{selectionSummaryLabel}</span>
-          {selectableReports.length > 0 && !allPageSelected && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="h-6 px-2 text-xs text-primary hover:text-primary"
-              onClick={handleSelectCurrentPage}
-            >
-              全选本页（{selectableReports.length}）
-            </Button>
-          )}
-          {canSelectAllMatching && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              pending={selectAllMatchingAction.pending}
-              pendingText="全选中…"
-              className="h-6 px-2 text-xs text-primary hover:text-primary"
-              onClick={() => void handleSelectAllMatching()}
-            >
-              全选全部（共 {totalCount} 份）
-            </Button>
-          )}
-          <Button
+        <span aria-hidden className="h-3 w-px bg-border-soft" />
+        <span className="font-medium text-foreground tabular-nums">{selectionSummaryLabel}</span>
+        {canSelectAllMatching && (
+          <button
             type="button"
-            size="sm"
-            variant="ghost"
-            className="h-6 gap-1 px-2 text-xs text-muted-foreground"
-            onClick={handleClearSelection}
+            disabled={selectAllMatchingAction.pending}
+            onClick={() => void handleSelectAllMatching()}
+            className="cursor-pointer rounded-sm font-medium text-info-fg hover:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-wait disabled:opacity-60"
           >
-            <X className="size-3" />
-            清空勾选
-          </Button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {selectedReportIds.length > 0 && (
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              onClick={() => setBatchDeleteOpen(true)}
-              className="h-7 gap-1.5 text-fail-fg hover:border-fail-border hover:bg-fail-surface"
-            >
-              <Trash2 className="size-3.5" />
-              删除所选（{selectedReportIds.length}）
-            </Button>
-          )}
-        </div>
+            {selectAllMatchingAction.pending
+              ? "全选中…"
+              : `全选全部（共 ${totalCount} 份）`}
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={handleClearSelection}
+          className="cursor-pointer rounded-sm text-muted-foreground hover:text-foreground hover:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          清空勾选
+        </button>
       </div>
-    ) : null;
+    ) : undefined;
 
   const hasFilters = statusFilter !== "all" || Boolean(searchQuery);
   const hasSelectionColumn = hasSelection;
@@ -666,6 +641,27 @@ export function BacktestReportListView({
                 >
                   <GitCompareArrows className="size-3.5" />
                   {compareLabel}
+                </Button>
+              </span>
+            </Tip>
+          )}
+          {hasSelection && (
+            <Tip content={batchDeleteTip}>
+              <span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={!canBatchDelete}
+                  onClick={() => setBatchDeleteOpen(true)}
+                  className={cn(
+                    "gap-1.5",
+                    canBatchDelete &&
+                      "text-fail-fg hover:border-fail-border hover:bg-fail-surface",
+                  )}
+                >
+                  <Trash2 className="size-3.5" />
+                  {batchDeleteLabel}
                 </Button>
               </span>
             </Tip>
@@ -796,7 +792,6 @@ export function BacktestReportListView({
         </Card>
       ) : displayedItems.length === 0 ? (
         <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {selectionBar}
           <div className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto">
             <EmptyState
               icon={History}
@@ -820,12 +815,12 @@ export function BacktestReportListView({
               onPageSizeChange={pagination.setPageSize}
               pageSizeOptions={[20, 50, 100]}
               unitLabel="份"
+              extra={selectionFooterExtra}
             />
           )}
         </Card>
       ) : (
         <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {selectionBar}
           <DataTable
             containerClassName="min-h-0 flex-1 overflow-auto"
             className={cn(
@@ -1167,6 +1162,7 @@ export function BacktestReportListView({
               onPageSizeChange={pagination.setPageSize}
               pageSizeOptions={[20, 50, 100]}
               unitLabel="份"
+              extra={selectionFooterExtra}
             />
           )}
         </Card>
