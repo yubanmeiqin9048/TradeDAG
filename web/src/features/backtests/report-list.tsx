@@ -833,14 +833,14 @@ export function BacktestReportListView({
             containerClassName="min-h-0 flex-1 overflow-auto"
             className={cn(
               "table-fixed",
-              hasSelectionColumn ? "min-w-[974px]" : "min-w-[936px]",
+              hasSelectionColumn ? "min-w-[1008px]" : "min-w-[970px]",
             )}
           >
             <colgroup>
               {hasSelectionColumn && <col className="w-[38px] 2xl:w-[42px]" />}
               <col />
-              <col className="w-[70px] 2xl:w-[80px]" />
-              <col className="w-[182px] 2xl:w-[236px]" />
+              <col className="w-[78px] 2xl:w-[84px]" />
+              <col className="w-[208px] 2xl:w-[244px]" />
               <col className="w-[80px] 2xl:w-[90px]" />
               <col className="w-[78px] 2xl:w-[88px]" />
               <col className="w-[78px] 2xl:w-[88px]" />
@@ -881,7 +881,7 @@ export function BacktestReportListView({
                   active={sortState.sort === "created_at"}
                   order={sortState.order}
                   onSort={() => handleSort("created_at")}
-                  className={cn("sticky left-0 z-20 bg-table-head px-2.5 shadow-[inset_0_-1px_0_var(--border-soft)] 2xl:px-3.5", !hasSelectionColumn && "first:pl-3")}
+                  className={cn("sticky left-0 z-20 bg-table-head px-2.5 2xl:px-3.5", !hasSelectionColumn && "first:pl-3")}
                 >
                   报告 / 工作流
                 </SortableHead>
@@ -955,6 +955,9 @@ export function BacktestReportListView({
                 const hasUnits = report.status === "completed" && report.units.length > 0;
                 const modeLabel = report.matching.matching_mode === "fine" ? "精细模式" : "标准模式";
                 const benchmarkText = formatBenchmarkSecurity(report.benchmark_security);
+                const benchmarkShortText =
+                  report.benchmark_security.name?.trim() ||
+                  `${report.benchmark_security.market}.${report.benchmark_security.code}`;
                 const rangeTip = `${report.start_date} ~ ${report.end_date}（${report.trading_days_count} 日） · ${modeLabel} · 基准 ${benchmarkText}`;
                 return (
                   <Fragment key={report.report_id}>
@@ -986,7 +989,7 @@ export function BacktestReportListView({
                       )}
                       <td
                         className={cn(
-                          "sticky left-0 z-10 min-w-0 bg-card px-2.5 py-2 align-middle 2xl:px-3.5",
+                          "sticky left-0 z-10 min-w-0 bg-card px-2.5 py-2 align-middle transition-colors group-hover/row:bg-table-row-hover 2xl:px-3.5",
                           !hasSelectionColumn && "pl-3",
                         )}
                       >
@@ -1101,7 +1104,8 @@ export function BacktestReportListView({
                               {report.trading_days_count} 日 ·{" "}
                             </span>
                             {modeLabel} · 基准{" "}
-                            <span className="font-mono">{benchmarkText}</span>
+                            <span className="font-mono 2xl:hidden">{benchmarkShortText}</span>
+                            <span className="hidden font-mono 2xl:inline">{benchmarkText}</span>
                           </span>
                         </div>
                       </td>

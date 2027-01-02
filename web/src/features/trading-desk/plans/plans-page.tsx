@@ -705,15 +705,19 @@ function PlanRow({
       aria-current={selected ? "true" : undefined}
       data-selected={selected ? "true" : undefined}
       className={cn(
-        "cursor-pointer outline-none transition-colors hover:bg-overlay/[.025] has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset [&>td]:h-14 [&>td]:border-b [&>td]:border-border-soft [&>td]:px-2 [&>td]:py-1 [&>td:first-child]:pl-4 [&>td:last-child]:pr-4",
+        "group/row cursor-pointer outline-none transition-colors hover:bg-overlay/[.025] has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset [&>td]:h-14 [&>td]:border-b [&>td]:border-border-soft [&>td]:px-2 [&>td]:py-1 [&>td:first-child]:pl-4 [&>td:last-child]:pr-4",
         urgent && !selected && "[&>td]:bg-inset",
         selected && "[&>td]:bg-muted",
       )}
     >
       <td
         className={cn(
-          "sticky left-0 z-10",
-          selected ? "bg-muted" : urgent ? "bg-inset" : "bg-card",
+          "sticky left-0 z-10 transition-colors",
+          selected
+            ? "bg-muted"
+            : urgent
+              ? "bg-inset"
+              : "bg-card group-hover/row:bg-table-row-hover",
         )}
       >
         <Tip content={`完整计划编号：${item.id}`}>

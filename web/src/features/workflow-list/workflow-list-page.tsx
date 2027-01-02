@@ -611,7 +611,7 @@ export function WorkflowListPage({
                         )}
                         onClick={() => openStudio(w.workflow_id, "edit")}
                       >
-                        <DataTableCell className="sticky left-0 z-10 bg-card py-3 pl-4 transition-colors group-hover/row:bg-table-head">
+                        <DataTableCell className="sticky left-0 z-10 bg-card py-3 pl-4 transition-colors group-hover/row:bg-table-row-hover">
                           <div className="flex items-center gap-2">
                             <Tip content={pinned ? "取消置顶" : "置顶工作流"}>
                               <button

@@ -53,9 +53,8 @@ export function DataTableHeader({
   return (
     <thead
       className={cn(
-        sticky
-          ? "sticky top-0 z-10 bg-table-head shadow-[inset_0_-1px_0_var(--border-soft)]"
-          : "border-b border-border-soft bg-table-head",
+        "bg-table-head [&>tr:last-child>th]:shadow-[inset_0_-1px_0_var(--border-soft)]",
+        sticky && "sticky top-0 z-10",
         className,
       )}
       {...props}
@@ -74,7 +73,10 @@ export function DataTableRow({
 }: ComponentProps<"tr"> & { interactive?: boolean }) {
   return (
     <tr
-      className={cn(interactive && "transition-colors hover:bg-overlay/[.02]", className)}
+      className={cn(
+        interactive && "group/row transition-colors hover:bg-overlay/[.02]",
+        className,
+      )}
       {...props}
     />
   );

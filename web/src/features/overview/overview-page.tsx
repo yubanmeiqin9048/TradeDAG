@@ -1601,7 +1601,7 @@ function OpenPositionsTable({
     <DataTable containerClassName={containerClassName}>
       <DataTableHeader className="z-20">
         <tr>
-          <DataTableHead className="sticky left-0 z-20 bg-table-head shadow-[inset_0_-1px_0_var(--border-soft)]">证券 / 板块</DataTableHead>
+          <DataTableHead className="sticky left-0 z-20 bg-table-head">证券 / 板块</DataTableHead>
             <DataTableHead>交易单元</DataTableHead>
             <DataTableHead>来源工作流</DataTableHead>
             <DataTableHead numeric>持仓 / 可卖</DataTableHead>
@@ -1643,9 +1643,9 @@ function OpenPositionsTable({
             return (
               <tr
                 key={`${pos.unit_id}:${pos.security.market}:${pos.security.code}`}
-                className="transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
+                className="group/row transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
               >
-                <td className="sticky left-0 z-10 bg-card whitespace-nowrap">
+                <td className="sticky left-0 z-10 bg-card whitespace-nowrap transition-colors group-hover/row:bg-table-row-hover">
                   <div className="inline-flex items-center gap-1.5">
                     <SecurityLabel security={pos.security} />
                     <span className="text-2xs text-faint">{pos.board}</span>
@@ -1776,7 +1776,7 @@ function BuyPerformanceTable({
             active={sort === "date"}
             order={order}
             onSort={() => onSort("date")}
-            className="sticky left-0 z-20 bg-table-head shadow-[inset_0_-1px_0_var(--border-soft)]"
+            className="sticky left-0 z-20 bg-table-head"
           >
             买入日期
           </SortableHead>
@@ -1802,9 +1802,9 @@ function BuyPerformanceTable({
             return (
               <tr
                 key={item.fill_id}
-                className="transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
+                className="group/row transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
               >
-                <td className="sticky left-0 z-10 bg-card font-mono whitespace-nowrap text-muted-foreground tabular-nums">{item.bought_date}</td>
+                <td className="sticky left-0 z-10 bg-card font-mono whitespace-nowrap text-muted-foreground tabular-nums transition-colors group-hover/row:bg-table-row-hover">{item.bought_date}</td>
                 <td className="whitespace-nowrap">
                   <div className="inline-flex items-center gap-1.5">
                     <SecurityLabel security={item.security} />
@@ -1936,7 +1936,7 @@ function ClosedTradesTable({
             active={sort === "date"}
             order={order}
             onSort={() => onSort("date")}
-            className="sticky left-0 z-20 bg-table-head shadow-[inset_0_-1px_0_var(--border-soft)]"
+            className="sticky left-0 z-20 bg-table-head"
           >
             卖出日期
           </SortableHead>
@@ -1960,9 +1960,9 @@ function ClosedTradesTable({
           {items.map((trade) => (
             <tr
               key={trade.fill_id}
-              className="transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
+              className="group/row transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
             >
-              <td className="sticky left-0 z-10 bg-card font-mono whitespace-nowrap text-muted-foreground tabular-nums">{trade.trading_date}</td>
+              <td className="sticky left-0 z-10 bg-card font-mono whitespace-nowrap text-muted-foreground tabular-nums transition-colors group-hover/row:bg-table-row-hover">{trade.trading_date}</td>
               <td className="whitespace-nowrap">
                 <div className="inline-flex items-center gap-1.5">
                   <SecurityLabel security={trade.security} />
@@ -2091,7 +2091,7 @@ function AttributionTable({
     <DataTable containerClassName={containerClassName}>
       <DataTableHeader className="z-20">
         <tr>
-          <DataTableHead className="sticky left-0 z-20 bg-table-head shadow-[inset_0_-1px_0_var(--border-soft)]">{headLabel}</DataTableHead>
+          <DataTableHead className="sticky left-0 z-20 bg-table-head">{headLabel}</DataTableHead>
             <SortableHead numeric active={sort === "trade_count"} order={order} onSort={() => onSort("trade_count")}>
               买/平 (持仓)
             </SortableHead>
@@ -2119,11 +2119,11 @@ function AttributionTable({
               <tr
                 key={row.key}
                 className={cn(
-                  "transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5",
+                  "group/row transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5",
                   isDrilled && "bg-inset/50",
                 )}
               >
-                <td className="sticky left-0 z-10 bg-card whitespace-nowrap">
+                <td className="sticky left-0 z-10 bg-card whitespace-nowrap transition-colors group-hover/row:bg-table-row-hover">
                   <div className="inline-flex items-center gap-1.5">
                     {row.dimension === "security" && row.security ? (
                       <SecurityLabel security={row.security} />

@@ -210,7 +210,7 @@ export function FillsPage() {
                     active={sortState.sort === "time"}
                     order={sortState.order}
                     onSort={() => toggleSort("time")}
-                    className="sticky left-0 z-20 bg-table-head shadow-[inset_0_-1px_0_var(--border-soft)]"
+                    className="sticky left-0 z-20 bg-table-head"
                   >
                     成交时间 / 交易日
                   </SortableHead>
@@ -328,8 +328,8 @@ function FillRow({
   const origin = useOrigin();
   const isSimulated = record.environment === "simulated";
   return (
-    <tr className="transition-colors hover:bg-overlay/[.02] [&>td]:px-3.5 [&>td]:py-2.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5">
-      <td className="sticky left-0 z-10 whitespace-nowrap bg-card">
+    <tr className="group/row transition-colors hover:bg-overlay/[.02] [&>td]:px-3.5 [&>td]:py-2.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5">
+      <td className="sticky left-0 z-10 whitespace-nowrap bg-card transition-colors group-hover/row:bg-table-row-hover">
         <div className="font-mono text-foreground">
           {record.filled_at ? beijingDateTime(record.filled_at) : record.trading_date}
         </div>

@@ -367,7 +367,7 @@ export function WatchlistsPage() {
                         active={memberSort.sort === "security"}
                         order={memberSort.order}
                         onSort={() => setMemberSort((prev) => nextSortState(prev, "security", "asc"))}
-                        className="sticky left-0 z-20 bg-table-head px-3 shadow-[inset_0_-1px_0_var(--border-soft)] first:pl-4 last:pr-4"
+                        className="sticky left-0 z-20 bg-table-head px-3 first:pl-4 last:pr-4"
                       >
                         证券
                       </SortableHead>
@@ -406,7 +406,7 @@ export function WatchlistsPage() {
                   <DataTableBody>
                     {pagedMembers.map((m) => (
                       <DataTableRow key={`${m.security.market}.${m.security.code}`}>
-                        <td className="sticky left-0 z-10 bg-card px-3 py-2 whitespace-nowrap first:pl-4">
+                        <td className="sticky left-0 z-10 bg-card px-3 py-2 whitespace-nowrap transition-colors group-hover/row:bg-table-row-hover first:pl-4">
                           <SecurityLabel security={m.security} />
                         </td>
                         <td className="px-3 py-2 font-mono text-2xs whitespace-nowrap text-muted-foreground">

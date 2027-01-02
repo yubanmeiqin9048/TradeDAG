@@ -2194,15 +2194,28 @@ it("历史回测列表页锁定外层一屏高度并在表内采用统一滚动�
     "max-h-[28vh]",
     "overflow-y-auto",
   );
-  expect(table).toHaveClass("table-fixed", "min-w-[974px]");
+  expect(table).toHaveClass("table-fixed", "min-w-[1008px]");
   expect(tableScroll).toHaveClass("w-full", "min-h-0", "flex-1", "overflow-auto");
+  expect(table.querySelector("thead")).toHaveClass(
+    "[&>tr:last-child>th]:shadow-[inset_0_-1px_0_var(--border-soft)]",
+  );
   expect(screen.getByRole("columnheader", { name: "报告 / 工作流" })).toHaveClass(
     "sticky",
     "left-0",
     "z-20",
     "bg-table-head",
   );
-  expect(reportLink.closest("td")).toHaveClass("sticky", "left-0", "z-10", "bg-card");
+  const reportRow = reportLink.closest("tr")!;
+  expect(reportRow).toHaveClass("group/row");
+  expect(reportLink.closest("td")).toHaveClass(
+    "sticky",
+    "left-0",
+    "z-10",
+    "bg-card",
+    "group-hover/row:bg-table-row-hover",
+  );
+  const rangeCell = within(reportRow).getByTitle(/沪深300（SH\.000300）/);
+  expect(rangeCell).toHaveTextContent("沪深300");
 
   const headerCount = table.querySelectorAll("thead th").length;
   expect(table.querySelectorAll("colgroup col")).toHaveLength(headerCount);

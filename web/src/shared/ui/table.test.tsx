@@ -5,7 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   compareNullable,
   DataTable,
+  DataTableBody,
+  DataTableHead,
   DataTableHeader,
+  DataTableRow,
   nextSortState,
   SortableHead,
   SortOrderToggle,
@@ -94,6 +97,42 @@ describe("DataTable", () => {
     expect(mergedContainer.className).toContain("max-h-[300px]");
     expect(mergedContainer.className).toContain("overflow-auto");
     expect(mergedContainer.className).not.toContain("overflow-x-auto");
+  });
+
+  it("表头统一通过单元格内阴影绘制底部分隔线，且可交互数据行暴露 group/row 同步吸左列悬停底色", () => {
+    render(
+      <DataTable>
+        <DataTableHeader>
+          <tr>
+            <DataTableHead>列一</DataTableHead>
+            <DataTableHead>列二</DataTableHead>
+          </tr>
+        </DataTableHeader>
+        <DataTableBody>
+          <DataTableRow>
+            <td>A</td>
+            <td>B</td>
+          </DataTableRow>
+          <DataTableRow interactive={false}>
+            <td>C</td>
+            <td>D</td>
+          </DataTableRow>
+        </DataTableBody>
+      </DataTable>,
+    );
+
+    const thead = screen.getByRole("columnheader", { name: "列一" }).closest("thead")!;
+    expect(thead).toHaveClass(
+      "sticky",
+      "top-0",
+      "bg-table-head",
+      "[&>tr:last-child>th]:shadow-[inset_0_-1px_0_var(--border-soft)]",
+    );
+
+    const interactiveRow = screen.getByText("A").closest("tr")!;
+    const staticRow = screen.getByText("C").closest("tr")!;
+    expect(interactiveRow).toHaveClass("group/row", "hover:bg-overlay/[.02]");
+    expect(staticRow).not.toHaveClass("group/row");
   });
 });
 

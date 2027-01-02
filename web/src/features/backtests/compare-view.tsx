@@ -724,7 +724,7 @@ function ExecutionTable<T>({
           <DataTableBody>
             {rows.map(([label, render, detail]) => (
               <DataTableRow key={label}>
-                <DataTableCell className="sticky left-0 bg-card text-xs font-medium text-foreground">
+                <DataTableCell className="sticky left-0 bg-card text-xs font-medium text-foreground transition-colors group-hover/row:bg-table-row-hover">
                   <span>{label}</span>
                   {detail && <span className="font-normal text-2xs text-faint"> · {detail}</span>}
                 </DataTableCell>
@@ -1283,7 +1283,7 @@ export function BacktestCompareView({
                           effectiveBaselineId !== "none" ? row.values[effectiveBaselineId] : undefined;
                         return (
                           <DataTableRow key={row.key}>
-                            <DataTableCell className="sticky left-0 bg-card py-[2.5px] text-xs font-medium text-foreground">
+                            <DataTableCell className="sticky left-0 bg-card py-[2.5px] text-xs font-medium text-foreground transition-colors group-hover/row:bg-table-row-hover">
                               {row.label}
                             </DataTableCell>
                             {data.reports.map((rep) => {
