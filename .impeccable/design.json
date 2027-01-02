@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-19T14:39:45+08:00",
+  "generatedAt": "2027-01-02T17:25:00+08:00",
   "title": "Design System: TradeDAG",
   "extensions": {
     "colorMeta": {
@@ -8,91 +8,272 @@
         "role": "primary",
         "displayName": "Linear Magic Indigo",
         "canonical": "#5e6ad2",
-        "tonalRamp": ["#1e1f4b", "#2d3282", "#3b44ab", "#4b56c0", "#5e6ad2", "#6e79e8", "#939cf7", "#ebecf7"]
+        "tonalRamp": [
+          "#1e1f4b",
+          "#2d3282",
+          "#3b44ab",
+          "#4b56c0",
+          "#5e6ad2",
+          "#6e79e8",
+          "#939cf7",
+          "#ebecf7"
+        ]
       },
       "info": {
         "role": "primary",
         "displayName": "Linear Indigo Accent",
         "canonical": "#5e6ad2",
-        "tonalRamp": ["#1e1f4b", "#2d3282", "#3b44ab", "#4b56c0", "#5e6ad2", "#6e79e8", "#939cf7", "#ebecf7"]
+        "tonalRamp": [
+          "#1e1f4b",
+          "#2d3282",
+          "#3b44ab",
+          "#4b56c0",
+          "#5e6ad2",
+          "#6e79e8",
+          "#939cf7",
+          "#ebecf7"
+        ]
       },
       "buy": {
         "role": "secondary",
         "displayName": "A-Share Buy Crimson",
         "canonical": "#d63638",
-        "tonalRamp": ["#450a0a", "#7f1d1d", "#b02227", "#b42329", "#d63638", "#e5484d", "#ff8b8e", "#fde4e4"]
+        "tonalRamp": [
+          "#450a0a",
+          "#7f1d1d",
+          "#b02227",
+          "#b42329",
+          "#d63638",
+          "#e5484d",
+          "#ff8b8e",
+          "#fde4e4"
+        ]
       },
       "sell": {
         "role": "secondary",
         "displayName": "A-Share Sell Sky Blue",
         "canonical": "#0284c7",
-        "tonalRamp": ["#082f49", "#0c4a6e", "#075985", "#0369a1", "#0284c7", "#38bdf8", "#7dd3fc", "#e0f2fe"]
+        "tonalRamp": [
+          "#082f49",
+          "#0c4a6e",
+          "#075985",
+          "#0369a1",
+          "#0284c7",
+          "#38bdf8",
+          "#7dd3fc",
+          "#e0f2fe"
+        ]
       },
       "loss": {
         "role": "secondary",
         "displayName": "A-Share Loss Emerald",
         "canonical": "#18864b",
-        "tonalRamp": ["#052e16", "#14532d", "#146c3d", "#18864b", "#30a46c", "#5cd69a", "#86efac", "#e2f5e5"]
+        "tonalRamp": [
+          "#052e16",
+          "#14532d",
+          "#146c3d",
+          "#18864b",
+          "#30a46c",
+          "#5cd69a",
+          "#86efac",
+          "#e2f5e5"
+        ]
       },
       "sim": {
         "role": "tertiary",
         "displayName": "Swiss Plum Simulated",
         "canonical": "#8b46c7",
-        "tonalRamp": ["#1d132b", "#272036", "#483663", "#6e30a8", "#8b46c7", "#b67ef0", "#d0a9fa", "#f7f2fd"]
+        "tonalRamp": [
+          "#1d132b",
+          "#272036",
+          "#483663",
+          "#6e30a8",
+          "#8b46c7",
+          "#b67ef0",
+          "#d0a9fa",
+          "#f7f2fd"
+        ]
       },
       "warn": {
         "role": "tertiary",
         "displayName": "Honest Unknown Amber",
         "canonical": "#c86d0c",
-        "tonalRamp": ["#451a03", "#78350f", "#9a4d09", "#c86d0c", "#e59326", "#f5b855", "#fcd34d", "#f4ebe2"]
+        "tonalRamp": [
+          "#451a03",
+          "#78350f",
+          "#9a4d09",
+          "#c86d0c",
+          "#e59326",
+          "#f5b855",
+          "#fcd34d",
+          "#fdf6ed"
+        ]
       },
       "destructive": {
         "role": "tertiary",
         "displayName": "Guardrail Danger Red",
         "canonical": "#d13438",
-        "tonalRamp": ["#450a0a", "#7f1d1d", "#b02227", "#cf353a", "#d13438", "#e5484d", "#ff8b8e", "#fde4e4"]
+        "tonalRamp": [
+          "#450a0a",
+          "#7f1d1d",
+          "#b02227",
+          "#cf353a",
+          "#d13438",
+          "#e5484d",
+          "#ff8b8e",
+          "#fdf2f2"
+        ]
       },
       "background": {
         "role": "neutral",
         "displayName": "Linear Soft Snow",
         "canonical": "#f9f9fa",
-        "tonalRamp": ["#222226", "#3c3c42", "#606068", "#6a6a72", "#d6d6da", "#e2e2e5", "#f3f3f5", "#f9f9fa"]
+        "tonalRamp": [
+          "#222226",
+          "#3c3c42",
+          "#606068",
+          "#6a6a72",
+          "#d8d8dd",
+          "#e4e4e7",
+          "#f3f3f5",
+          "#f9f9fa"
+        ]
       },
       "sidebar": {
         "role": "neutral",
         "displayName": "Linear Platinum Rail",
         "canonical": "#efeff0",
-        "tonalRamp": ["#13131c", "#191a23", "#21222c", "#2c2d38", "#595960", "#c8c8ce", "#e1e1e2", "#efeff0"]
+        "tonalRamp": [
+          "#13131c",
+          "#191a23",
+          "#21222c",
+          "#2c2d38",
+          "#595960",
+          "#c8c8ce",
+          "#e1e1e2",
+          "#efeff0"
+        ]
       }
     },
     "typographyMeta": {
-      "headline": { "displayName": "Workspace Headline", "purpose": "Top bar workspace title and overview headline." },
-      "title": { "displayName": "Panel Title", "purpose": "Card, inspector, and panel headers." },
-      "body": { "displayName": "Body", "purpose": "Primary UI prose, table rows, and queue lines with tabular numerals." },
-      "label": { "displayName": "Label", "purpose": "Badges, table headers, comparison hints, and metadata labels." },
-      "mono": { "displayName": "Tabular Mono", "purpose": "Tickers, IDs, decimal currency, yield percentages, countdowns, chart ticks, and formulas." }
+      "headline": {
+        "displayName": "Workspace Headline",
+        "purpose": "Top bar workspace title (15px; 14px in immersive backtest headers)."
+      },
+      "title": {
+        "displayName": "Panel Title",
+        "purpose": "Card, inspector, and panel headers."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Primary UI prose, table rows, and queue lines with tabular numerals."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Badges, table headers, comparison hints, and metadata labels."
+      },
+      "mono": {
+        "displayName": "Tabular Mono",
+        "purpose": "Tickers, IDs, decimal currency, yield percentages, countdowns, chart ticks, and formulas."
+      }
     },
     "shadows": [
-      { "name": "surface", "value": "0 1px 2px rgb(24 24 28 / 0.04), 0 1px 4px rgb(24 24 28 / 0.03)", "purpose": "Inset main canvas, overview cards, and execution ticket." },
-      { "name": "control", "value": "0 1px 2px rgb(24 24 28 / 0.05)", "purpose": "Buttons, inputs, selects, switch thumbs, copyable IDs, and active segmented tabs." },
-      { "name": "popover", "value": "0 4px 12px rgb(24 24 28 / 0.08), 0 12px 32px rgb(24 24 28 / 0.08)", "purpose": "Popovers, dropdown menus, dialogs, sheets, quick switcher, and toasts." },
-      { "name": "node", "value": "0 1px 2px rgb(24 24 28 / 0.04), 0 4px 12px -2px rgb(24 24 28 / 0.06)", "purpose": "Resting workflow studio graph nodes." },
-      { "name": "node-hover", "value": "0 2px 4px rgb(24 24 28 / 0.05), 0 8px 20px -4px rgb(24 24 28 / 0.10)", "purpose": "Hovered selectable workflow graph nodes." },
-      { "name": "panel-up", "value": "0 -2px 12px rgb(24 24 28 / 0.04)", "purpose": "Sticky bottom confirmation footer separation." },
-      { "name": "danger-panel", "value": "0 -2px 12px rgb(209 52 56 / 0.07)", "purpose": "Sticky high-risk or destructive confirmation footers." }
+      {
+        "name": "surface",
+        "value": "0 1px 2px rgb(24 24 28 / 0.04), 0 1px 4px rgb(24 24 28 / 0.03)",
+        "purpose": "Inset main canvas, overview cards, and execution ticket."
+      },
+      {
+        "name": "control",
+        "value": "0 1px 2px rgb(24 24 28 / 0.05)",
+        "purpose": "Secondary buttons, inputs, selects, switch thumbs, copyable IDs, and active segmented tabs."
+      },
+      {
+        "name": "primary",
+        "value": "0 1px 2px rgb(34 40 102 / 0.22), inset 0 1px 0 rgb(255 255 255 / 0.18)",
+        "purpose": "Primary CTA buttons with subtle top specular rim."
+      },
+      {
+        "name": "danger",
+        "value": "0 1px 2px rgb(120 20 24 / 0.22), inset 0 1px 0 rgb(255 255 255 / 0.16)",
+        "purpose": "Destructive confirmation buttons with subtle top specular rim."
+      },
+      {
+        "name": "popover",
+        "value": "0 4px 12px rgb(24 24 28 / 0.08), 0 12px 32px rgb(24 24 28 / 0.08)",
+        "purpose": "Popovers, dropdown menus, dialogs, sheets, quick switcher, and toasts."
+      },
+      {
+        "name": "node",
+        "value": "0 1px 2px rgb(24 24 28 / 0.04), 0 4px 12px -2px rgb(24 24 28 / 0.06)",
+        "purpose": "Resting workflow studio graph nodes."
+      },
+      {
+        "name": "node-hover",
+        "value": "0 2px 4px rgb(24 24 28 / 0.05), 0 8px 20px -4px rgb(24 24 28 / 0.10)",
+        "purpose": "Hovered selectable workflow graph nodes."
+      },
+      {
+        "name": "panel-up",
+        "value": "0 -2px 12px rgb(24 24 28 / 0.04)",
+        "purpose": "Sticky bottom confirmation footer separation."
+      },
+      {
+        "name": "danger-panel",
+        "value": "0 -2px 12px rgb(209 52 56 / 0.07)",
+        "purpose": "Sticky high-risk or destructive confirmation footers."
+      }
     ],
     "motion": [
-      { "name": "fast-ui", "value": "150ms ease", "purpose": "Buttons, tabs, toggles, hover, focus, and sidebar collapse transitions." },
-      { "name": "sheet-slide", "value": "200ms ease", "purpose": "Side sheet and quick-peek drawer slide-in and slide-out transitions." },
-      { "name": "shake-x", "value": "240ms ease-in-out", "purpose": "Subtle horizontal shake feedback on invalid action and failed refresh." }
+      {
+        "name": "fast-ui",
+        "value": "150ms ease",
+        "purpose": "Buttons, tabs, toggles, hover, focus, and sidebar collapse transitions."
+      },
+      {
+        "name": "sheet-slide",
+        "value": "200ms ease",
+        "purpose": "Side sheet and quick-peek drawer slide-in and slide-out transitions."
+      },
+      {
+        "name": "shake-x",
+        "value": "240ms ease-in-out",
+        "purpose": "Subtle horizontal shake feedback on invalid action and failed refresh."
+      }
     ],
     "breakpoints": [
-      { "name": "sm", "value": "640px" },
-      { "name": "md", "value": "768px" },
-      { "name": "compact-detail", "value": "1024px" },
-      { "name": "narrow-rail", "value": "1080px" },
-      { "name": "xl", "value": "1280px" },
-      { "name": "2xl", "value": "1536px" }
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "header-wrap",
+        "value": "740px"
+      },
+      {
+        "name": "master-detail",
+        "value": "900px"
+      },
+      {
+        "name": "studio-runs",
+        "value": "960px"
+      },
+      {
+        "name": "compact-detail",
+        "value": "1024px"
+      },
+      {
+        "name": "narrow-rail",
+        "value": "1080px"
+      },
+      {
+        "name": "xl",
+        "value": "1280px"
+      },
+      {
+        "name": "2xl",
+        "value": "1536px"
+      }
     ]
   },
   "components": [
@@ -100,9 +281,9 @@
       "name": "Primary Button",
       "kind": "button",
       "refersTo": "button-primary",
-      "description": "High-contrast ink primary button for plan confirmation and saves.",
+      "description": "Restrained Linear indigo primary button for terminal confirmations and saves.",
       "html": "<button class=\"ds-btn-primary\">确认此计划</button>",
-      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--primary); background: var(--primary); color: var(--primary-foreground); font-size: 12px; font-weight: 500; box-shadow: var(--control-shadow); cursor: pointer; transition: background-color 150ms, translate 150ms, scale 150ms, box-shadow 150ms; } .ds-btn-primary:hover { background: var(--primary-hover); } .ds-btn-primary:active { translate: 0 0.5px; scale: 0.98; background: var(--primary-edge); } .ds-btn-primary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }"
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--primary); background: var(--primary); color: var(--primary-foreground); font-size: 12px; font-weight: 500; box-shadow: var(--primary-shadow); cursor: pointer; transition: background-color 150ms, translate 150ms, scale 150ms, box-shadow 150ms; } .ds-btn-primary:hover { background: var(--primary-hover); } .ds-btn-primary:active { translate: 0 0.5px; scale: 0.98; background: var(--primary-edge); } .ds-btn-primary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }"
     },
     {
       "name": "Secondary Button",
@@ -118,7 +299,7 @@
       "refersTo": "button-danger",
       "description": "High-risk destructive confirmation button used inside non-blocking dialogs.",
       "html": "<button class=\"ds-btn-danger\">确认取消计划</button>",
-      "css": ".ds-btn-danger { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--destructive); background: var(--destructive); color: var(--destructive-foreground); font-size: 12px; font-weight: 500; box-shadow: var(--control-shadow); cursor: pointer; transition: background-color 150ms, translate 150ms, scale 150ms; } .ds-btn-danger:hover { background: color-mix(in srgb, var(--destructive) 90%, transparent); } .ds-btn-danger:active { translate: 0 0.5px; scale: 0.98; } .ds-btn-danger:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }"
+      "css": ".ds-btn-danger { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--destructive); background: var(--destructive); color: var(--destructive-foreground); font-size: 12px; font-weight: 500; box-shadow: var(--danger-shadow); cursor: pointer; transition: background-color 150ms, translate 150ms, scale 150ms; } .ds-btn-danger:hover { background: color-mix(in srgb, var(--destructive) 90%, transparent); } .ds-btn-danger:active { translate: 0 0.5px; scale: 0.98; } .ds-btn-danger:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }"
     },
     {
       "name": "Text Input",
@@ -157,14 +338,14 @@
       "kind": "nav",
       "refersTo": "nav-item-active",
       "description": "Tonal accent capsule active item resting inside the platinum or deep-indigo sidebar rail, with a soft-amber warn pending count pill.",
-      "html": "<div class=\"ds-rail\"><a class=\"ds-nav-active\" href=\"#\"><span>盘中执行</span><span class=\"ds-nav-pill\">3</span></a></div>",
+      "html": "<div class=\"ds-rail\"><a class=\"ds-nav-active\" href=\"#\"><span>委托与成交</span><span class=\"ds-nav-pill\">3</span></a></div>",
       "css": ".ds-rail { padding: 8px; background: var(--sidebar); border-radius: 10px; width: 210px; } .ds-nav-active { display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 36px; padding: 0 10px; border-radius: 10px; background: var(--accent); color: var(--foreground); font-size: 13px; font-weight: 500; text-decoration: none; transition: background-color 150ms, transform 150ms; } .ds-nav-active:active { transform: scale(0.985); } .ds-nav-active:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; } .ds-nav-pill { font-family: var(--font-mono); font-size: 11px; font-weight: 600; padding: 0 6px; height: 18px; min-width: 20px; display: inline-grid; place-items: center; border-radius: 9999px; border: 1px solid var(--warn-border); background: var(--warn-surface); color: var(--warn-fg); }"
     },
     {
       "name": "Execution Ticket Card",
       "kind": "card",
       "refersTo": "card-surface",
-      "description": "Elevated 14px-radius execution plan ticket resting inside a soft inset well, with sticky ink confirmation footer.",
+      "description": "Elevated 14px-radius execution plan ticket resting inside a soft inset well, with sticky indigo confirmation footer.",
       "html": "<div class=\"ds-ticket\"><div class=\"ds-ticket-head\"><strong>宁波东力 SZ002164</strong><span class=\"ds-ticket-time\">00:18</span></div><div class=\"ds-ticket-row\"><span>固定限价</span><strong>¥ 268.40</strong></div></div>",
       "css": ".ds-ticket { width: 280px; border-radius: 14px; border: 1px solid var(--border); background: var(--card); box-shadow: var(--surface-shadow); overflow: hidden; } .ds-ticket-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--border-soft); font-family: var(--font-mono); font-size: 14px; color: var(--foreground); } .ds-ticket-time { color: var(--fail-fg); font-weight: 600; font-size: 13px; } .ds-ticket-row { display: flex; justify-content: space-between; padding: 12px 16px; font-size: 12px; color: var(--muted-foreground); } .ds-ticket-row strong { font-family: var(--font-mono); color: var(--foreground); }"
     },
@@ -179,32 +360,32 @@
   ],
   "narrative": {
     "northStar": "Swiss Clearing Sheet",
-    "overview": "TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调色的现代桌面执行台体系（Operate 模式）。浅色模式对标 Linear Light：清润铂灰外框（#efeff0）托起低眩光柔雪主画布（#f9f9fa）与微浮纯白卡片（#ffffff）；深色模式对标 Linear Magic Blue：深靛外轨（#13131c）托起沉稳暮蓝主画布（#191a23）与微抬升靛灰卡片（#21222c），兼顾全天盯盘舒适度与工艺深度。\n\n全站状态遵循暗座舱（Dark Cockpit）注意力分层：正常/可用/已完成、主动暂停、部分许可、部分卖出及范围筛选退居静默无色灰阶（ok / mute，不亮主色、不加圆钩），未发布草稿使用虚线中性胶囊（draft），画布静态节点图标（KindIcon）采用无色系中性基底；克制的 Linear 靛蓝（#5e6ad2）专留给稀缺主按钮、激活态开关/复选框/聚焦环与实时进行中/实盘圆点；模拟环境采用专属冷紫梅色（--sim，浅色 #8b46c7 / 深色 #b67ef0）空心圆环与文字三重区分，彻底解耦警示琥珀（--warn），让 --warn 严留给未知、受限、受阻与待办关注；A 股买卖方向（买入红、卖出天青蓝）与盈亏涨跌（盈利红、亏损绿）彻底解耦，全站非亏损场景零绿色。工作台采用分组扁平 6+1 一级导航（执行：总览／盘中执行／委托与成交；策略：工作流／股票池／公式库；资产：账户账本；底部设置），以「总览」交易数据分析看板为默认首页，用同一套克制的仪表语言承载收益曲线、KPI 与归因。系统明确拒绝老式蓝灰后台、卡片套卡片的重边框堆叠，以及一侧竖条装饰。",
+    "overview": "TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调色的现代桌面执行台体系（Operate 模式）。浅色模式对标 Linear Light：清润铂灰外框（`#efeff0`）托起低眩光柔雪主画布（`#f9f9fa`）与微浮纯白卡片（`#ffffff`）；深色模式对标 Linear Magic Blue：深靛外轨（`#13131c`）托起沉稳暮蓝主画布（`#191a23`）与微抬升靛灰卡片（`#21222c`），兼顾全天盯盘舒适度与工艺深度。\n\n主操作、开关、复选框与焦点环统一采用克制的 Linear 靛紫蓝（`#5e6ad2`），严控实心主按钮稀缺性（同屏主工作区 ≤ 1 个，仅限终局提交/保存/执行确认；工具栏与列表常驻入口使用柔和浮面 `secondary` 按钮），告别刺眼的纯黑/纯白强反色砖块。A 股交易方向与盈亏涨跌彻底解耦：买入红、卖出天青蓝；盈利红、亏损绿，避免“止盈卖出变绿”的语义冲突。工作台采用分组扁平 7+1 一级导航（总览；执行：委托与成交；策略：工作流／股票池／公式库／历史回测；资产：账户账本；底部设置），以「总览」交易数据分析看板为默认首页，并在顶栏按需呈现待办与异常胶囊（零待办时自动隐藏）；实盘与模拟通过中性环境胶囊加语义几何标识（实盘＝实心靛蓝圆点，模拟＝空心冷紫梅圆环）明确区分，彻底与警示琥珀解耦。明确拒绝老式蓝灰后台、卡片套卡片与一侧竖条装饰。",
     "keyCharacteristics": [
-      "微浮圆角内嵌画布：浅灰/深靛侧栏外轨与带微阴影的圆角主画布（14px）自然拉出空间层次，主工作区内部优先采用发丝分隔的无框双栏或留白清晰的单列卡片，避免多层盒子嵌套。",
-      "暗座舱静默基线与单一克制靛蓝主控：导航激活态、分段切换、常规按钮、画布静态节点基底（KindIcon）、正常/完成与主动暂停/部分许可（ok / mute）使用中性灰阶，草稿使用虚线中性胶囊（draft）；稀缺主提交、开关、复选框、聚焦环与实时进行中/实盘圆点统一采用 Linear 靛蓝；模拟盘使用冷紫梅（--sim）空心圆环；绿色严格专留给 A 股亏损（--loss），琥珀（--warn）严留给未知、受限、受阻与待办关注，危险红留给失败与阻断，买卖红/天青蓝与盈亏红/绿专司交易信号。",
-      "离线自托管锐利字形：将可变 WOFF2 字体（Geist + JetBrains Mono）直接打包进本地静态产物，解决 Windows 下西文与数字回退发虚问题，同时坚守零外网请求；总览图表为自绘 SVG，无外部图表库或网络依赖。",
-      "任务导向 6+1 信息架构：顶栏内嵌当前工作区子切页与全局快切（Ctrl+K），跨页链接带来源返回条，把垂直视野还给绩效看板、待处理队列、工作流画布与账本明细。"
+      "微浮圆角内嵌画布与柔边去嵌套：浅灰/深靛侧栏外轨与带微阴影的圆角主画布（`14px`）拉出空间层次；主从双栏优先采用贴边发丝分隔面板，卡片使用柔和发丝边界（`border-border-soft`），内部子区块用分隔线而非框套框。",
+      "无色系骨架与单一克制靛蓝主控：导航激活态、分段切换、工具栏常驻入口、画布静态节点基底以及主动暂停/部分许可等正常配置态使用中性灰阶浮面，未发布草稿使用虚线中性胶囊；稀缺提交按钮、开关、复选框与聚焦环统一采用 Linear 靛紫蓝；红/青蓝归买卖方向，红/绿归盈亏涨跌，冷紫梅空心圆环归模拟环境，琥珀严留给未知、受限、受阻与待办关注，常态数据不堆叠多余描边徽章。",
+      "离线自托管锐利字形：可变 WOFF2 字体（Geist + JetBrains Mono）直接打包进本地静态产物，零外网请求；总览图表为自绘 SVG，无外部图表库。",
+      "任务导向 7+1 信息架构：顶栏内嵌工作区子切页与全局快切（`Ctrl+K`），跨页链接带来源返回条，把垂直视野还给绩效看板、回测报告、队列、画布与账本明细。"
     ],
     "rules": [
       {
         "name": "The Achromatic Chrome Rule",
-        "body": "导航、分段切换、普通选中态、画布静态节点图标基底（KindIcon 中数据输入、条件分流与撤单节点均用无色系中性底色）、正常/完成基线与主动暂停/部分许可/范围筛选（ok / mute）及未发布草稿（draft 虚线中性胶囊）一律遵循暗座舱无色系灰阶，不加亮色圆钩；单一克制靛蓝强调色专留给稀缺主按钮、激活态交互控件（开关、复选框、聚焦环）与实时进行中/实盘圆点；绿色严格专留给 A 股亏损（--loss），--warn 严留给未知、受限、受阻与待办关注，--fail-* 留给失败与阻断状态。",
+        "body": "导航、分段切换、普通选中态、画布卡片主体骨架（`--card` 清透抬头 + `--inset` 柔和微凹条件槽/数据井，由 `--node-*` 低眩光图标提供类目一眼扫读辨识度）、正常/完成基线及主动暂停/部分许可/范围筛选（`ok` / `mute`）与未发布草稿（`draft` 虚线中性胶囊）一律遵循暗座舱无色系灰阶，不加亮色圆钩；单一克制靛蓝强调色专留给稀缺主按钮、激活态交互控件（开关、复选框、聚焦环）与实时进行中/实盘圆点；绿色严格专留给 A 股亏损（`--loss`），`--warn` 严留给未知、受限、受阻与待办关注，`--fail-*` 留给失败与阻断状态。",
         "section": "colors"
       },
       {
         "name": "The Semantic Token Only Rule",
-        "body": "组件层只引用语义令牌，不得硬编码十六进制色值或 white/、black/ 透明叠加。",
+        "body": "组件层只引用语义令牌，不得硬编码十六进制色值或 `white/`、`black/` 透明叠加。",
         "section": "colors"
       },
       {
         "name": "The Honest Unknown Rule",
-        "body": "「未知」（commit_unknown、缺值、未读、缺行情估值）不伪装成 0 或成功，必须使用 warn / mute 语义并持久内联可见；图表与 KPI 的缺失读数显示「—」或「未知」并说明原因。",
+        "body": "「未知」（`commit_unknown`、缺值、未读、缺行情估值）不伪装成 `0` 或成功，必须使用 `warn` / `mute` 语义并持久内联可见；图表与 KPI 的缺失读数显示「—」或「未知」并说明原因。",
         "section": "colors"
       },
       {
         "name": "The Environment Distinction Rule",
-        "body": "实盘与模拟在列表、表格、筛选器、工作流许可、详情与计划票据中始终通过色彩、实心/空心几何形态与文字三重区分（实盘＝--info 实心靛蓝圆点，模拟＝--sim 空心紫梅圆环，未授权＝--faint 空心灰环），彻底解耦警示琥珀 --warn，不得仅靠底色或位置区分，也不可用颜色单独传达。",
+        "body": "实盘与模拟在列表、表格、筛选器、工作流许可、详情与计划票据中始终通过「色彩 + 实心/空心几何形态 + 文字」三重维度可辨（`EnvironmentDot`：实盘＝`--info` 实心靛蓝圆点，模拟＝`--sim` 空心紫梅圆环，未授权＝`--faint` 空心灰环），彻底解耦警示琥珀 `--warn`，不得仅靠底色或位置区分，也不可用颜色单独传达。",
         "section": "colors"
       },
       {
@@ -229,19 +410,24 @@
       }
     ],
     "dos": [
-      "Do 始终使用 web/src/index.css 中的语义令牌，保证浅色「Linear Light」与深色「Linear Magic Blue（深靛暮蓝）」同等清晰且满足 AA 对比度。",
-      "Do 保持全站文字、金额、代码、收益率、倒计时使用本地打包的 Geist + JetBrains Mono 与等宽数字对齐。",
-      "Do 将错误、表单校验失败与 commit_unknown 持久内联展示在 Banner / ErrorBanner 中，高危操作一律走非阻塞 ConfirmDialog。",
-      "Do 在列表、表格、筛选器、工作流许可、计划票据与详情中同时用文字与环境标识（实盘＝--info 实心靛蓝圆点，模拟＝--sim 空心紫梅圆环）标明「实盘／模拟」，并在总览、盘中执行、委托与成交、账户账本之间保留一致的环境筛选。",
-      "Do 用中性卡片、发丝分隔与等宽数字组织总览看板；收益曲线与柱图以 A 股红盈绿亏配合数值符号表达，缺失估值显示「未知」并说明原因。",
-      "Do 让顶栏承载工作区子视图切换与全站快切，保持单层主导航与清晰双栏/三栏停靠结构，避免页面内部叠放多层工具条或卡片套卡片。"
+      "Do 始终使用 `web/src/index.css` 语义令牌，保证浅色「Linear Light」与深色「Linear Magic Blue」同等清晰且满足 AA 对比度。",
+      "Do 保持文字、金额、代码、收益率与倒计时使用本地 Geist + JetBrains Mono 与等宽数字对齐。",
+      "Do 将错误、校验失败与 `commit_unknown` 持久内联展示在 `Banner` / `ErrorBanner`，高危操作走非阻塞 `ConfirmDialog`。",
+      "Do 在列表、表格、筛选器、工作流许可、票据与详情中同时用文字与几何环境标识（实盘＝`--info` 实心靛蓝圆点，模拟＝`--sim` 空心紫梅圆环）标明「实盘／模拟」，并在各页保留一致环境筛选。",
+      "Do 用中性卡片、发丝分隔与等宽数字组织总览看板；图表以红盈绿亏配合数值符号表达，缺失估值显示「未知」并说明原因。",
+      "Do 让顶栏承载子视图切换与全站快切，保持单层导航与清晰双栏/三栏结构，避免多层工具条或卡片套卡片。"
     ],
     "donts": [
-      "Don't 在圆角卡片、列表行或画布节点的一侧贴彩色竖条或顶条，或给 ghost 按钮加常驻边框。",
-      "Don't 使用装饰性大面积品牌蓝底框、营销渐变、大留白装饰卡片或联网外部字体/图表库请求。",
-      "Don't 将「结果未知（commit_unknown）」、缺值、缺行情或未读状态伪装成 0、空态或成功。",
+      "Don't 在圆角卡片、列表行或画布节点一侧贴彩色竖条或顶条，或给 `ghost` 按钮加常驻边框。",
+      "Don't 使用装饰性大面积品牌蓝底框、营销渐变、大留白装饰卡片或联网外部字体/图表库。",
+      "Don't 将「结果未知（`commit_unknown`）」、缺值、缺行情或未读状态伪装成 `0`、空态或成功。",
       "Don't 用底色区分实盘与模拟，或仅靠红绿颜色传达盈亏方向与正负。",
-      "Don't 使用原生 <select>、<input type=\"checkbox\"> 或阻塞的 window.confirm；折叠披露优先使用 Base UI Collapsible（模拟周期历史与费用折叠沿用原生 <details> 除外）。"
+      "Don't 使用原生 `<select>`、`<input type=\"checkbox\">` 或阻塞的 `window.confirm`；折叠披露优先用 Base UI `Collapsible`（模拟周期历史与费用折叠沿用原生 `<details>` 除外）。"
     ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "0c73ee4aefc2decc930e490dae1829300d58f4ea81c541d3f81b6462be5f73e4"
   }
 }

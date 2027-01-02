@@ -49,7 +49,7 @@ TradeDAG 是个人单账户 A 股交易工作台。你可以用有向无环图�
               |                    |                                     |                    |
     +---------v---------+ +--------v----------+                +---------v---------+ +--------v----------+
     | plugins/<id>/     | | plugins/<id>/     |                | plugins/<id>/     | | plugins/<id>/     |
-    | terminal (v2)     | | sources (v3)      |                | market (v8)       | | advice (v1)       |
+    | terminal (v2)     | | sources (v3)      |                | market (v9)       | | advice (v1)       |
     +-------------------+ +-------------------+                +-------------------+ +-------------------+
 ```
 
@@ -142,7 +142,7 @@ TradeDAG 通过独立 SDK 包 [`tradedag-sdk`](packages/tradedag-sdk/)（模块 
 | --- | --- | --- | --- | --- |
 | `terminal` | 终端接入 | `2` | 单选 | `tradedag_sdk.terminal` |
 | `sources` | 选股来源 | `3` | 多选 | `tradedag_sdk.sources` |
-| `market` | 行情来源 | `8` | 单选 | `tradedag_sdk.market` |
+| `market` | 行情来源 | `9` | 单选 | `tradedag_sdk.market` |
 | `advice` | 仓位建议 | `1` | 单选 | `tradedag_sdk.advice` |
 
 外部插件均为标准 Python 包，通过根目录 `pyproject.toml` 声明身份、版本、依赖、入口点与能力，可通过工作台 **设置 → 插件管理** 界面从 ZIP、Git 或开发者本地源码安装、升级、回退与热重载，也可在独立插件仓库或宿主虚拟环境中直接执行离线契约检查：
