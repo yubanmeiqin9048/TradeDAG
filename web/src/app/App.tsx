@@ -8,7 +8,7 @@ import { Toaster } from "@/shared/ui/toast";
 import { TooltipProvider } from "@/shared/ui/tooltip";
 import { LiveProvider } from "@/shared/hooks/use-live";
 import { UnsavedGuardProvider } from "@/shared/hooks/use-unsaved-guard";
-import { fieldCatalogQueryOptions } from "@/shared/lib/field-catalog";
+import { syncFieldCatalogQueryOptions } from "@/shared/lib/field-catalog";
 import { createWorkbenchHistory } from "@/shared/lib/hash-history";
 import {
   backtestCompareSearch,
@@ -115,7 +115,7 @@ declare module "@tanstack/react-router" {
 }
 
 function Workbench() {
-  const catalogQuery = useQuery(fieldCatalogQueryOptions());
+  const catalogQuery = useQuery(syncFieldCatalogQueryOptions());
   const page = useMatches({ select: matches => matches[1]?.staticData.page ?? "overview" });
   const active = useMatches({ select: matches => matches.at(-1)?.staticData.tab }) ?? page;
   const workspace = workspaces[page];

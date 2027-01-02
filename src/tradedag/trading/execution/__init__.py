@@ -1,7 +1,3 @@
-"""
-交易执行子包：原单证据合并、执行服务 WorkbenchExecution 与执行域数据库 schema。
-"""
-
 from __future__ import annotations
 
 from tradedag.trading.execution._sql import EXECUTION_SCHEMA, PlanStatus, ReconciliationStatus, SendState

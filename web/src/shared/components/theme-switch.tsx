@@ -1,6 +1,3 @@
-/**
- * 主题切换（基于 Base UI RadioGroup）：浅色 / 深色 / 跟随系统三段必选单选，支持方向键漫游焦点。
- */
 import { Monitor, Moon, Sun, type LucideIcon } from "lucide-react";
 
 import { RadioGroup, RadioGroupItem } from "@/shared/ui/radio-group";

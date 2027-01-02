@@ -1,7 +1,3 @@
-"""
-统一交易账本子包：纯内存状态机 LedgerState、外部成交分摊与事务化账本投影 WorkbenchLedger。
-"""
-
 from __future__ import annotations
 
 from tradedag.trading.ledger._sql import PORTFOLIO_SCHEMA

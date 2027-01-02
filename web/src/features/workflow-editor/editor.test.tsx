@@ -195,7 +195,6 @@ it("节点面板支持搜索、键盘导航、/ 快捷键与分组/便签注释�
     </TooltipProvider>,
   );
 
-  // 按 / 快捷键唤出可搜索节点面板
   fireEvent.keyDown(window, { key: "/" });
   const palette = await screen.findByRole("dialog", { name: "节点面板" });
   const searchInput = within(palette).getByRole("textbox", { name: "搜索节点类型" });
@@ -204,7 +203,6 @@ it("节点面板支持搜索、键盘导航、/ 快捷键与分组/便签注释�
   expect(screen.queryByRole("dialog", { name: "节点面板" })).not.toBeInTheDocument();
   expect(screen.getByText("便签")).toBeInTheDocument();
 
-  // 再通过按钮添加分组框并保存，验证 annotations 写入修订
   const palette2 = await openNodePalette(user);
   await user.click(within(palette2).getByRole("button", { name: /^分组框/ }));
   expect(screen.getByText("新建分组")).toBeInTheDocument();
@@ -214,7 +212,6 @@ it("节点面板支持搜索、键盘导航、/ 快捷键与分组/便签注释�
   expect(savedAnnotations).toHaveLength(2);
   expect(savedAnnotations?.map((a) => a.kind).sort()).toEqual(["group", "note"]);
 
-  // 画布右键菜单切换至快捷添加
   const pane = container.querySelector(".react-flow__pane") as HTMLElement;
   expect(pane).not.toBeNull();
   fireEvent.contextMenu(pane, { clientX: 200, clientY: 130 });
@@ -565,11 +562,9 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
     </TooltipProvider>,
   );
 
-  // 启动端口不能直接连数据输入端口（结构连线类型不匹配）
   connectPorts(container, "n-trg", "start", "n-sell", "in");
   expect(screen.getByText(/5 节点 · 2 连线/)).toBeInTheDocument();
 
-  // 自环连线被即时拒绝
   connectPorts(container, "n-diff", "out", "n-diff", "minuend");
   expect(screen.getByText(/5 节点 · 2 连线/)).toBeInTheDocument();
 
@@ -661,7 +656,6 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
 
   fireEvent.click(within(addMenu).getByRole("button", { name: /^条件分流/ }));
   expect(screen.queryByRole("dialog", { name: "节点面板" })).not.toBeInTheDocument();
-  // Single-rule creation does NOT prompt for match mode, and hides "other" & "incomputable" exits by default
   expect(screen.queryByRole("dialog", { name: "选择匹配模式" })).not.toBeInTheDocument();
   expect(container.querySelectorAll("[data-canvas-node]")).toHaveLength(5);
   const routeNodeEl = [...container.querySelectorAll("[data-canvas-node]")].find(
@@ -674,7 +668,6 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
   expect(container.querySelector(`[data-port-node='${routeId}'][data-port-id='other']`)).toBeNull();
   expect(container.querySelector(`[data-port-node='${routeId}'][data-port-id='incomputable']`)).toBeNull();
 
-  // Expand "other" exit inside folded "更多设置" in inspector so it becomes visible on canvas
   fireEvent.click(screen.getByRole("button", { name: /更多设置/ }));
   fireEvent.click(screen.getByRole("switch", { name: "在画布显示「其他」出口" }));
   const routeOther = container.querySelector(`[data-port-node='${routeId}'][data-port-id='other']`) as HTMLElement;
@@ -684,7 +677,6 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
   connectPorts(container, routeId, "rule-1", "n-take-hit", "in");
   connectPorts(container, routeId, "other", "n-take-other", "in");
 
-  // Configure rule 1 condition & verify connected "other" exit switch is locked on
   selectNode(routeNodeEl);
   fireEvent.click(screen.getByRole("button", { name: /更多设置/ }));
   expect(screen.getByRole("switch", { name: "在画布显示「其他」出口" })).toHaveAttribute("aria-disabled", "true");
@@ -696,7 +688,6 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
   fireEvent.pointerDown(opt);
   fireEvent.click(opt);
 
-  // Adding a 2nd ordinary rule prompts for match mode!
   const inspector = screen.getByRole("complementary");
   fireEvent.click(within(inspector).getByRole("button", { name: "添加分流规则" }));
   const dialog = screen.getByRole("dialog", { name: "选择匹配模式" });
@@ -706,7 +697,6 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
   expect(routeModeBadge).toHaveTextContent("独立");
   expect(routeModeBadge).toHaveAttribute("data-route-summary", "独立匹配 · 2 路");
 
-  // Configure rule 2 condition so graph validates cleanly, then test switching mode preserves edges & port_ids
   fireEvent.click(within(inspector).getByRole("button", { name: /条件 1/ }));
   const combo2 = within(inspector).getByRole("combobox", { name: "左侧 选择公式" });
   fireEvent.mouseDown(combo2);
@@ -1172,7 +1162,6 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
   const incPort = container.querySelector("[data-port-node='n-r1'][data-port-id='incomputable']") as HTMLElement;
   expect(incPort).not.toBeNull();
 
-  // 经排序接入交易节点时，由后端 /inspect 报告阻断校验问题并禁止保存
   connectPorts(container, "n-r1", "incomputable", "n-sort", "in");
   expect(screen.getByText(/6 节点 · 3 连线/)).toBeInTheDocument();
 
@@ -1187,7 +1176,6 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
   expect(within(issueRegion).getByText(/不可计算出口须经替代判断后方可进入交易节点/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "保存为新修订" })).toBeDisabled();
 
-  // 撤销绕行连线并改接替代判断节点 n-alt -> n-sell，校验通过后可保存重开
   fireEvent.keyDown(window, { key: "z", ctrlKey: true });
   expect(screen.getByText(/6 节点 · 3 连线/)).toBeInTheDocument();
   await waitFor(() => expect(screen.queryByText(/不可计算出口须经替代判断后方可进入交易节点/)).not.toBeInTheDocument());
@@ -1984,7 +1972,6 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
     </TooltipProvider>,
   );
 
-  // 1. 四类节点面板：仅提供原生节点（触发入口、获取、处理、执行含统一交易节点）+ 画布标注
   const addMenu = await openNodePalette(user);
   expect(within(addMenu).getByText("触发")).toBeInTheDocument();
   expect(within(addMenu).getByText("获取")).toBeInTheDocument();
@@ -1996,7 +1983,6 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
   expect(within(addMenu).queryByRole("button", { name: /^买入/ })).not.toBeInTheDocument();
   await user.keyboard("{Escape}");
 
-  // 2. 从来源出口点击「＋」添加交易节点：自动连接并打开配置面板，原地切换调仓/买入保留节点身份与连线
   const srcCard = container.querySelector("[data-canvas-node='n-src']") as HTMLElement;
   const srcPlus = within(srcCard).getByRole("button", { name: "在「选股来源」右侧追加节点" });
   await user.click(srcPlus);
@@ -2015,7 +2001,6 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
   ).not.toBeNull();
   await user.click(within(screen.getByLabelText("检查器")).getByRole("radio", { name: "买入" }));
 
-  // 3. 编辑自定义名称 + 展开更多设置修改数量不足处理与优先级，验证画布展示自定义名称与非默认摘要
   const nameInput = screen.getByRole("textbox", { name: "节点名称" });
   fireEvent.change(nameInput, { target: { value: "早盘主仓买入" } });
   const moreBtn = screen.getByRole("button", { name: /更多设置/ });
@@ -2039,7 +2024,6 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
   expect(buyCard.textContent).toContain("优先级 3");
   expect(buyCard.textContent).toContain("不足跳过");
 
-  // 4. 在数据连线上插入截取节点，再验证撤销/重做
   const dataEdge = [...container.querySelectorAll("[data-edge-id]")].find(
     (el) => el.getAttribute("data-source-node") === "n-src",
   ) as SVGGElement;
@@ -2059,14 +2043,12 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
   fireEvent.keyDown(window, { key: "y", ctrlKey: true });
   expect(await screen.findByText(/5 节点 · 3 连线/)).toBeInTheDocument();
 
-  // 5. 连接来源输出到差集节点排除名单端口
   connectPorts(container, "n-src", "out", "n-diff", "subtrahend");
   expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
   expect(
     container.querySelector("[data-edge-id][data-target-node='n-diff'][data-target-port='subtrahend']"),
   ).not.toBeNull();
 
-  // 6. 多选一组节点并复制粘贴，保留内部连线
   selectNode(srcCard);
   const takeCard = [...container.querySelectorAll("[data-canvas-node]")].find((el) =>
     el.textContent?.includes("截取"),
@@ -2142,7 +2124,6 @@ it("未完成草稿自动暂存不产生正式修订，重开恢复未保存草�
 
   await waitFor(() => expect(getDraft).toHaveBeenCalledTimes(1));
 
-  // 添加一个未配置单元的交易节点（未完成草稿），自动暂存不产生正式修订
   const srcCard = container.querySelector("[data-canvas-node='n-src']") as HTMLElement;
   await user.click(within(srcCard).getByRole("button", { name: "在「选股来源」右侧追加节点" }));
   await user.click(within(await screen.findByRole("menu", { name: "快捷添加节点" })).getByRole("menuitem", { name: "交易" }));
@@ -2152,7 +2133,6 @@ it("未完成草稿自动暂存不产生正式修订，重开恢复未保存草�
   expect(saveRev).not.toHaveBeenCalled();
   expect(storedDraft).not.toBeNull();
 
-  // 模拟关闭页面并重开编辑器：恢复未完成草稿并显示「未保存」和「放弃草稿」
   unmount();
   const reopened = render(
     <TooltipProvider>
@@ -2164,13 +2144,11 @@ it("未完成草稿自动暂存不产生正式修订，重开恢复未保存草�
   expect(screen.getByText("未保存")).toBeInTheDocument();
   expect(screen.getByText("草稿已暂存")).toBeInTheDocument();
 
-  // 点击「放弃草稿」恢复到正式修订，并调用服务端放弃接口
   await user.click(screen.getByRole("button", { name: "放弃草稿" }));
   await waitFor(() => expect(discardDraft).toHaveBeenCalledTimes(1));
   expect(screen.queryByText("未完成买入草稿")).not.toBeInTheDocument();
   expect(screen.getByText(/2 节点 · 1 连线/)).toBeInTheDocument();
 
-  // 改名合法节点并正式保存，提交最新 draft_version
   const srcCard2 = reopened.container.querySelector("[data-canvas-node='n-src']") as HTMLElement;
   selectNode(srcCard2);
   fireEvent.change(screen.getByRole("textbox", { name: "节点名称" }), { target: { value: "正式来源名" } });

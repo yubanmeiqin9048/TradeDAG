@@ -446,7 +446,6 @@ export function RunDetail({
     };
   };
 
-  /** 计算单个节点的执行进度文案、语气与阻挡项，供底部汇总表与右侧抽屉复用。 */
   const describeResult = (r: NodeResult) => {
     const [statusLabel, statusTone] = RESULT_STATUS[r.status];
     const known = r.status === "succeeded" || r.status === "partial";

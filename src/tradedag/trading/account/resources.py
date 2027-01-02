@@ -1,7 +1,3 @@
-"""
-账户推算资源的纯逻辑投影与账户模块依赖的账本同事务事实协议。
-"""
-
 from __future__ import annotations
 
 from collections import Counter

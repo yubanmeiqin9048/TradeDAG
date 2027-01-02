@@ -1,10 +1,3 @@
-/**
- * 当前修订预览态的节点检视纯逻辑：
- * - 上下游链路遍历与画布高亮计算（含条件分流单路规则出口定向高亮）；
- * - 节点引用的公式 ID 提取；
- * - 交易节点数量/仓位规则的完整只读说明；
- * - 当前修订覆盖该节点的最近一轮匹配。
- */
 import type {
   Definition,
   GraphNode,
@@ -45,11 +38,6 @@ type PreviewGraph = Pick<Graph, "nodes" | "edges"> | {
   edges: readonly Edge[];
 };
 
-/**
- * 计算以指定节点为中心的上下游链路。
- * 当指定 `portId`（例如点击条件分流节点的某一路规则行）时，
- * 下游仅沿该输出端口继续遍历，上游仍完整追溯到覆盖它的触发入口。
- */
 export function computeNodeLineage(
   graph: PreviewGraph,
   nodeId: string,
@@ -64,7 +52,6 @@ export function computeNodeLineage(
     portKeys.add(`${nodeId}:${portId}`);
   }
 
-  // 向上游回溯：收集全部上游节点、边及所经条件分流端口
   const upQueue: string[] = [nodeId];
   const upVisited = new Set<string>([nodeId]);
   while (upQueue.length > 0) {
@@ -84,7 +71,6 @@ export function computeNodeLineage(
     }
   }
 
-  // 向下游遍历：若指定了输出端口，第一步仅从该端口出发
   const downQueue: string[] = [];
   const downVisited = new Set<string>([nodeId]);
   for (const e of graph.edges) {
@@ -186,7 +172,6 @@ function collectFormulaIdsFromGroup(group: ConditionGroup, out: Set<string>): vo
   }
 }
 
-/** 提取节点配置中引用的全部去重公式 ID，保留首次出现顺序。 */
 export function extractNodeFormulaIds(config: NodeConfig | GraphNode["config"]): string[] {
   const out = new Set<string>();
   switch (config.kind) {
@@ -235,7 +220,6 @@ function formatSpecWithFallbackUnit(
   return operandText(spec as ValueSpec, formulas);
 }
 
-/** 生成交易节点数量/仓位配置的完整可读明细（覆盖买入、卖出与调仓全部模式）。 */
 export function formatTradeSizingDetail(
   action: "buy" | "sell" | "rebalance",
   sizing: TradeSizing | TradeSizingOutput | undefined,
@@ -313,7 +297,6 @@ export function formatTradeSizingDetail(
   return lines;
 }
 
-/** 格式化源节点端口的简短标签，供上下游链路列表展示（条件分流显示规则名，差集显示保留/排除）。 */
 export function connectionPortNote(
   sourceNode: GraphNode | undefined,
   targetNode: GraphNode | undefined,
@@ -335,10 +318,6 @@ export function connectionPortNote(
   return parts.length ? parts.join(" → ") : null;
 }
 
-/**
- * 在最近轮次列表中查找「当前修订」且覆盖目标节点的最新一轮。
- * 不借用旧修订轮次，确保当前修订预览语义诚实准确。
- */
 export function findLatestMatchingRunForNode(
   runs: readonly Run[],
   revisionId: string,

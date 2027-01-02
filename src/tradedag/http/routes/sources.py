@@ -1,7 +1,3 @@
-"""
-按选股来源插件分组展示外部策略目录，不开放全市场候选或行情扫描。
-"""
-
 from __future__ import annotations
 
 from typing import Annotated

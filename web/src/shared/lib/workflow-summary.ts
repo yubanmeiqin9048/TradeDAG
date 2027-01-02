@@ -1,8 +1,3 @@
-/**
- * 工作流汇总状态的纯展示派生工具：
- * - 统一把后端 Workflow 汇总计数映射为调度状态、实盘/模拟提交许可文案与语义色调；
- * - 供画布左上浮空条、向下弹层、Ctrl+K 面板与首页总览清单复用，确保口径完全一致。
- */
 import type { TradingEnvironment, Workflow } from "@/shared/api/resources";
 import type { Tone } from "./labels";
 

@@ -200,7 +200,6 @@ function assignTightLayers(
     }
   }
 
-  // 将无外部入边（且不含触发器锚点）的短前置链整体右拉贴近下游合流节点，压缩跨列长边
   for (let pass = 0; pass < 3; pass += 1) {
     let moved = false;
     for (let i = topoOrder.length - 1; i >= 0; i -= 1) {
@@ -432,13 +431,6 @@ function refitGroupAnnotations(
   });
 }
 
-/**
- * 升级版 Sugiyama DAG 自动排版：
- * - 按弱连通分量拆分独立流程并各自成块纵向排布；
- * - 拓扑最长路径分层 + 浮动短前置链右拉紧缩长边；
- * - 端口感知（`route` 多出口 / `set` 多入口）交叉最小化（双向重心扫描 + 邻接交换）；
- * - 连续像素纵坐标分配（PAVA 1D 约束松弛 + 端口锚点对齐 + 窄走线通道），最后对齐 8px 网格。
- */
 export function runSugiyamaLayout(
   g: Graph,
   geo: LayoutGeometry,
@@ -619,7 +611,6 @@ export function runSugiyamaLayout(
       return pa.y - pb.y || pa.x - pb.x || a.localeCompare(b);
     };
 
-    // 端口感知 DFS 初始化同列顺序，使条件分流多出口及同分支节点天然按序相邻
     const layerBuckets = new Map<number, string[]>();
     const dfsVisited = new Set<string>();
     const pushToLayer = (id: string) => {
@@ -775,7 +766,6 @@ export function runSugiyamaLayout(
       layerBuckets.set(layer, order);
     }
 
-    // 连续像素纵坐标分配：根据卡片真实高度、端口锚点与窄走线通道做 PAVA 双向松弛
     const boxHeight = (id: string) =>
       dummyIds.has(id) ? LAYOUT_DUMMY_HEIGHT : (sizeById.get(id)?.height ?? 96);
     const gapBetween = (upper: string, lower: string) =>

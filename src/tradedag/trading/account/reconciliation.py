@@ -1,7 +1,3 @@
-"""
-独立账户采集与完整核对模块：统一承接账户活动连续覆盖、共享在途核对、生命周期、退避、阻断与原单跟踪节奏。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Generator

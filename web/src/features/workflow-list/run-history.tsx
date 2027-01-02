@@ -34,7 +34,6 @@ const DAY = new Intl.DateTimeFormat("zh-CN", {
   day: "2-digit",
 });
 
-/** 北京日期分组标题：今天、昨天，其余为 MM-DD。 */
 export function dayLabel(iso: string, now = Date.now()): string {
   const key = DAY.format(new Date(iso));
   if (key === DAY.format(new Date(now))) return "今天";
@@ -67,7 +66,6 @@ export function RunList({
   runs: Run[];
   currentId?: string;
   revisionId: string;
-  /** 当前修订的入口名称；找不到时显示入口原身份。 */
   entryNames: Map<string, string>;
   onSelect: (runId: string) => void;
 }) {
@@ -229,19 +227,13 @@ export async function allPages<T>(load: (offset: number) => Promise<Page<T>>): P
 
 export interface RunViewProps {
   run: Run;
-  /** 从当前修订节点检视跳转进入轮次时，自动展开对应节点的明细抽屉。 */
   initialNodeId?: string;
   kindName: (k: string) => string;
   catalog: NodeCatalog;
-  /** 工作流当前修订；与轮次原修订不同时在上下文条标出，并提供回到当前修订的入口。 */
   currentRevisionId?: string;
-  /** 是否自动跟随最新正式轮次；关闭时固定在当前查看轮次。 */
   followLatest?: boolean;
-  /** 当前工作流最新轮次标识，供切换跟随模式时定位。 */
   latestRunId?: string;
-  /** 切换跟随最新轮次或固定本轮。 */
   onToggleFollowLatest?: (next: boolean) => void;
-  /** 退出轮次视图、回到未选轮次的当前修订画布。 */
   onClearRun?: () => void;
 }
 

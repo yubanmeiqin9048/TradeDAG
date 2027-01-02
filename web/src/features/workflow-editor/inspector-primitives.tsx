@@ -1,7 +1,3 @@
-/**
- * 节点属性检查器共享表单原语：统一所有节点表单与子编辑器的视觉层级、控件体系与交互节奏。
- * 独立于 node-form.tsx，供 node-form / compute-form / value-spec-editor / dry-run-panel 共用，避免循环依赖。
- */
 import { ArrowDown, ArrowUp, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 
@@ -64,7 +60,6 @@ export function Field({
   );
 }
 
-/** 基于 Base UI Select 的统一表单下拉框，替代原生 `<select>`。 */
 export function Select<T extends string>({
   value,
   options,
@@ -417,7 +412,6 @@ export function Empty({ children }: { children: ReactNode }) {
   );
 }
 
-/** 可输入搜索的公式选择器（基于 Base UI Combobox）：支持按名称/ID/输出过滤与键盘导航。 */
 export function FormulaCombobox({
   value,
   formulas,

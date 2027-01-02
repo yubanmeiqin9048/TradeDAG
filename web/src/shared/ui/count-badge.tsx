@@ -1,6 +1,3 @@
-/**
- * 统一条目计数角标：替代各页面重复编写的 Count 小组件。
- */
 import { cn } from "@/shared/lib/utils";
 
 export function CountBadge({

@@ -441,7 +441,6 @@ function DiagnosticsColumn({
   );
 }
 
-/** 异常与执行：将异常记录、近似口径与执行统计合并到宽屏一屏视图中。 */
 export function BacktestDiagnosticsView({
   trace,
   scope,

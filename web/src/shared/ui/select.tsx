@@ -1,7 +1,3 @@
-/**
- * 下拉选择器（基于 Base UI Select）：替代原生 <select>，原生支持 null / 空值选项与 items 标签映射，
- * 保持深浅主题、圆角、阴影与键盘导航一致。
- */
 import { Select as SelectPrimitive } from "@base-ui/react/select";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 

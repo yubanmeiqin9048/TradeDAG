@@ -1,7 +1,3 @@
-/**
- * 可搜索组合选择器（基于 Base UI Combobox）：提供原生输入框过滤、方向键导航、
- * aria-activedescendant 与受控选项状态，替代手写 Popover + Input 组合框。
- */
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import { Check, ChevronDown } from "lucide-react";
 

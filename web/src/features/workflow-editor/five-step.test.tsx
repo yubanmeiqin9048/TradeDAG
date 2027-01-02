@@ -132,12 +132,10 @@ it("五步最短选股流程可在画布中按出口加号依次搭建，单路�
     </TooltipProvider>,
   );
 
-  // Step 1: Add 触发入口 from toolbar menu
   fireEvent.click(screen.getByRole("button", { name: "添加节点" }));
   fireEvent.click(await screen.findByText("触发入口"));
   await waitFor(() => expect(screen.getByText(/1 节点 · 0 连线/)).toBeInTheDocument());
 
-  // Step 2: Click + on trigger start port -> 选股来源
   const clickAddOnLatest = async (portId: string, label: string) => {
     const buttons = Array.from(container.querySelectorAll(`[data-port-add="${portId}"]`));
     const btn = buttons[buttons.length - 1] as HTMLElement;
@@ -150,13 +148,11 @@ it("五步最短选股流程可在画布中按出口加号依次搭建，单路�
   await clickAddOnLatest("start", "选股来源");
   await waitFor(() => expect(screen.getByText(/2 节点 · 1 连线/)).toBeInTheDocument());
 
-  // Step 3: Click + on source out port -> 筛选 (single rule, no match-mode selector exposed!)
   await clickAddOnLatest("out", "筛选");
   await waitFor(() => expect(screen.getByText(/3 节点 · 2 连线/)).toBeInTheDocument());
   expect(screen.queryByText("按顺序匹配")).not.toBeInTheDocument();
   expect(screen.queryByText("分别匹配")).not.toBeInTheDocument();
 
-  // Step 4: Click + on single route rule port -> 排序
   const routeRuleAdd = Array.from(container.querySelectorAll("[data-port-add]")).find(
     (el) => el.getAttribute("data-port-add")?.startsWith("rule") || el.getAttribute("data-port-add") === "match",
   ) as HTMLElement | undefined;
@@ -166,7 +162,6 @@ it("五步最短选股流程可在画布中按出口加号依次搭建，单路�
   fireEvent.click(sortItems[sortItems.length - 1]!);
   await waitFor(() => expect(screen.getByText(/4 节点 · 3 连线/)).toBeInTheDocument());
 
-  // Step 5: Click + on sort out port -> 交易
   await clickAddOnLatest("out", "交易");
   await waitFor(() => expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument());
 });

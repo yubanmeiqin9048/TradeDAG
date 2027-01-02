@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -280,6 +281,35 @@ class _CountingMarketCapability(MarketCapability):
         self.facts_problems: dict[Security, Problem] = {}
         self.listing_dates: dict[Security, date | None] = {}
         self.daily_close_override: dict[tuple[Security, date], Decimal] = {}
+        self.intraday_bars_handler: (
+            Callable[
+                [tuple[Security, ...], date, datetime, StopSignal | None], dict[Security, HistoricalIntraday | Problem]
+            ]
+            | None
+        ) = None
+        self.daily_bars_range_handler: (
+            Callable[
+                [tuple[Security, ...], date, date, datetime, StopSignal | None],
+                dict[Security, HistoricalDailyBars | Problem],
+            ]
+            | None
+        ) = None
+        self.daily_money_flows_handler: (
+            Callable[
+                [tuple[Security, ...], date, date, datetime, StopSignal | None],
+                dict[Security, HistoricalDailyMoneyFlows | Problem],
+            ]
+            | None
+        ) = None
+        self.opening_auctions_handler: (
+            Callable[
+                [tuple[Security, ...], date, datetime, StopSignal | None],
+                dict[Security, HistoricalOpeningAuction | Problem],
+            ]
+            | None
+        ) = None
+        self.daily_bars_range_batches: list[tuple[Security, ...]] = []
+        self.capital_changes_batches: list[tuple[Security, ...]] = []
 
     def _stamp(self, day: date) -> Stamp:
         now = self.clock.now()
@@ -353,6 +383,8 @@ class _CountingMarketCapability(MarketCapability):
         *,
         stop: StopSignal | None = None,
     ) -> dict[Security, HistoricalIntraday | Problem]:
+        if self.intraday_bars_handler is not None:
+            return self.intraday_bars_handler(securities, trading_date, deadline, stop)
         del deadline, stop
         self.calls["intraday_bars"] += 1
         self._maybe_fail("intraday_bars")
@@ -401,6 +433,9 @@ class _CountingMarketCapability(MarketCapability):
         *,
         stop: StopSignal | None = None,
     ) -> dict[Security, HistoricalDailyBars | Problem]:
+        self.daily_bars_range_batches.append(securities)
+        if self.daily_bars_range_handler is not None:
+            return self.daily_bars_range_handler(securities, start_date, end_date, deadline, stop)
         del deadline, stop
         self.calls["daily_bars_range"] += 1
         self._maybe_fail("daily_bars_range")
@@ -445,6 +480,8 @@ class _CountingMarketCapability(MarketCapability):
         *,
         stop: StopSignal | None = None,
     ) -> dict[Security, HistoricalDailyMoneyFlows | Problem]:
+        if self.daily_money_flows_handler is not None:
+            return self.daily_money_flows_handler(securities, start_date, end_date, deadline, stop)
         del deadline, stop
         self.calls["daily_money_flows"] += 1
         self._maybe_fail("daily_money_flows")
@@ -472,6 +509,8 @@ class _CountingMarketCapability(MarketCapability):
         *,
         stop: StopSignal | None = None,
     ) -> dict[Security, HistoricalOpeningAuction | Problem]:
+        if self.opening_auctions_handler is not None:
+            return self.opening_auctions_handler(securities, trading_date, deadline, stop)
         del deadline, stop
         self.calls["opening_auctions"] += 1
         self._maybe_fail("opening_auctions")
@@ -500,6 +539,7 @@ class _CountingMarketCapability(MarketCapability):
         *,
         stop: StopSignal | None = None,
     ) -> dict[Security, CapitalChanges | Problem]:
+        self.capital_changes_batches.append(securities)
         del deadline, stop
         self.calls["capital_changes"] += 1
         self._maybe_fail("capital_changes")
@@ -715,7 +755,6 @@ def test_merged_intervals_anti_poisoning_extra_days_and_chunked_persistence(tmp_
             start_date: date,
             end_date: date,
             deadline: datetime,
-            *,
             stop: StopSignal | None = None,
         ) -> dict[Security, HistoricalDailyBars | Problem]:
             del start_date, end_date, deadline, stop
@@ -733,7 +772,7 @@ def test_merged_intervals_anti_poisoning_extra_days_and_chunked_persistence(tmp_
                 for sec in securities
             }
 
-        reader.daily_bars_range = wider_daily  # type: ignore[method-assign]
+        reader.daily_bars_range_handler = wider_daily
         live_slice = cache.daily_bars_range(SH600519, d3, live_day, dl)
         assert tuple(b.trading_date for b in live_slice.bars) == (d3, d4, live_day)
         assert live_slice.exhausted_start is False
@@ -769,7 +808,6 @@ def test_merged_intervals_anti_poisoning_extra_days_and_chunked_persistence(tmp_
             start_date: date,
             end_date: date,
             deadline: datetime,
-            *,
             stop: StopSignal | None = None,
         ) -> dict[Security, HistoricalDailyMoneyFlows | Problem]:
             del start_date, end_date, deadline, stop
@@ -782,7 +820,7 @@ def test_merged_intervals_anti_poisoning_extra_days_and_chunked_persistence(tmp_
                 for sec in securities
             }
 
-        reader.daily_money_flows = wider_flows  # type: ignore[method-assign]
+        reader.daily_money_flows_handler = wider_flows
         live_flows = cache.daily_money_flows_range(SH600519, d3, live_day, dl)
         assert live_flows is not None and tuple(f.trading_date for f in live_flows.flows) == (d3, d4, live_day)
         assert live_flows.exhausted_start is False
@@ -796,7 +834,6 @@ def test_merged_intervals_anti_poisoning_extra_days_and_chunked_persistence(tmp_
             securities: tuple[Security, ...],
             trading_date: date,
             deadline: datetime,
-            *,
             stop: StopSignal | None = None,
         ) -> dict[Security, HistoricalIntraday | Problem]:
             del deadline, stop
@@ -821,7 +858,7 @@ def test_merged_intervals_anti_poisoning_extra_days_and_chunked_persistence(tmp_
                 )
             return out
 
-        reader.intraday_bars = intraday_with_extras  # type: ignore[method-assign]
+        reader.intraday_bars_handler = intraday_with_extras
         primary = cache.intraday_bars(SH600519, d4, dl)
         assert primary.extra_days == ()
         assert store.get_intraday_bars("v9_mkt", MARKET_API_VERSION, SH600519, d3) is not None
@@ -836,7 +873,6 @@ def test_merged_intervals_anti_poisoning_extra_days_and_chunked_persistence(tmp_
             securities: tuple[Security, ...],
             trading_date: date,
             deadline: datetime,
-            *,
             stop: StopSignal | None = None,
         ) -> dict[Security, HistoricalOpeningAuction | Problem]:
             nonlocal chunk_calls
@@ -849,7 +885,7 @@ def test_merged_intervals_anti_poisoning_extra_days_and_chunked_persistence(tmp_
                 for sec in securities
             }
 
-        reader.opening_auctions = fail_second_chunk  # type: ignore[method-assign]
+        reader.opening_auctions_handler = fail_second_chunk
         with pytest.raises(Rejected) as timeout_err:
             cache.opening_auctions_many(chunk_secs, d4, dl)
         assert timeout_err.value.problem.code == "timeout"
@@ -863,7 +899,6 @@ def test_merged_intervals_anti_poisoning_extra_days_and_chunked_persistence(tmp_
             securities: tuple[Security, ...],
             trading_date: date,
             deadline: datetime,
-            *,
             stop: StopSignal | None = None,
         ) -> dict[Security, HistoricalOpeningAuction | Problem]:
             del deadline, stop
@@ -873,7 +908,7 @@ def test_merged_intervals_anti_poisoning_extra_days_and_chunked_persistence(tmp_
                 for sec in securities
             }
 
-        reader.opening_auctions = recover_second_chunk  # type: ignore[method-assign]
+        reader.opening_auctions_handler = recover_second_chunk
         recovered = cache.opening_auctions_many(chunk_secs, d4, dl)
         assert len(recovered) == 100
         assert retry_batches == [20]
@@ -1217,34 +1252,6 @@ def test_historical_cache_daily_bars_range_many_and_capital_changes_many(tmp_pat
     d1, d2 = date(2026, 7, 13), date(2026, 7, 14)
     clock = _MutableClock(datetime(2026, 7, 15, 10, 0, tzinfo=BEIJING))
     reader = _CountingMarketCapability(clock, source="batch_mkt")
-    daily_batches: list[tuple[Security, ...]] = []
-    cap_batches: list[tuple[Security, ...]] = []
-    orig_daily = reader.daily_bars_range
-    orig_cap = reader.capital_changes
-
-    def track_daily(
-        securities: tuple[Security, ...],
-        start_date: date,
-        end_date: date,
-        deadline: datetime,
-        *,
-        stop: StopSignal | None = None,
-    ) -> dict[Security, HistoricalDailyBars | Problem]:
-        daily_batches.append(securities)
-        return orig_daily(securities, start_date, end_date, deadline, stop=stop)
-
-    def track_cap(
-        securities: tuple[Security, ...],
-        deadline: datetime,
-        *,
-        stop: StopSignal | None = None,
-    ) -> dict[Security, CapitalChanges | Problem]:
-        cap_batches.append(securities)
-        return orig_cap(securities, deadline, stop=stop)
-
-    reader.daily_bars_range = track_daily  # type: ignore[method-assign]
-    reader.capital_changes = track_cap  # type: ignore[method-assign]
-
     store = MarketHistoryCacheStore(tmp_path)
     svc = MarketService(clock, reader, source="batch_mkt")
     cache = HistoricalMarketCache(svc, store, clock)
@@ -1254,15 +1261,15 @@ def test_historical_cache_daily_bars_range_many_and_capital_changes_many(tmp_pat
         assert isinstance(first_daily[Security("SH", "600519")], HistoricalDailyBars)
         second_daily = cache.daily_bars_range_many((SH600519, SZ000001), d1, d2, dl)
         assert isinstance(second_daily[Security("SZ", "000001")], HistoricalDailyBars)
-        assert daily_batches == [(Security("SH", "600519"),), (Security("SZ", "000001"),)]
+        assert reader.daily_bars_range_batches == [(Security("SH", "600519"),), (Security("SZ", "000001"),)]
         assert cache.daily_bars_range_many((SH600519, SZ000001), d2, d2, dl)
-        assert len(daily_batches) == 2
+        assert len(reader.daily_bars_range_batches) == 2
 
         first_cap = cache.capital_changes_many((SH600519,), dl)
         assert isinstance(first_cap[Security("SH", "600519")], CapitalChanges)
         second_cap = cache.capital_changes_many((SH600519, SZ000001), dl)
         assert isinstance(second_cap[Security("SZ", "000001")], CapitalChanges)
-        assert cap_batches == [(Security("SH", "600519"),), (Security("SZ", "000001"),)]
+        assert reader.capital_changes_batches == [(Security("SH", "600519"),), (Security("SZ", "000001"),)]
 
         chunk_secs = tuple(Security("SH", f"600{i:03d}") for i in range(455))
         daily_values = [

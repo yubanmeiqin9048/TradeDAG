@@ -1,7 +1,3 @@
-"""
-画布回放有界 TTL 内存会话池管理：持有不可变 BacktestRunArtifact，支持草稿/修订回放、逐轮追溯及零重算转存正式报告。
-"""
-
 from __future__ import annotations
 
 from collections import OrderedDict

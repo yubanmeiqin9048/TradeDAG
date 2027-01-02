@@ -1,7 +1,3 @@
-"""
-回测离散虚拟事件时钟、交易日历过滤与日内触发调度编译。
-"""
-
 from __future__ import annotations
 
 import re

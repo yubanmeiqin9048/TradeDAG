@@ -1,7 +1,3 @@
-"""
-单账户下各交易单元的资产归属、账本记账与原单占用；薄事务投影复用纯内存核算规则，不持有跨模块回调闭包。
-"""
-
 from __future__ import annotations
 
 from collections import Counter, defaultdict

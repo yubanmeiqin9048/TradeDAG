@@ -1,6 +1,3 @@
-/**
- * 选股来源节点 `(plugin_id, strategy_id)` 与按插件分组策略目录之间的纯逻辑映射与状态展示。
- */
 import type { StrategyGroup } from "@/shared/api/resources";
 
 export interface SourceRef {
@@ -48,18 +45,11 @@ export interface SourceSelectorGroup {
   options: SourceSelectorOption[];
 }
 
-/**
- * 将 `(plugin_id, strategy_id)` 编码为选择器与成员来源标识共用的复合键。
- * `plugin_id` 为源码目录名，不含 `/`，因此首斜杠切分无歧义。
- */
 export function encodeSourceRef(pluginId: string, strategyId: string): string {
   if (!pluginId.trim() || !strategyId.trim()) return "";
   return `${pluginId}/${strategyId}`;
 }
 
-/**
- * 解析 `"plugin_id/strategy_id"` 复合键；允许 `strategy_id` 自身包含 `/`。
- */
 export function parseSourceRef(raw: string): SourceRef | null {
   const idx = raw.indexOf("/");
   if (idx <= 0 || idx === raw.length - 1) return null;
@@ -69,9 +59,6 @@ export function parseSourceRef(raw: string): SourceRef | null {
   return { plugin_id, strategy_id };
 }
 
-/**
- * 按插件分组策略目录解析来源引用，明确区分可用、插件不可用、插件缺失与策略未提供。
- */
 export function resolveSourceRef(ref: SourceRef, groups: StrategyGroup[]): SourceRefStatus {
   const { plugin_id, strategy_id } = ref;
   if (!plugin_id.trim() || !strategy_id.trim()) return { state: "unset" };
@@ -104,9 +91,6 @@ export function resolveSourceRef(ref: SourceRef, groups: StrategyGroup[]): Sourc
   };
 }
 
-/**
- * 格式化来源节点或复合引用的展示标签，避免不同插件同名策略混淆。
- */
 export function formatSourceRefLabel(ref: SourceRef, groups: StrategyGroup[]): string {
   const resolved = resolveSourceRef(ref, groups);
   switch (resolved.state) {
@@ -123,9 +107,6 @@ export function formatSourceRefLabel(ref: SourceRef, groups: StrategyGroup[]): s
   }
 }
 
-/**
- * 格式化成员 `source_ids` 中的单条来源记录（格式为 `"plugin_id/strategy_id"`）。
- */
 export function formatSourceIdLabel(sourceId: string, groups: StrategyGroup[]): string {
   const parsed = parseSourceRef(sourceId);
   if (parsed) return formatSourceRefLabel(parsed, groups);
@@ -137,9 +118,6 @@ export function formatSourceIdLabel(sourceId: string, groups: StrategyGroup[]): 
   return matches.length === 1 ? matches[0] : sourceId;
 }
 
-/**
- * 提取可供来源节点选择器展示的可用插件策略分组。
- */
 export function sourceSelectorGroups(groups: StrategyGroup[]): SourceSelectorGroup[] {
   return groups
     .filter((g) => g.available && g.strategies.length > 0)

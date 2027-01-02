@@ -1,7 +1,3 @@
-"""
-单账户执行服务。提交前写入稳定原单；所有证据回写、观测与终端发送钩子均通过显式方法参数传入，不保留可变属性回填。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence

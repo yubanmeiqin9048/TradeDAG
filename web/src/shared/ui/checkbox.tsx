@@ -1,6 +1,3 @@
-/**
- * 复选框（基于 Base UI Checkbox）：替代原生 <input type="checkbox">，统一深浅主题视觉、不确定态与键盘语义。
- */
 import { Checkbox as CheckboxPrimitive } from "@base-ui/react/checkbox";
 import { Check, Minus } from "lucide-react";
 

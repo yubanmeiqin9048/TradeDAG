@@ -1,7 +1,6 @@
 import { Gauge } from "lucide-react";
 
 import type { PositionLimitDuration, PositionLimitOperation, ValueSpecOutput } from "@/shared/api/resources";
-import { useFieldCatalog } from "@/shared/lib/field-catalog";
 import {
   POSITION_LIMIT_DURATION_LABEL,
   POSITION_LIMIT_OPERATION_LABEL,
@@ -47,28 +46,9 @@ function PositionLimitInspector({
   inputs,
   editorContext,
 }: NodeInspectorProps<"position_limit">) {
-  const fieldCatalog = useFieldCatalog();
-  const baseFields = useAvailableFields(editorContext);
+  const fields = useAvailableFields(editorContext);
   const hasDataInput = inputs.some((item) => item.targetPortId === "in");
   const hasStartInput = inputs.some((item) => item.targetPortId === "start");
-
-  // 独立单测未传 workflowId 时补齐 advice 与 unit 静态字段，便于直接选择外部建议仓位与单元仓位字段。
-  const fields =
-    editorContext?.workflowId || editorContext?.availableFields
-      ? baseFields
-      : [
-          ...fieldCatalog.fields.advice.map((spec) => ({
-            ...spec,
-            display_label: spec.label,
-            disambiguate_source: false,
-          })),
-          ...fieldCatalog.fields.unit.map((spec) => ({
-            ...spec,
-            display_label: spec.label,
-            disambiguate_source: false,
-          })),
-          ...baseFields,
-        ];
 
   const scope = c.unit_scope ?? "fixed";
   const ids = c.unit_ids ?? [];

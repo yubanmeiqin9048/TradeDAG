@@ -172,7 +172,6 @@ function readStoredCollapsed(): boolean {
 
 export interface WorkspaceTab {
   id: string;
-  /** 同一分组的切页相邻显示，分组之间用细分隔线隔开。 */
   group?: string;
   label: string;
   to: PagePath;
@@ -188,9 +187,7 @@ export function Shell({
 }: {
   route: Route;
   tabs?: WorkspaceTab[];
-  /** 跨页跳转的来源深链，存在时在顶栏下方显示返回条。 */
   from?: string;
-  /** 沉浸式全屏工作区模式（如工作流工作室）：自动隐藏外层导航侧栏与全局顶栏。 */
   immersive?: boolean;
   children: ReactNode;
 }) {

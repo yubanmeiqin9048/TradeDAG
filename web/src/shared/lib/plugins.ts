@@ -1,6 +1,3 @@
-/**
- * 通用插件管理纯逻辑：配置草稿与敏感项提交组装、能力选择状态及插件状态文案映射。
- */
 import type {
   CapabilitySelectionBody,
   CapabilitySummaryView,
@@ -20,9 +17,6 @@ export interface PluginConfigDraft {
   secrets: Record<string, string>;
 }
 
-/**
- * 从后端配置视图初始化表单草稿：补全非敏感字段默认值，敏感项输入始终为空串且绝不进入 values。
- */
 export function createPluginConfigDraft(view: PluginConfigView): PluginConfigDraft {
   const values: Record<string, PluginConfigValue | undefined> = {};
   const secrets: Record<string, string> = {};
@@ -43,9 +37,6 @@ export function createPluginConfigDraft(view: PluginConfigView): PluginConfigDra
   return { values, secrets };
 }
 
-/**
- * 组装保存配置的 PUT 请求体：敏感项留空或未填写时完全省略，保留后端已保存凭据。
- */
 export function buildPluginConfigUpdate(
   fields: readonly PluginConfigFieldView[],
   draft: PluginConfigDraft,
@@ -80,9 +71,6 @@ export function buildPluginConfigUpdate(
   return { values };
 }
 
-/**
- * 判断表单草稿相对初始视图是否存在未保存修改（含新输入的敏感项）。
- */
 export function isPluginConfigDirty(view: PluginConfigView, draft: PluginConfigDraft): boolean {
   const baseline = buildPluginConfigUpdate(view.fields, createPluginConfigDraft(view)).values;
   const current = buildPluginConfigUpdate(view.fields, draft).values;
@@ -104,16 +92,10 @@ function uniqueIds(ids: readonly string[]): string[] {
   return result;
 }
 
-/**
- * 单选能力切换选择：传入空值或空白时表示显式清空选择。
- */
 export function selectSingleCapability(nextPluginId: string | null): string[] {
   return nextPluginId?.trim() ? [nextPluginId] : [];
 }
 
-/**
- * 多选能力增量勾选或取消勾选一个插件，保持原有顺序并去重。
- */
 export function toggleMultipleCapability(
   current: readonly string[],
   pluginId: string,
@@ -127,9 +109,6 @@ export function toggleMultipleCapability(
   return clean.filter((item) => item !== pluginId);
 }
 
-/**
- * 按能力选择策略构造 PUT /plugins/capabilities/{capability_id} 提交体。
- */
 export function buildCapabilitySelectionBody(
   selection: CapabilitySummaryView["selection"],
   pluginIds: readonly string[],
@@ -141,9 +120,6 @@ export function buildCapabilitySelectionBody(
   return { plugin_ids: clean };
 }
 
-/**
- * 判断能力选择的草稿是否相对已保存配置发生变化。
- */
 export function isCapabilitySelectionDirty(
   configuredSelection: readonly string[],
   draftSelection: readonly string[],
@@ -158,9 +134,6 @@ export function isCapabilitySelectionDirty(
   return saved.some((id, index) => id !== draft[index]);
 }
 
-/**
- * 筛出可供指定能力选用的兼容插件（已加载通过框架校验且该能力未标为不兼容）。
- */
 export function selectablePluginsForCapability(
   plugins: readonly PluginView[],
   capabilityId: string,
@@ -211,16 +184,10 @@ export const PLUGIN_SOURCE_LABEL: Record<NonNullable<PluginView["source_kind"]>,
   memory: "内存替身",
 };
 
-/**
- * 判断插件是否存在 Git 检查到的更高可用版本。
- */
 export function hasPluginUpdate(plugin: PluginView): boolean {
   return Boolean(plugin.latest_version && plugin.latest_version !== plugin.version);
 }
 
-/**
- * 将二进制字节序列编码为标准 Base64 字符串，供 ZIP 上传接口提交。
- */
 export function bytesToBase64(bytes: Uint8Array): string {
   const chunkSize = 0x8000;
   let binary = "";
@@ -230,9 +197,6 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-/**
- * 将能力已选插件标识列表格式化为展示摘要；空列表显式返回“未选择”。
- */
 export function formatSelectionSummary(
   selection: readonly string[],
   pluginNames: ReadonlyMap<string, string>,
@@ -241,10 +205,6 @@ export function formatSelectionSummary(
   return selection.map((id) => pluginNames.get(id) ?? id).join("、");
 }
 
-/**
- * 将能力或内置服务的 ServiceStatus 拆分为“插件启动状态”与“外部可达/运行状态”两层语义；
- * 是否属于插件能力直接以后端是否返回 plugin_state 为准，不硬编码能力名集合。
- */
 export function describeCapabilityService(service: ServiceStatus): {
   isPluginCapability: boolean;
   pluginBadge: [string, Tone] | null;

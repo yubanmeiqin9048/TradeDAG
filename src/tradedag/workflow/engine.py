@@ -85,9 +85,7 @@ from .nodes import (
 
 
 class RoundInterrupted(Exception):
-    """
-    工作流轮次在运行期间收到中断、暂停、归档或关闭信号时抛出的内部控制异常。
-    """
+    pass
 
 
 class RoundEnvironment(NodeEvalEnv, Protocol):

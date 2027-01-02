@@ -1,6 +1,3 @@
-/**
- * 通用模态弹窗（基于 Base UI Dialog）：用于轻量创建、改名、复制等聚焦表单。
- */
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
 import type { ComponentProps } from "react";

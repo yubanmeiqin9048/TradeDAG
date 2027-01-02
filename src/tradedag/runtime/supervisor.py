@@ -1,7 +1,3 @@
-"""
-工作台后台工作线程监督器：统一管理调度循环、账户与原单核对循环、行情撮合事件管道、插件更新检查与线程安全状态回报。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable

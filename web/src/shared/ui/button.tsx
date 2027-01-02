@@ -1,7 +1,3 @@
-/**
- * 按钮（基于 Base UI Button）：支持 primary / secondary / ghost / danger 变体、
- * 按压阻尼反馈（:active）、统一加载中状态（pending）与原生 render 多态组合。
- */
 import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import { createLink } from "@tanstack/react-router";
 import { cva, type VariantProps } from "class-variance-authority";
@@ -38,9 +34,7 @@ const button = cva(
 export interface ButtonProps
   extends ButtonPrimitive.Props,
     VariantProps<typeof button> {
-  /** 写操作执行中：自动禁用、标注 aria-busy 并渲染旋转加载图标。 */
   pending?: boolean;
-  /** 执行中时的替换文案（省略则沿用 children）。 */
   pendingText?: ReactNode;
 }
 

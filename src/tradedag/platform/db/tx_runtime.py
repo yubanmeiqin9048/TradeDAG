@@ -187,13 +187,6 @@ class _WriteTx(_ReadTx):
 
 
 def read_conn(tx: ReadTx) -> sqlite3.Connection:
-    """
-    仅限各域私有 `_sql.py` 与存储基础设施提取活动只读或可写事务对应的 SQLite 连接。
-
-    :param tx: 调用方传入的受限事务句柄。
-    :return: 当前活动事务持有的底层 SQLite 连接。
-    :raises TransactionError: 事务句柄无效或事务已结束时抛出。
-    """
     if not isinstance(tx, _ReadTx):
         raise TransactionError("无效的事务句柄")
     if not tx._active:
@@ -202,13 +195,6 @@ def read_conn(tx: ReadTx) -> sqlite3.Connection:
 
 
 def write_conn(tx: WriteTx) -> sqlite3.Connection:
-    """
-    仅限各域私有 `_sql.py` 与存储基础设施提取活动写事务对应的 SQLite 连接；拒绝只读事务与失效事务。
-
-    :param tx: 调用方传入的受限写事务句柄。
-    :return: 当前活动写事务持有的底层 SQLite 连接。
-    :raises TransactionError: 传入只读事务、无效句柄或已结束事务时抛出。
-    """
     if not isinstance(tx, _WriteTx):
         if isinstance(tx, _ReadTx):
             raise TransactionError("只读事务禁止执行写入操作")

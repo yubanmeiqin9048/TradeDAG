@@ -1,7 +1,3 @@
-"""
-离线导出工作台真实 OpenAPI 合同与前端共享字段目录；支持 `python -m tradedag.http.openapi` 无运行现场直出 JSON。
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -27,9 +23,6 @@ class CachedOpenAPIApp(FastAPI):
     template_schema: dict[str, Any]
 
     def openapi(self) -> dict[str, Any]:
-        """
-        返回缓存的 OpenAPI 合同副本。
-        """
         if self.openapi_schema is None:
             self.openapi_schema = copy.deepcopy(self.template_schema)
         return self.openapi_schema

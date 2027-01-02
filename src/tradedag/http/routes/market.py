@@ -1,7 +1,3 @@
-"""
-行情判断查询与独立本地历史行情缓存状态、清理接口。
-"""
-
 from __future__ import annotations
 
 from typing import Literal

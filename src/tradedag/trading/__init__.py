@@ -1,7 +1,3 @@
-"""
-交易核心域：统一账本（纯内存状态机与事务投影）、只读估值归因、批次规划、执行场所、原单执行、账户核对与最外层编排。
-"""
-
 from __future__ import annotations
 
 from tradedag.trading.account import (

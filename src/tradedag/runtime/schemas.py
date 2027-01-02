@@ -1,7 +1,3 @@
-"""
-工作台主业务库全部显式存储域登记集合，供生产存储集群与离线内存工作单元统一装配。
-"""
-
 from __future__ import annotations
 
 from tradedag.formula import FORMULAS_SCHEMA

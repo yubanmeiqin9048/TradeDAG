@@ -1,8 +1,3 @@
-"""
-实盘终端场所：受管会话 TerminalSession、迟到回报缓存与工作台终端适配 WorkbenchTerminal。
-所有发送许可、发送点记录与账户身份阻断回调均通过不可变 TerminalDispatchHooks 显式注入或按调用传入。
-"""
-
 from __future__ import annotations
 
 import re

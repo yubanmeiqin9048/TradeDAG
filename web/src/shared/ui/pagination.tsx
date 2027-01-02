@@ -1,8 +1,3 @@
-/**
- * 统一分页控制原语与状态 Hook：
- * - 使用 Base UI Select / Input / Button 与语义 CSS 令牌，对齐 DESIGN.md 规范。
- * - 支持 default / compact 双密度、每页条数切换、页码直跳、总行数缩减自动回钳。
- */
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "@/shared/lib/utils";
@@ -75,7 +70,6 @@ export function usePagination(options?: UsePaginationOptions): UsePaginationResu
     page: normalizePositiveInt(options?.initialPage, 1),
   });
 
-  // scopeKey 切换时在当次渲染同步回到第 1 页，避免携带旧 offset 触发无效请求闪烁。
   const page = pageState.scope === scope ? pageState.page : 1;
   const offset = (page - 1) * pageSize;
 
@@ -133,7 +127,6 @@ export function usePagination(options?: UsePaginationOptions): UsePaginationResu
 }
 
 export interface PaginationBarProps {
-  /** 1-based 当前页码。 */
   page: number;
   pageSize: number;
   total: number;

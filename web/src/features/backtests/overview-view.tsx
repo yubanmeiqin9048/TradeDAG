@@ -279,7 +279,6 @@ type PeriodReturn = BacktestScopePerformance["risk"]["monthly_returns"][number];
 
 const MONTHS = ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"];
 
-/** 收益热力格：盈利红、亏损绿（A 股习惯），深浅按本表最大绝对收益分三档。 */
 function returnCellTone(ratio: string | null | undefined, maxAbs: number): string {
   const v = Number(ratio);
   if (ratio == null || !Number.isFinite(v)) return "text-faint";
@@ -289,7 +288,6 @@ function returnCellTone(ratio: string | null | undefined, maxAbs: number): strin
   return level > 0.6 ? "bg-loss/30 text-loss-fg" : level > 0.25 ? "bg-loss/18 text-loss-fg" : "bg-loss/8 text-loss-fg";
 }
 
-/** 月份为行、年份为列的收益矩阵，末行为全年；适合窄侧栏。点击单元格打开该期间的收益归因。 */
 export function MonthlyReturnsGrid({
   monthly,
   yearly,

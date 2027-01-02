@@ -1,7 +1,3 @@
-"""
-向已连接的本机页面传送查询失效通知，不传送交易数据，也不重放历史。
-"""
-
 from __future__ import annotations
 
 import json
@@ -19,9 +15,6 @@ EVENTS_OPERATION = "workbench_events"
 
 
 async def event_stream(feed: ChangeFeed, heartbeat_seconds: float = 15) -> AsyncGenerator[str]:
-    """
-    将订阅信号转换为 SSE 帧，客户端断开时同步解除订阅。
-    """
     async with aclosing(feed.stream(heartbeat_seconds)) as subscription:
         async for topics in subscription:
             if topics is None:

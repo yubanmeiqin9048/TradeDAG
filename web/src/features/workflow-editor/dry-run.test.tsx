@@ -386,7 +386,6 @@ describe("GraphEditor 试运行交互", () => {
       </TooltipProvider>,
     );
 
-    // 1. Open "试运行设置" popover, select "全部入口预览" and run dry run
     fireEvent.click(screen.getByRole("button", { name: "试运行设置" }));
     const entrySelect = await screen.findByRole("combobox", { name: "试运行入口" });
     await selectOption(entrySelect, "全部入口预览");
@@ -394,12 +393,10 @@ describe("GraphEditor 试运行交互", () => {
 
     await waitFor(() => expect(dryRunSpy).toHaveBeenCalledTimes(1));
     expect(dryRunSpy.mock.calls[0]?.[1].entry_id).toBe("all");
-    // Shows watchlist diff and preview cancel
     expect(await screen.findByText(/股票池差异：早盘观察池/)).toBeInTheDocument();
     expect(await screen.findByText(/加入：贵州茅台 SH\.600519/)).toBeInTheDocument();
     expect(await screen.findByText(/ord-open-1/)).toBeInTheDocument();
 
-    // 2. Select node "候选名单" on canvas, open 3-column debug modal, and run to this node
     const secNode = container.querySelector("[data-canvas-node='n-sec']") as HTMLElement;
     fireEvent.click(secNode);
     const runToNodeBtn = await screen.findByRole("button", { name: /运行到此节点/ });
@@ -408,7 +405,6 @@ describe("GraphEditor 试运行交互", () => {
     await waitFor(() => expect(dryRunSpy).toHaveBeenCalledTimes(2));
     expect(dryRunSpy.mock.calls[1]?.[1].target_node_id).toBe("n-sec");
 
-    // 2b. Expand 3-column debug modal ("输入 | 参数配置 | 本节点输出") and switch to downstream neighbor without closing
     fireEvent.click(screen.getByRole("button", { name: "展开三栏调试" }));
     expect(await screen.findByRole("region", { name: "上游输入" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "节点配置" })).toBeInTheDocument();
@@ -419,7 +415,6 @@ describe("GraphEditor 试运行交互", () => {
     expect(await screen.findByRole("button", { name: "立即试算到此节点" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "关闭三栏调试" }));
 
-    // 3. Open "试运行设置" popover and click "重置试运行状态" -> calls reset endpoint and clears panel
     fireEvent.click(screen.getByRole("button", { name: "试运行设置" }));
     fireEvent.click(await screen.findByRole("button", { name: /重置试运行状态/ }));
     await waitFor(() => expect(resetSpy).toHaveBeenCalledTimes(1));
@@ -472,7 +467,6 @@ describe("GraphEditor 试运行交互", () => {
       </TooltipProvider>,
     );
 
-    // Select event entry t-event -> fetches real samples, falls back to manual sample form with "手动样本" badge
     fireEvent.click(screen.getByRole("button", { name: "试运行设置" }));
     const entrySelect = await screen.findByRole("combobox", { name: "试运行入口" });
     await selectOption(entrySelect, "入口：入池触发入口");
@@ -480,14 +474,12 @@ describe("GraphEditor 试运行交互", () => {
     await waitFor(() => expect(listSamplesSpy).toHaveBeenCalledWith("wf-dry", "t-event", expect.any(Object), expect.any(AbortSignal)));
     expect(await screen.findByText("手动样本")).toBeInTheDocument();
 
-    // Fill manual security code and run dry run
     const codeInput = await screen.findByLabelText("样本证券代码");
     fireEvent.change(codeInput, { target: { value: "600519" } });
     fireEvent.click(screen.getByRole("button", { name: /^立即试运行$/ }));
 
     await waitFor(() => expect(dryRunSpy).toHaveBeenCalledTimes(1));
     expect(dryRunSpy.mock.calls[0]?.[1].event_sample?.manual).toBe(true);
-    // Both event_time and fetched_at are rendered in the result panel
     expect(await screen.findByText(/事件时间/)).toBeInTheDocument();
     expect(await screen.findByText(/取数时间/)).toBeInTheDocument();
   });

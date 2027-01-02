@@ -1,7 +1,3 @@
-"""
-工作台插件能力热切换与运行态应用辅助装配：使用通用 Single/MultiCapabilitySlot 装配行情、选股来源与实盘终端路由。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping

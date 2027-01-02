@@ -168,7 +168,7 @@ export function FormulasPage() {
   const [compactView, setCompactView] = useState<"list" | "editor">(() => (selected || draft ? "editor" : "list"));
   const prevCompact = useRef(compact);
   const prevSelected = useRef(selected);
-  const releaseGuard = useUnsavedGuard(detailDirty, "公式库", () => {
+  const { release: releaseGuard } = useUnsavedGuard(detailDirty, "公式库", () => {
     setDetailDirty(false);
     setDraft(undefined);
     setDetailEpoch((value) => value + 1);

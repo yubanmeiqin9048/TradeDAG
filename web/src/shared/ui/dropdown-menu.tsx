@@ -1,6 +1,3 @@
-/**
- * 下拉操作菜单（基于 Base UI Menu）：提供标准菜单语义、键盘上下导航与危险项分隔。
- */
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 
 import { cnState } from "@/shared/lib/utils";

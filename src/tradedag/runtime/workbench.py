@@ -1,7 +1,3 @@
-"""
-工作台无环装配与正式运行现场生命周期：组合存储集群、能力热切换槽位、后台监督器与 HTTP 应用。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Generator

@@ -222,10 +222,6 @@ export interface NodeDebugModalProps {
   headerExtra?: ReactNode;
 }
 
-/**
- * 三栏节点调试视窗（输入 | 配置 | 输出）：
- * 支持视窗内快速切换上/下游相邻节点、查看新增计算字段与分流求值明细，以及诚实表达未知与不可计算状态。
- */
 export function NodeDebugModal({
   open,
   onOpenChange,

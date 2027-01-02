@@ -1,7 +1,3 @@
-"""
-框架 v3 标准 Python 包插件静态清单 `pyproject.toml` 解析、PEP 610 来源读取与版本约束校验。
-"""
-
 from __future__ import annotations
 
 import importlib.metadata

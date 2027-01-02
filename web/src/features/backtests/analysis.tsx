@@ -48,7 +48,6 @@ export type AnalysisPeriod = Pick<LedgerFilter, "start_date" | "end_date">;
 
 const link = "cursor-pointer font-medium text-primary hover:underline focus-visible:underline";
 const note = "px-4 py-3 text-xs text-muted-foreground";
-/** 窄于 2xl 时收紧单元格左右内边距，让多列数值表在 1280~1536 宽下不出现横向滚动。 */
 const dense = "max-2xl:[&_td]:px-2 max-2xl:[&_th]:px-2";
 
 function ScrollTableCard<T>({
@@ -72,9 +71,7 @@ function ScrollTableCard<T>({
   aside?: ReactNode;
   footerNote?: string;
   pageSize?: number;
-  /** 左对齐的前导列数（标识、日期），其后按数值右对齐。 */
   leftColumns?: number;
-  /** 窄屏收紧单元格内边距。 */
   dense?: boolean;
   className?: string;
 }) {
@@ -188,7 +185,6 @@ function ContributionList({
   );
 }
 
-/** 分组贡献：每行一个净贡献读数与占比条，下方一行列出已实现、浮盈变动和期末市值。 */
 function ContributionCard({
   title,
   rows,
@@ -299,7 +295,6 @@ function CalendarLegend() {
   );
 }
 
-/** 当日详情：横向读数带，按钮放在标题行，压在交易日历下方。 */
 function DayDetail({
   point,
   selected,
@@ -363,7 +358,6 @@ function DayDetail({
 
 type RiskMetric = { label: string; value: ReactNode; sub?: ReactNode };
 
-/** 风险指标带：等宽分栏，每栏一个主读数加一行出处，宽屏一行排完。 */
 function RiskMetrics({ items }: { items: RiskMetric[] }) {
   return (
     <Card className="flex-none overflow-hidden">
@@ -387,7 +381,6 @@ function RiskMetrics({ items }: { items: RiskMetric[] }) {
 
 type Drawdown = BacktestScopePerformance["risk"]["drawdowns"][number];
 
-/** 回撤区间：上方水下曲线标出各段区间，下方逐段明细；悬停行或曲线互相高亮。 */
 function DrawdownCard({
   data,
   drawdowns,
@@ -488,7 +481,6 @@ function DrawdownCard({
   );
 }
 
-/** 回撤与波动：风险指标带、回撤区间与滚动窗口，宽屏收进一屏。 */
 export function BacktestRiskView({
   detail,
   scope,
@@ -642,7 +634,7 @@ export function BacktestRiskView({
               <p className={note}>已收盘交易日不足 {activeRollingWindow} 天，暂无完整窗口</p>
             ) : (
               <div className="flex h-[260px] flex-col xl:h-auto xl:min-h-0 xl:flex-1">
-                <BacktestRollingChart data={activeRollingData} windowDays={activeRollingWindow} fill />
+                <BacktestRollingChart data={activeRollingData} windowDays={activeRollingWindow} fill minHeight={220} />
               </div>
             )}
           </Card>
@@ -652,7 +644,6 @@ export function BacktestRiskView({
   );
 }
 
-/** 日历与分期：交易日历与当日详情在左，分期收益在右，宽屏收进一屏。 */
 export function BacktestCalendarView({
   detail,
   scope,

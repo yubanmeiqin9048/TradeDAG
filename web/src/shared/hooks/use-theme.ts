@@ -1,7 +1,3 @@
-/**
- * 主题偏好状态：保存用户选择，跟随系统时监听系统配色变化，并在其他标签页修改偏好时同步。
- * 整个应用只在外壳中调用一次。
- */
 import { useCallback, useEffect, useState } from "react";
 
 import {

@@ -1,7 +1,3 @@
-"""
-历史回测与画布回放集中式 HTTP 路由。
-"""
-
 from __future__ import annotations
 
 from datetime import date, timedelta

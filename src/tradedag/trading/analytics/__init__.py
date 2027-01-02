@@ -1,7 +1,3 @@
-"""
-只读 CQRS 估值、FIFO 盈亏归因与总览分析缓存子包。
-"""
-
 from __future__ import annotations
 
 from tradedag.trading.analytics.valuation import (

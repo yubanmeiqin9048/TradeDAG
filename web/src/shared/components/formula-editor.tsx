@@ -1,8 +1,3 @@
-/**
- * 公式编辑器：透明 textarea 叠在着色层上，保留原生选择、输入法与撤销。
- * 提供行号、补全（输入标识符自动弹出，Ctrl+空格列出全部）、函数签名提示、前端诊断波浪线，
- * 以及服务端错误的行列定位。着色层与输入层必须共用同一套字体、字号、行高与内边距。
- */
 import {
   useEffect,
   useId,
@@ -37,7 +32,6 @@ import {
 } from "@/shared/lib/formula-language";
 import { cn } from "@/shared/lib/utils";
 
-/** 服务端返回的公式文本问题；line、column 为一基行列，缺失时不定位。 */
 export interface FormulaProblem {
   message: string;
   line?: number | null;
@@ -45,7 +39,6 @@ export interface FormulaProblem {
 }
 
 export interface FormulaEditorHandle {
-  /** 在当前光标（或选区）处插入片段并聚焦编辑器；caretDelta 可将光标回移（如 -1 进入函数括号内）。 */
   insertSnippet: (snippet: string, caretDelta?: number) => void;
   focus: () => void;
 }
@@ -96,7 +89,6 @@ interface Marker {
   node: (key: string) => ReactNode;
 }
 
-/** 按记号着色，并在指定偏移处插入零宽标记（补全锚点、无记号处的错误光标）。 */
 function renderTokens(tokens: Token[], markers: Marker[], decorate: (token: Token) => string | undefined): ReactNode[] {
   const sorted = [...markers].sort((a, b) => a.pos - b.pos);
   const nodes: ReactNode[] = [];
@@ -181,12 +173,6 @@ function currentProblemForText(
   return problem;
 }
 
-/**
- * 受控公式编辑器；参数与输出由文本推导，不需要调用方传入。
- * 支持 `mode="expression"` + `externalFields` + `compact` 以在工作流侧栏内联表达式中复用。
- *
- * :param problem: 最近一次校验或保存返回的文本问题；每个新对象定位一次光标，文本改动后标记自动消失
- */
 export function FormulaEditor({
   value,
   onChange,

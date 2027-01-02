@@ -1,6 +1,3 @@
-/**
- * 标签页（基于 Base UI Tabs）：替代手写 role="tablist" / role="tab"，提供完整方向键与 Home/End 导航。
- */
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 
 import { cnState } from "@/shared/lib/utils";

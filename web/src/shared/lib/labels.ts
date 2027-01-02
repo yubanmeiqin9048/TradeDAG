@@ -1,6 +1,3 @@
-/**
- * 枚举到界面文案与状态色的映射。状态语义：live 进行中、warn 需关注、fail 失败、ok 正常/完成（静默中性）、mute 未启用/中性。
- */
 import type { Problem } from "@/shared/api/client";
 import type {
   BatchTrialStatus,
@@ -237,7 +234,6 @@ export function pricingOffsetLabel(p: {
   return `${pct > 0 ? "+" : ""}${pct}%`;
 }
 
-/** 定价规则的一句话描述，例如“对手 1 档 · 偏移 +2% · 超涨跌停截断”。未启用偏移或截断时不显示。 */
 export function pricingText(p?: Pricing | PricingInput | null): string {
   if (!p) return "—";
   let base = PRICING_MODE_LABEL[p.mode];
@@ -265,7 +261,6 @@ export function pricingText(p?: Pricing | PricingInput | null): string {
   return parts.join(" · ");
 }
 
-/** 各节点类型 total 计数的名词，用于结果面板替代裸数字。 */
 const RESULT_NOUN: Record<NodeKind, string> = {
   trigger: "入口",
   source: "候选",
@@ -327,21 +322,18 @@ export const VALUE_UNIT_SUFFIX: Record<ValueUnit, string> = {
   seconds: "秒",
 };
 
-/** 将底层数值（百分比按比例存储，0.2 表示 20%）转为界面输入框展示数值。 */
 export function toUnitDisplayValue(value: number, unit: ValueUnit = "number"): number {
   if (!Number.isFinite(value)) return value;
   if (unit === "percent") return Number((value * 100).toPrecision(12));
   return value;
 }
 
-/** 将界面输入框展示数值（百分比按百分数输入，20 表示 0.2）转为底层存储数值。 */
 export function fromUnitDisplayValue(display: number, unit: ValueUnit = "number"): number {
   if (!Number.isFinite(display)) return display;
   if (unit === "percent") return Number((display / 100).toPrecision(12));
   return display;
 }
 
-/** 按单位口径格式化数值，百分比以 % 展示（0.2 -> 20%）。 */
 export function formatValueWithUnit(value: number, unit: ValueUnit = "number"): string {
   if (!Number.isFinite(value)) return "—";
   if (unit === "percent") {
@@ -388,10 +380,6 @@ export function getReferenceIndices(): readonly ReferenceIndexItem[] {
   return getSecurityRules().reference_indices;
 }
 
-/**
- * 节点结果数量的一句话摘要，如「已分流 12 跳过1」；按节点类型换用对应名词，
- * 跳过数非零才附加。仅 succeeded/partial 调用，未知总数由调用方另行处理。
- */
 const TRADE_INTENT_NOUN: Record<TradeAction, string> = {
   buy: "买入意图",
   sell: "卖出意图",
@@ -425,15 +413,10 @@ const NODE_FAILURE_STATUSES: ReadonlySet<ResultStatus> = new Set([
   "blocked",
 ]);
 
-/** 判断节点结果是否属于节点失败/阻断类状态（区别于成功空集）。 */
 export function isNodeFailureStatus(status: ResultStatus): boolean {
   return NODE_FAILURE_STATUSES.has(status);
 }
 
-/**
- * 计算出口成员占节点有效输入数的整数百分比；空输入或节点未完成时返回 undefined，
- * 避免出现 NaN% 或 Infinity%。
- */
 export function calcPortRatioPercent(
   total: number,
   inputTotal: number | undefined,
@@ -445,16 +428,11 @@ export function calcPortRatioPercent(
   return Math.round((total / inputTotal) * 100);
 }
 
-/** 格式化出口占比文本；空输入或未完成返回「—」。 */
 export function formatPortRatio(ratioPercent: number | undefined): string {
   if (ratioPercent == null || !Number.isFinite(ratioPercent)) return "—";
   return `${ratioPercent}%`;
 }
 
-/**
- * 管线步骤胶囊的计数口径：单标签独立展示时同时交代环节与计数含义，
- * 避免仅显示节点名加裸数字（如「买入 2」「条件分流 8」）引起误读。
- */
 const PIPELINE_STEP_NOUN: Record<NodeKind, string> = {
   trigger: "入口",
   source: "候选",
@@ -473,10 +451,6 @@ const PIPELINE_STEP_NOUN: Record<NodeKind, string> = {
   cancel: "撤单",
 };
 
-/**
- * 管线步骤胶囊文案：已知总数时使用计数口径（如「筛选通过」「买入意图」），
- * 尚未得出总数时回退为节点类型名。
- */
 export function pipelineStepLabel(
   kind: NodeKind | undefined,
   known: boolean,
@@ -487,7 +461,6 @@ export function pipelineStepLabel(
   return kind === "trade" && action ? TRADE_INTENT_NOUN[action] : PIPELINE_STEP_NOUN[kind];
 }
 
-/** 交易时段（北京时间当日秒数）。只用于提示与刷新频率，下单约束以后端为准。 */
 export function session(seconds: number, tradeDay: boolean | undefined): [string, Tone] {
   if (tradeDay === false) return ["非交易日", "mute"];
   const t = (h: number, m: number) => h * 3600 + m * 60;

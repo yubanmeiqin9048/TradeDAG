@@ -89,7 +89,6 @@ const REPORT_TABS = [
   "diagnostics",
 ] as const;
 
-/** 旧链接中的回撤视图并入「回撤与波动」，分期视图并入「日历与分期」，执行统计并入「异常与执行」。 */
 const LEGACY_REPORT_TABS: Record<string, BacktestReportTab> = {
   periods: "calendar",
   drawdown: "risk",

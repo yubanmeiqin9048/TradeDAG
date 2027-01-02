@@ -782,14 +782,9 @@ class DryRunRoundEnv:
         self.preview_skips: tuple[DryRunPreviewSkip, ...] = ()
 
     def check_interrupt(self) -> None:
-        """
-        试运行为同步单次执行，无外部中断信号。
-        """
+        pass
 
     def require_open_trading_day(self, day: date) -> None:
-        """
-        校验指定日期为可交易日，无法确认或休市时拒绝执行。
-        """
         trading = self.market.trading_day(day)
         if trading != "open":
             raise Rejected(
@@ -800,9 +795,6 @@ class DryRunRoundEnv:
             )
 
     def event_payload(self) -> tuple[str | None, WatchlistEventFacts | None, OrderEventFacts | None]:
-        """
-        返回本次试运行选用的事件样本标识与载荷。
-        """
         if self.event_sample is None:
             return None, None, None
         return self.event_sample.sample_id, self.event_sample.watchlist_event, self.event_sample.order_event
@@ -810,38 +802,23 @@ class DryRunRoundEnv:
     def read_position_context(
         self, pos_key: PositionKey, day: date, last: Decimal | None, *, need_held_days: bool
     ) -> PositionContext:
-        """
-        只读读取正式账本持仓上下文。
-        """
         with self._uow.read() as tx:
             return self._ledger.context(tx, pos_key, day, last, need_held_days=need_held_days)
 
     def read_unit_positions(self, unit_id: str, *, as_of: date | None = None) -> tuple[Position, ...]:
-        """
-        只读读取正式账本中指定单元的持仓。
-        """
         with self._uow.read() as tx:
             return self._ledger.positions(tx, (unit_id,))
 
     def read_unit(self, unit_id: str) -> Unit | None:
-        """
-        只读读取正式账本中指定交易单元并叠加当前试运行会话的内存总仓位上限覆写。
-        """
         with self._uow.read() as tx:
             found = self._ledger.units(tx, (unit_id,))
             return _apply_unit_limit_overlay(found[0], self.session.unit_limits) if found else None
 
     def read_unit_day_start(self, unit_id: str, *, as_of: date) -> dict[PositionKey, int]:
-        """
-        只读读取指定单元的日初持仓股数。
-        """
         with self._uow.read() as tx:
             return self._ledger.day_start_positions(tx, (unit_id,), as_of=as_of)
 
     def read_unit_trade_fills(self, unit: Unit) -> tuple[FillRecord, ...]:
-        """
-        只读读取指定单元当前周期内的成交明细。
-        """
         with self._uow.read() as tx:
             fee_reader = getattr(self._ledger, "fill_fees_in_tx", None)
             fee_by_fill = fee_reader(tx) if callable(fee_reader) else {}
@@ -859,9 +836,6 @@ class DryRunRoundEnv:
             return ()
 
     def read_unit_open_orders(self, unit: Unit) -> tuple[OpenOrderSnapshot, ...]:
-        """
-        只读读取指定单元当前周期内的活动委托快照。
-        """
         with self._uow.read() as tx:
             return self._execution.open_orders_in_tx(
                 tx,
@@ -870,9 +844,6 @@ class DryRunRoundEnv:
             )
 
     def read_source_candidates(self, plugin_id: str, strategy_id: str, day: date, deadline: datetime) -> SourceResult:
-        """
-        在会话级 EphemeralPublications 隔离层读取来源候选，避免污染正式来源发布表。
-        """
         ephemeral_fn = getattr(self.sources, "candidates_ephemeral", None)
         if callable(ephemeral_fn):
             result: SourceResult = ephemeral_fn(plugin_id, strategy_id, day, deadline, self.session.source_publications)
@@ -880,33 +851,21 @@ class DryRunRoundEnv:
         return self.sources.candidates(plugin_id, strategy_id, day, deadline)
 
     def read_position_advice(self, day: date, deadline: datetime) -> AdviceResult:
-        """
-        在会话级 EphemeralAdviceProgress 隔离层读取当日外部建议仓位，不污染正式进度表。
-        """
         if self.advice is None:
             raise Rejected(Problem("missing_input", "未选用仓位建议插件"))
         return self.advice.read_ephemeral(day, deadline, self.session.advice_progress)
 
     def read_watchlist_members(self, watchlist_id: str, *, now: datetime) -> tuple[WatchlistMember, ...]:
-        """
-        优先从试运行内存写时复制层读取股票池成员，未覆盖时回退到正式股票池快照。
-        """
         if self._watchlists is None:
             raise Rejected(Problem("unsupported", "当前工作台未装配股票池服务"))
         _, scope_key, formal_members = self._watchlists.read_scope_snapshot(watchlist_id, now=now)
         return self.session.watchlists.get((watchlist_id, scope_key), formal_members)
 
     def read_positions_for_units(self, unit_ids: tuple[str, ...], *, as_of: date | None = None) -> tuple[Position, ...]:
-        """
-        只读读取正式账本中指定单元列表的持仓。
-        """
         with self._uow.read() as tx:
             return self._ledger.positions(tx, unit_ids)
 
     def read_units(self, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]:
-        """
-        只读读取正式账本中指定单元列表的定义并叠加试运行内存仓位上限覆写。
-        """
         with self._uow.read() as tx:
             return tuple(
                 _apply_unit_limit_overlay(u, self.session.unit_limits) for u in self._ledger.units(tx, unit_ids)
@@ -915,9 +874,6 @@ class DryRunRoundEnv:
     def list_open_orders(
         self, unit_ids: tuple[str, ...], *, workflow_id: str | None, side: Side | None
     ) -> tuple[OpenOrderSnapshot, ...]:
-        """
-        只读读取符合过滤条件的在途委托。
-        """
         with self._uow.read() as tx:
             units = self._ledger.units(tx, unit_ids)
             active_cycles = {u.unit_id: u.cycle_id for u in units}
@@ -941,9 +897,6 @@ class DryRunRoundEnv:
         now: datetime,
         deadline: datetime,
     ) -> tuple[WatchlistDiff, str]:
-        """
-        在内存试运行会话上预览股票池写入并更新写时复制层，不修改正式数据库。
-        """
         if self._watchlists is None:
             raise Rejected(Problem("unsupported", "当前工作台未装配股票池服务", node_id=node_id))
         _, scope_key, formal_members = self._watchlists.read_scope_snapshot(watchlist_id, now=now)
@@ -964,9 +917,6 @@ class DryRunRoundEnv:
         return diff, f"dry_watchlist_write:{watchlist_id}"
 
     def prepare_cancel_permissions(self, node_id: str, now: datetime) -> SubmissionPermissions | None:
-        """
-        试运行撤单仅做预览，不校验实盘权限门控。
-        """
         return None
 
     def cancel_order(
@@ -979,9 +929,6 @@ class DryRunRoundEnv:
         now: datetime,
         wait_seconds: float,
     ) -> tuple[CancelActionOutcome, str | None]:
-        """
-        记录试运行预览撤单明细，绝不向终端发送真实撤单请求。
-        """
         msg = "试运行预览撤单（不会发送正式撤单）"
         self.preview_cancels.append(
             DryRunPreviewCancel(
@@ -1012,9 +959,6 @@ class DryRunRoundEnv:
         trading_date: date,
         now: datetime,
     ) -> PositionLimitActionRecord:
-        """
-        在试运行会话内存层更新单元总仓位上限覆写（供同轮及连续试运行读取），不修改正式账本，记录 preview。
-        """
         del now
         unit = self.read_unit(unit_id)
         if unit is None:
@@ -1060,9 +1004,6 @@ class DryRunRoundEnv:
         )
 
     def classify_rejected(self, step: Step, exc: Rejected) -> ResultStatus:
-        """
-        将试运行阶段捕获的业务拒绝映射为节点状态。
-        """
         code = exc.problem.code
         if code == "timeout":
             return "timed_out"
@@ -1075,9 +1016,7 @@ class DryRunRoundEnv:
         return "failed"
 
     def on_step_running(self, step: Step, state: NodeResult) -> None:
-        """
-        试运行不持久化中间 running 状态。
-        """
+        pass
 
     def on_step_waiting(
         self,
@@ -1087,9 +1026,6 @@ class DryRunRoundEnv:
         wait_until: datetime,
         wait_reason: str,
     ) -> tuple[NodeResult, bool]:
-        """
-        来源或仓位建议未就绪时在试运行中确定性结算为 waiting，不阻塞等待。
-        """
         del wait_until, wait_reason
         if isinstance(outcome, AdviceResult):
             default_msg = f"仓位建议 {outcome.plugin_id} 尚未就绪（已累计更新临时观测进度）"
@@ -1100,9 +1036,7 @@ class DryRunRoundEnv:
         return settled, False
 
     def on_step_idle_wait(self, next_wakeup: datetime) -> None:
-        """
-        试运行永不休眠等待。
-        """
+        pass
 
     def on_step_settled(
         self,
@@ -1114,9 +1048,6 @@ class DryRunRoundEnv:
         fingerprints: Mapping[str, str],
         interrupt_route: RouteNode | None,
     ) -> tuple[NodeResult, dict[str, PortDelivery] | None]:
-        """
-        在试运行会话内存层应用有状态分流门控或在异常时中断临时连续计数。
-        """
         if gating is not None and isinstance(step.node.config, RouteNode):
             observed_at = self.fetched_at
             trading_day = observed_at.astimezone(BEIJING).date()
@@ -1185,9 +1116,6 @@ class DryRunRoundEnv:
         return state, deliveries
 
     def on_trade_batch(self, intents: tuple[Intent, ...], *, plan_seconds: int) -> Problem | None:
-        """
-        调用执行服务的只读批次预览接口生成预览计划与跳过原因，不写入正式计划表。
-        """
         with self._uow.read() as tx:
             unit_envs = {
                 u.unit_id: u.environment for u in self._ledger.units(tx, tuple({i.position.unit_id for i in intents}))
@@ -1223,18 +1151,12 @@ class DryRunRoundEnv:
         return None
 
     def on_submission_problem(self, node_id: str, state: NodeResult, problem: Problem) -> NodeResult:
-        """
-        记录预览批次受阻问题但不落盘。
-        """
         return replace(
             state,
             submission_problem=replace(problem, workflow_id=self.workflow_id, node_id=node_id),
         )
 
     def on_trade_expired_before_plan(self, node_id: str, state: NodeResult) -> NodeResult:
-        """
-        返回收拢前已过期的交易节点状态。
-        """
         return state
 
     def on_round_finished(
@@ -1242,9 +1164,7 @@ class DryRunRoundEnv:
         status: Literal["interrupted", "timed_out", "failed", "succeeded", "partial"],
         failure: Problem | None = None,
     ) -> None:
-        """
-        试运行结束不落盘。
-        """
+        pass
 
     def _get_ephemeral_route_history(
         self,

@@ -1,7 +1,3 @@
-"""
-纯内存资产账本状态机与通用核算规则；零 SQL、零事务依赖，供实盘事务投影、历史回测沙箱与纯单元测试共用。
-"""
-
 from __future__ import annotations
 
 from collections import Counter, defaultdict

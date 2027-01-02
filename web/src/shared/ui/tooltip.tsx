@@ -1,4 +1,3 @@
-/** 气泡提示与相邻触发器的共享延时由 Base UI Tooltip 管理。 */
 import { Tooltip } from "@base-ui/react/tooltip";
 import { CircleHelp } from "lucide-react";
 import type { ReactElement, ReactNode } from "react";

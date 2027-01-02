@@ -1,7 +1,3 @@
-/**
- * 视口窄屏检测：用于「左工作台 + 右券商终端」半屏并排（< 1120px）时的侧栏与双栏详情自适应。
- * 测试环境未提供 matchMedia 时安全回退为宽屏 false。
- */
 import { useEffect, useState } from "react";
 
 export function useMediaQuery(query: string): boolean {

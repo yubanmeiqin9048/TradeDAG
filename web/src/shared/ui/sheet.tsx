@@ -1,7 +1,3 @@
-/**
- * 抽屉面板（基于 Base UI Drawer）：原生支持左右侧滑出、滑动手势关闭与初始容器聚焦，
- * 展示宽表或二级详情时保留页面上下文。
- */
 import { Drawer as DrawerPrimitive } from "@base-ui/react/drawer";
 import { X } from "lucide-react";
 import type { ComponentProps } from "react";

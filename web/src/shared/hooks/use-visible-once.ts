@@ -1,6 +1,5 @@
 import { useCallback, useState } from "react";
 
-/** 在卡片首次进入视口后保持开启，滚出视口时不丢弃数据。 */
 export function useVisibleOnce<T extends HTMLElement>() {
   const [visible, setVisible] = useState(() => typeof IntersectionObserver === "undefined");
   const ref = useCallback((node: T | null) => {

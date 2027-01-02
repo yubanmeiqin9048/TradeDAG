@@ -200,7 +200,6 @@ export function OverviewPage() {
     try {
       localStorage.setItem(ANALYTICS_COLLAPSED_KEY, open ? "0" : "1");
     } catch {
-      // 忽略存储受限环境
     }
   };
 

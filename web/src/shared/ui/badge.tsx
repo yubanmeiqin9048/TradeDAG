@@ -3,13 +3,6 @@ import type { ComponentProps } from "react";
 
 import { cn } from "@/shared/lib/utils";
 
-/**
- * 语义微标（暗座舱正交语法）：
- * - ok / mute：静默无色中性胶囊（无点、无勾）
- * - draft：无点无勾的虚线中性胶囊（专用于草稿标识）
- * - live：中性胶囊 + 5px 靛蓝圆点（仅进行中/实时态使用圆点）
- * - warn / fail：极淡语义底色 + 细边 + 深语义文字（无需圆点，一眼锁定异常）
- */
 const badge = cva(
   "inline-flex h-5 items-center gap-1.5 rounded-md border px-1.5 text-2xs font-medium whitespace-nowrap",
   {

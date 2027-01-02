@@ -1,7 +1,3 @@
-"""
-外部人工成交的确定性分摊；只接受调用方已排除本地未知原单的成交。
-"""
-
 from __future__ import annotations
 
 import json

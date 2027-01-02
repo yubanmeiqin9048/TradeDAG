@@ -1,7 +1,3 @@
-"""
-具名股票池 CRUD 与手工增删成员 HTTP 路由。业务规则和短事务归 WatchlistService。
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass

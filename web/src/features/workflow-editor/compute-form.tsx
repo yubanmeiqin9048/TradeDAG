@@ -151,7 +151,6 @@ function ComputeItemEditor({
   );
 }
 
-/** 计算节点属性面板：顺序编辑命名计算字段，并支持按单股/指数或当前集合即时试算。 */
 export function ComputeForm({
   c,
   formulas,

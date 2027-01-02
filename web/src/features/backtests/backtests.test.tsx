@@ -1059,7 +1059,6 @@ it("报告详情页醒目展示锁定修订、假设与降级/停牌警示横幅
 
   expect(await screen.findByRole("heading", { name: "双图精调正式报告" }, { timeout: 5000 })).toBeInTheDocument();
 
-  // 打开回测配置抽屉核对锁定修订、近似开关与可折叠费用明细
   await user.click(screen.getByRole("button", { name: /回测配置/ }));
   const configDialog = await screen.findByRole("dialog", { name: /回测配置/ });
   expect(within(configDialog).getByText("已锁定快照")).toBeInTheDocument();
@@ -1070,7 +1069,6 @@ it("报告详情页醒目展示锁定修订、假设与降级/停牌警示横幅
   expect(within(configDialog).getByText("历史数据近似")).toBeInTheDocument();
   expect(within(configDialog).getByText("已开启 3 项")).toBeInTheDocument();
 
-  // 多单元时费用规则默认折叠并提供摘要，展开后可查看完整股/ETF 费率
   const feeTriggers = within(configDialog).getAllByRole("button", { name: /费用规则/ });
   expect(feeTriggers.length).toBeGreaterThanOrEqual(2);
   await user.click(feeTriggers[0]!);
@@ -1078,7 +1076,6 @@ it("报告详情页醒目展示锁定修订、假设与降级/停牌警示横幅
 
   fireEvent.keyDown(configDialog, { key: "Escape" });
 
-  // 总览展示紧凑摘要条、8 项 KPI 与联动主副图（水下回撤/每日仓位/每日盈亏）
   const healthStrip = screen.getByRole("region", { name: "数据质量与回测假设摘要" });
   expect(within(healthStrip).getByText(/盘口定价近似/)).toBeInTheDocument();
   expect(within(healthStrip).getByText(/分笔降级 3 笔/)).toBeInTheDocument();
@@ -1129,7 +1126,6 @@ it("报告详情页醒目展示锁定修订、假设与降级/停牌警示横幅
   expect(within(kpiSection).getByText(/\+12\.00%/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "月度超额" })).toHaveAttribute("title", "基准 创业板指（SZ.399006）");
 
-  // 切换到「异常与执行」查看完整近似口径、分笔降级、分时包络与未了结停牌警示
   await user.click(within(healthStrip).getByRole("button", { name: /查看异常与执行/ }));
   const warnBanner = await screen.findByRole("region", { name: "假设与数据质量警示" });
   expect(within(warnBanner).getByText(/盘口档位定价近似/)).toBeInTheDocument();
@@ -1575,7 +1571,6 @@ it("报告分栏账本支持委托、成交、除权派息与每日持仓切换�
   expect(evidence.getByText("当前分钟成交量为零")).toBeInTheDocument();
   await user.keyboard("{Escape}");
 
-  // 测试账本主动筛选：买卖方向与证券代码搜索
   const sideGroup = within(ledgersRegion).getByRole("group", { name: "按买卖方向筛选" });
   await user.click(within(sideGroup).getByRole("button", { name: "卖出" }));
   await waitFor(() => {

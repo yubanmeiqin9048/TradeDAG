@@ -1592,7 +1592,6 @@ class BacktestStore:
         limit: int,
         refreshed_at: datetime,
     ) -> Page[BacktestDecision]:
-        """按入口、原因或交易单元分页读取裁决和来源轮次，无需解析逐轮节点明细。"""
         kinds = {
             "planning": "d.kind IN ('skip', 'blocked')",
             "limits": "d.kind != 'skip'",

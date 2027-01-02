@@ -1,4 +1,3 @@
-/** 跨页跳转后的返回条：回到来源页并恢复原选中项。 */
 import { ArrowLeft } from "lucide-react";
 
 import { Link, useRouter } from "@tanstack/react-router";

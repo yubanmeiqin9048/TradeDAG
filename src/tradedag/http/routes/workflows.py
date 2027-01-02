@@ -1,7 +1,3 @@
-"""
-工作流定义、草稿、修订、试运行、字段目录、节点目录及运行轮次追溯 HTTP 路由。
-"""
-
 from __future__ import annotations
 
 from typing import Annotated, Literal

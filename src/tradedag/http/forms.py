@@ -1,7 +1,3 @@
-"""
-工作台 HTTP 专用请求与响应模型。
-"""
-
 from __future__ import annotations
 
 from datetime import date, datetime

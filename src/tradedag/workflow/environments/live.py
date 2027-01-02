@@ -205,16 +205,10 @@ class LiveRoundEnv:
         self.trading_day_date = run.started_at.astimezone(BEIJING).date()
 
     def check_interrupt(self) -> None:
-        """
-        检查本轮是否收到中断信号，已中断时立即抛出 RoundInterrupted。
-        """
         if self.stop.is_set():
             raise RoundInterrupted
 
     def require_open_trading_day(self, day: date) -> None:
-        """
-        校验指定日期为可交易日，无法确认或休市时拒绝节点执行。
-        """
         trading = self.market.trading_day(day)
         if trading != "open":
             raise Rejected(
@@ -225,9 +219,6 @@ class LiveRoundEnv:
             )
 
     def event_payload(self) -> tuple[str | None, WatchlistEventFacts | None, OrderEventFacts | None]:
-        """
-        返回本轮事件入口的触发事件标识与股票池/委托事件载荷。
-        """
         if self.event is None:
             return None, None, None
         return self.event.event_id, self.event.watchlist_event, self.event.order_event
@@ -235,38 +226,23 @@ class LiveRoundEnv:
     def read_position_context(
         self, pos_key: PositionKey, day: date, last: Decimal | None, *, need_held_days: bool
     ) -> PositionContext:
-        """
-        在短只读事务内读取指定持仓在目标日期的账本上下文。
-        """
         with self._uow.read() as tx:
             return self._ledger.context(tx, pos_key, day, last, need_held_days=need_held_days)
 
     def read_unit_positions(self, unit_id: str, *, as_of: date | None = None) -> tuple[Position, ...]:
-        """
-        在短只读事务内读取指定交易单元的全部持仓。
-        """
         with self._uow.read() as tx:
             return self._ledger.positions(tx, (unit_id,))
 
     def read_unit(self, unit_id: str) -> Unit | None:
-        """
-        在短只读事务内读取单个交易单元快照。
-        """
         with self._uow.read() as tx:
             found = self._ledger.units(tx, (unit_id,))
             return found[0] if found else None
 
     def read_unit_day_start(self, unit_id: str, *, as_of: date) -> dict[PositionKey, int]:
-        """
-        在短只读事务内读取交易单元在指定交易日的日初持仓股数。
-        """
         with self._uow.read() as tx:
             return self._ledger.day_start_positions(tx, (unit_id,), as_of=as_of)
 
     def read_unit_trade_fills(self, unit: Unit) -> tuple[FillRecord, ...]:
-        """
-        在短只读事务内读取交易单元当前周期内的全部成交明细。
-        """
         with self._uow.read() as tx:
             fee_reader = getattr(self._ledger, "fill_fees_in_tx", None)
             fee_by_fill = fee_reader(tx) if callable(fee_reader) else {}
@@ -284,9 +260,6 @@ class LiveRoundEnv:
             return ()
 
     def read_unit_open_orders(self, unit: Unit) -> tuple[OpenOrderSnapshot, ...]:
-        """
-        在短只读事务内读取指定交易单元当前周期的全部活动委托快照。
-        """
         with self._uow.read() as tx:
             return self._execution.open_orders_in_tx(
                 tx,
@@ -295,48 +268,30 @@ class LiveRoundEnv:
             )
 
     def read_source_candidates(self, plugin_id: str, strategy_id: str, day: date, deadline: datetime) -> SourceResult:
-        """
-        从已固定的选股来源服务读取指定策略在交易日的候选股票集。
-        """
         return self.sources.candidates(plugin_id, strategy_id, day, deadline)
 
     def read_position_advice(self, day: date, deadline: datetime) -> AdviceResult:
-        """
-        从已固定的仓位建议服务读取指定交易日的正式外部建议仓位。
-        """
         if self.advice is None:
             raise Rejected(Problem("missing_input", "未选用仓位建议插件"))
         return self.advice.read(day, deadline)
 
     def read_watchlist_members(self, watchlist_id: str, *, now: datetime) -> tuple[WatchlistMember, ...]:
-        """
-        读取目标股票池当前有效成员列表。
-        """
         if self._watchlists is None:
             raise Rejected(Problem("unsupported", "当前工作台未装配股票池服务"))
         _, members = self._watchlists.read_members(watchlist_id, now=now)
         return members
 
     def read_positions_for_units(self, unit_ids: tuple[str, ...], *, as_of: date | None = None) -> tuple[Position, ...]:
-        """
-        在短只读事务内读取指定交易单元列表的全部持仓记录。
-        """
         with self._uow.read() as tx:
             return self._ledger.positions(tx, unit_ids)
 
     def read_units(self, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]:
-        """
-        在短只读事务内读取指定交易单元列表的单元定义。
-        """
         with self._uow.read() as tx:
             return self._ledger.units(tx, unit_ids)
 
     def list_open_orders(
         self, unit_ids: tuple[str, ...], *, workflow_id: str | None, side: Side | None
     ) -> tuple[OpenOrderSnapshot, ...]:
-        """
-        在短只读事务内读取符合单元、工作流与买卖方向过滤条件的在途委托。
-        """
         with self._uow.read() as tx:
             units = self._ledger.units(tx, unit_ids)
             active_cycles = {u.unit_id: u.cycle_id for u in units}
@@ -360,9 +315,6 @@ class LiveRoundEnv:
         now: datetime,
         deadline: datetime,
     ) -> tuple[WatchlistDiff, str]:
-        """
-        执行正式股票池写入并返回结构化变更差异与输入依据来源标识。
-        """
         if self._watchlists is None:
             raise Rejected(Problem("unsupported", "当前工作台未装配股票池服务", node_id=node_id))
         origin = WatchlistWriteOrigin(
@@ -386,9 +338,6 @@ class LiveRoundEnv:
         return diff, f"watchlist:{watchlist_id}"
 
     def prepare_cancel_permissions(self, node_id: str, now: datetime) -> SubmissionPermissions | None:
-        """
-        在撤单前重验轮次活动状态与提交规划许可。
-        """
         with self._uow.read() as tx:
             if not self._store.is_run_active(tx, self.run.run_id):
                 raise RoundInterrupted
@@ -407,9 +356,6 @@ class LiveRoundEnv:
         now: datetime,
         wait_seconds: float,
     ) -> tuple[CancelActionOutcome, str | None]:
-        """
-        按环境授权与原单撤单状态执行或预览单笔在途委托撤单。
-        """
         if perms is not None and not perms.allows(order.environment):
             return "preview", "目标环境交易许可关闭，仅供预览"
         if order.cancel_state in ("requested", "unknown", "confirmed"):
@@ -439,9 +385,6 @@ class LiveRoundEnv:
         trading_date: date,
         now: datetime,
     ) -> PositionLimitActionRecord:
-        """
-        按触发入口对应目标单元环境的交易许可落盘或预览总仓位上限调整，无需人工确认。
-        """
         with self._uow.write() as tx:
             if self.stop.is_set() or not self._store.is_run_active(tx, self.run.run_id):
                 raise RoundInterrupted
@@ -493,9 +436,6 @@ class LiveRoundEnv:
             )
 
     def classify_rejected(self, step: Step, exc: Rejected) -> ResultStatus:
-        """
-        将节点执行期间捕获的业务拒绝映射为实盘节点终态。
-        """
         code = exc.problem.code
         if code == "expired":
             return "expired"
@@ -506,9 +446,6 @@ class LiveRoundEnv:
         return "not_computable"
 
     def on_step_running(self, step: Step, state: NodeResult) -> None:
-        """
-        持久化节点进入 running 状态。
-        """
         self._publish(state, ())
 
     def on_step_waiting(
@@ -519,16 +456,10 @@ class LiveRoundEnv:
         wait_until: datetime,
         wait_reason: str,
     ) -> tuple[NodeResult, bool]:
-        """
-        持久化来源节点继续等待状态，并通知引擎保留在待重试队列中。
-        """
         self._publish(state, ())
         return state, True
 
     def on_step_idle_wait(self, next_wakeup: datetime) -> None:
-        """
-        在存在待重试来源节点且暂无就绪步骤时短暂休眠，支持被中断或时钟滴答提前唤醒。
-        """
         wait_seconds = max(0.001, min(0.1, (next_wakeup - self.clock.now()).total_seconds()))
         if not self.stop.is_set():
             self.wake.wait(wait_seconds)
@@ -544,9 +475,6 @@ class LiveRoundEnv:
         fingerprints: Mapping[str, str],
         interrupt_route: RouteNode | None,
     ) -> tuple[NodeResult, dict[str, PortDelivery] | None]:
-        """
-        将节点终态、出口成员明细及可选有状态条件历史原子落盘。
-        """
         if gating is not None and isinstance(step.node.config, RouteNode):
             return self._publish_gated_route(step, state, gating, fingerprints)
         member_batches = self._build_member_batches(step, deliveries)
@@ -559,9 +487,6 @@ class LiveRoundEnv:
         return state, deliveries
 
     def on_trade_batch(self, intents: tuple[Intent, ...], *, plan_seconds: int) -> Problem | None:
-        """
-        重验轮次活动状态、补齐单元交易环境后向执行服务提交本轮唯一交易批次。
-        """
         unit_ids = tuple(dict.fromkeys(intent.position.unit_id for intent in intents))
         with self._uow.read() as tx:
             active = self._store.is_run_active(tx, self.run.run_id)
@@ -585,9 +510,6 @@ class LiveRoundEnv:
         return None
 
     def on_submission_problem(self, node_id: str, state: NodeResult, problem: Problem) -> NodeResult:
-        """
-        将批次交接被拒原因持久化到受影响的交易节点结果。
-        """
         updated = replace(
             state,
             submission_problem=replace(problem, workflow_id=self.run.workflow_id, node_id=node_id),
@@ -596,9 +518,6 @@ class LiveRoundEnv:
         return updated
 
     def on_trade_expired_before_plan(self, node_id: str, state: NodeResult) -> NodeResult:
-        """
-        将收拢前已过期的交易节点终态持久化。
-        """
         self._publish(state, ())
         return state
 
@@ -607,9 +526,6 @@ class LiveRoundEnv:
         status: Literal["interrupted", "timed_out", "failed", "succeeded", "partial"],
         failure: Problem | None = None,
     ) -> None:
-        """
-        在短写事务内收敛本轮终态并记录结束日志。
-        """
         with self._uow.write() as tx:
             current = self._store.get_run(tx, self.run.run_id)
             if current is not None and current.status == "running":

@@ -1,8 +1,3 @@
-/**
- * 工作流快速切换的本地偏好状态：
- * - 置顶常用工作流（pinnedIds）与最近访问顺序（recentIds），持久化至 localStorage；
- * - 提供纯函数排序与左下浮空条槽位切分，供浮空快切条、顶栏切换器与全局 Ctrl+K 面板共用。
- */
 import { useSyncExternalStore } from "react";
 
 import type { Workflow } from "@/shared/api/resources";
@@ -42,7 +37,6 @@ function writeIdList(key: string, ids: string[]) {
   try {
     localStorage.setItem(key, JSON.stringify(ids));
   } catch {
-    // 忽略存储受限环境
   }
 }
 
@@ -67,7 +61,6 @@ function getSnapshot(): WorkflowPrefsSnapshot {
   return snapshot;
 }
 
-/** 仅用于测试重置内存与存储状态。 */
 export function resetWorkflowPrefsForTest() {
   writeIdList(PINNED_KEY, []);
   writeIdList(RECENT_KEY, []);
@@ -101,10 +94,6 @@ export function useWorkflowPrefs() {
   };
 }
 
-/**
- * 工作流统一排序：置顶项（按置顶顺序）> 最近访问项（按访问时间倒序）> 调度中优先 > 原顺序；
- * 已归档工作流始终排在活跃项之后。
- */
 export function rankWorkflows(
   list: Workflow[],
   pinnedIds: readonly string[],
@@ -138,11 +127,6 @@ export function rankWorkflows(
   });
 }
 
-/**
- * 为左下浮空快切条分配可见槽位与溢出项：
- * - 优先展示置顶与最近访问的活跃工作流；
- * - 若当前选中项不在前 maxSlots 位内，则替换末尾槽位，确保激活项始终可见。
- */
 export function selectDockWorkflows(
   list: Workflow[],
   currentId: string | undefined,

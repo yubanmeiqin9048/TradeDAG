@@ -1,7 +1,3 @@
-"""
-账户服务：统一管理账户快照、核对结果、滚动推算基准、推算资源查询、采集阻断及跨模块资产归属编排。
-"""
-
 from __future__ import annotations
 
 from collections import Counter

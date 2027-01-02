@@ -1,9 +1,3 @@
-/**
- * 条件分流（RouteNode）多路规则的纯逻辑辅助：
- * 条件摘要格式化、默认自动命名与同节点唯一性校验、安全复制/重排/删除规则、
- * 以及特殊出口（兜底「其他」等）在画布上的显隐判定。
- * 画布卡片、属性面板与图编辑器共用此模块，避免逻辑漂移。
- */
 import type { Definition } from "@/shared/api/resources";
 import { fieldLabel, getTradeRules } from "@/shared/lib/field-catalog";
 import {
@@ -44,12 +38,10 @@ export function routeSummary(config: RouteConfig): string {
   return `${mode.label} · ${config.rules.length} 路`;
 }
 
-/** 同一条件分流节点内禁止普通规则使用的固定特殊出口名称（由后端 field-catalog 统一下发）。 */
 export function getRouteReservedRuleNames(): ReadonlySet<string> {
   return new Set(getTradeRules().route_reserved_rule_names);
 }
 
-/** 公式引用的一行摘要，如「N 周期涨幅(10)」；多输出时附 `.输出名`，指定参考证券时附 `@SH.000300`。 */
 export function formulaText(use: FormulaUse, formulas: readonly Definition[]): string {
   const def = formulas.find((f) => f.formula_id === use.formula_id);
   if (!def) return use.formula_id || "未选公式";
@@ -92,7 +84,6 @@ export function confirmationSummary(rule: RouteRule): string {
   return parts.join(" · ");
 }
 
-/** 单个统一值来源的可读摘要（常量、字段引用、内联表达式或公式输出）。 */
 export function operandText(op: ValueSpec, formulas: readonly Definition[] = []): string {
   if (op.kind === "constant") {
     return formatValueWithUnit(op.value, op.unit);
@@ -117,7 +108,6 @@ export function operandText(op: ValueSpec, formulas: readonly Definition[] = [])
   return formulaText(op.use, formulas);
 }
 
-/** 比较运算符与右操作数（或闭区间）摘要；信号输出优先以 `= 是` / `= 否` 表达。 */
 export function comparisonText(
   comparison: Comparison,
   formulas: readonly Definition[] = [],
@@ -133,7 +123,6 @@ export function comparisonText(
   return `${COMPARISON_OP_SIGN[comparison.operator]} ${operandText(comparison.threshold, formulas)}`;
 }
 
-/** 单条条件或嵌套条件组的一行可读摘要。 */
 export function conditionSummary(cond: RouteCondition, formulas: readonly Definition[]): string {
   if (cond.kind === "group") {
     if (!cond.items.length) return "空条件组";
@@ -145,7 +134,6 @@ export function conditionSummary(cond: RouteCondition, formulas: readonly Defini
   return `${operandText(cond.left, formulas)} ${comparisonText(cond.comparison, formulas, isSignalOperand(cond.left, formulas))}`;
 }
 
-/** 整条规则的实时条件摘要。 */
 export function ruleSummary(
   rule: Pick<RouteRule, "condition">,
   formulas: readonly Definition[],
@@ -172,12 +160,10 @@ function isGroupConfigured(group: ConditionGroup): boolean {
   });
 }
 
-/** 判断规则是否已配置实质条件（已选公式或排序名次/得分）。 */
 export function isRuleConditionConfigured(rule: Pick<RouteRule, "condition">): boolean {
   return isGroupConfigured(rule.condition);
 }
 
-/** 在给定已占用名称集合下生成同节点内唯一且不与固定出口重名的规则名称。 */
 export function uniqueRuleName(base: string, existingNames: ReadonlySet<string>): string {
   const reserved = getRouteReservedRuleNames();
   const trimmed = base.trim();
@@ -193,7 +179,6 @@ export function uniqueRuleName(base: string, existingNames: ReadonlySet<string>)
   }
 }
 
-/** 校验同节点内的规则名称合法性；合法返回 null，非法返回中文错误说明。 */
 export function validateRuleName(
   name: string,
   rules: readonly RouteRule[],
@@ -209,10 +194,6 @@ export function validateRuleName(
   return null;
 }
 
-/**
- * 若指定下标的规则未开启 custom_name，则根据其最新条件摘要自动刷新名称并保证同节点唯一。
- * 已自定义名称的规则（custom_name=true）保持原名不变。
- */
 export function syncRuleAutoName(
   rules: readonly RouteRule[],
   index: number,
@@ -227,7 +208,6 @@ export function syncRuleAutoName(
   return rules.map((r, i) => (i === index ? { ...r, name: nextName } : r));
 }
 
-/** 分配同节点内唯一且不与保留端口冲突的新规则端口身份。 */
 export function allocateRulePortId(rules: readonly RouteRule[]): string {
   const used = new Set(rules.map((r) => r.port_id));
   const reserved = getRouteReservedPortIds();
@@ -239,7 +219,6 @@ export function allocateRulePortId(rules: readonly RouteRule[]): string {
   }
 }
 
-/** 追加一条默认普通规则，分配新端口身份与唯一默认名称。 */
 export function addRouteRule(
   config: RouteConfig,
   _formulas: readonly Definition[] = [],
@@ -264,7 +243,6 @@ export function addRouteRule(
   };
 }
 
-/** 深拷贝单条规则的全部条件与参数并紧随原项插入，分配全新端口身份与唯一名称（不复制连线）。 */
 export function duplicateRouteRule(
   config: RouteConfig,
   index: number,
@@ -293,7 +271,6 @@ export function duplicateRouteRule(
   };
 }
 
-/** 调整规则优先级顺序，保持每条规则原有的稳定 port_id 不变。 */
 export function reorderRouteRules(
   config: RouteConfig,
   fromIndex: number,
@@ -314,7 +291,6 @@ export function reorderRouteRules(
   return { ...config, rules: nextRules };
 }
 
-/** 自定义重命名规则；校验唯一性并将 custom_name 置为 true。 */
 export function renameRouteRule(
   config: RouteConfig,
   portId: string,
@@ -339,7 +315,6 @@ export interface ConnectedRuleImpact {
   downstreamNodeIds: string[];
 }
 
-/** 统计指定分流出口当前连接的全部连线及受影响的下游节点。 */
 export function connectedRuleImpact(
   graph: Pick<Graph, "edges">,
   nodeId: string,
@@ -352,11 +327,6 @@ export function connectedRuleImpact(
   return { edges, downstreamNodeIds };
 }
 
-/**
- * 安全删除分流规则：
- * 禁止删除兜底出口「其他」及最后一条普通规则；
- * 仅删除该规则及其出边，完整保留所有下游节点。
- */
 export function removeRouteRule(
   graph: Graph,
   nodeId: string,
@@ -384,7 +354,6 @@ export function removeRouteRule(
   };
 }
 
-/** 判断条件分流的「其他」出口当前在画布上是否处于隐藏状态（已连接时强制可见）。 */
 export function isRouteOtherHidden(
   config: RouteConfig,
   nodeId: string,
@@ -396,7 +365,6 @@ export function isRouteOtherHidden(
   );
 }
 
-/** 判断条件分流的「不可计算」出口当前在画布上是否处于隐藏状态（已连接时强制可见）。 */
 export function isRouteIncomputableHidden(
   config: RouteConfig,
   nodeId: string,
@@ -408,7 +376,6 @@ export function isRouteIncomputableHidden(
   );
 }
 
-/** 返回节点在画布上应显示的输出端口列表（过滤已隐藏且未连接的特殊出口）。 */
 export function visibleOutputPorts(
   config: NodeConfig,
   nodeId = "",
@@ -425,7 +392,6 @@ export function visibleOutputPorts(
   );
 }
 
-/** 单个条件分流规则的非阻断静态诊断项。 */
 export interface RouteRuleDiagnostic {
   kind: RouteDiagnosticKind;
   port_id: string;

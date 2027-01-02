@@ -52,7 +52,6 @@ describe("upgraded Sugiyama autoLayoutGraph", () => {
         node("trg", defaultConfig("trigger"), 0, 0),
         node("src", { kind: "source", plugin_id: "p", strategy_id: "s1" }, 100, 0),
         node("rt", routeConfig, 200, 0),
-        // 故意倒序摆放初始 Y，验证端口感知排序自动解交叉
         node("t-other", defaultConfig("trade", "buy"), 500, 0),
         node("t-3", defaultConfig("trade", "buy"), 500, 120),
         node("t-2", defaultConfig("trade", "sell"), 500, 240),
@@ -75,12 +74,10 @@ describe("upgraded Sugiyama autoLayoutGraph", () => {
     expect(byId.get("t-2")!.y).toBeLessThan(byId.get("t-3")!.y);
     expect(byId.get("t-3")!.y).toBeLessThan(byId.get("t-other")!.y);
 
-    // 连续像素排版：右侧矮卡片紧密排列，不再被左侧 290px+ 的分流卡撑出大空洞
     expect(byId.get("t-2")!.y - byId.get("t-1")!.y).toBeLessThanOrEqual(136);
     expect(byId.get("t-3")!.y - byId.get("t-2")!.y).toBeLessThanOrEqual(136);
     expect(byId.get("t-other")!.y - byId.get("t-3")!.y).toBeLessThanOrEqual(136);
 
-    // 分流节点本身居中在 4 个下游分支的纵向区间内
     const rtY = byId.get("rt")!.y;
     expect(rtY).toBeGreaterThan(byId.get("t-1")!.y);
     expect(rtY).toBeLessThan(byId.get("t-other")!.y);
@@ -95,7 +92,6 @@ describe("upgraded Sugiyama autoLayoutGraph", () => {
   it("多输入集合差集节点自动按 minuend 在上、subtrahend 在下解交叉并居中对齐", () => {
     const g: Graph = {
       nodes: [
-        // 故意让 subtrahend 源在上方、minuend 源在下方
         node("src-sub", { kind: "source", plugin_id: "p", strategy_id: "s2" }, 0, 0),
         node("src-min", { kind: "source", plugin_id: "p", strategy_id: "s1" }, 0, 300),
         node("diff", { kind: "set", operation: "difference" }, 300, 100),
@@ -127,7 +123,6 @@ describe("upgraded Sugiyama autoLayoutGraph", () => {
         node("srt", defaultConfig("sort"), 400, 0),
         node("join", { kind: "set", operation: "union" }, 500, 0),
         node("buy", defaultConfig("trade", "buy"), 600, 0),
-        // 无触发器锚定的短前置支路，直接汇入深层的 join
         node("wl", { kind: "watchlist", watchlist_id: "wl-1" }, 100, 260),
         node("wl-cmp", defaultConfig("compute"), 200, 260),
       ],
@@ -146,10 +141,8 @@ describe("upgraded Sugiyama autoLayoutGraph", () => {
     const laid = autoLayoutGraph(g);
     const byId = new Map(laid.nodes.map((n) => [n.node_id, n]));
 
-    // wl -> wl-cmp 应被右拉到紧挨 join 左侧的两列（与 rt、srt 同列）
     expect(byId.get("wl-cmp")!.x).toBe(byId.get("srt")!.x);
     expect(byId.get("wl")!.x).toBe(byId.get("rt")!.x);
-    // 触发器链依然锚定在最左侧
     expect(byId.get("trg")!.x).toBeLessThan(byId.get("src")!.x);
     expect(byId.get("src")!.x).toBeLessThan(byId.get("wl")!.x);
     expect(hasNodeCollisions(laid.nodes, undefined, { edges: laid.edges, editable: true })).toBe(false);
@@ -246,7 +239,6 @@ describe("upgraded Sugiyama autoLayoutGraph", () => {
     const laid = autoLayoutGraph(g);
     const byId = new Map(laid.nodes.map((n) => [n.node_id, n]));
 
-    // 事件触发直连的 compute 应紧贴触发列右侧（与上方 positions 同在第 1 列），不留空列
     expect(byId.get("cmp")!.x).toBe(byId.get("pos")!.x);
     expect(byId.get("r-ev")!.x).toBe(byId.get("r-top")!.x);
     expect(hasNodeCollisions(laid.nodes, undefined, { edges: laid.edges, editable: true })).toBe(false);

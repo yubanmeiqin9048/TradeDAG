@@ -1,7 +1,3 @@
-"""
-仓位建议能力只读查询路由：返回当前插件选用状态与当日外部建议仓位快照。
-"""
-
 from __future__ import annotations
 
 from datetime import timedelta

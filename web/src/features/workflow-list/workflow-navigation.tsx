@@ -55,7 +55,6 @@ export function Studio({ children }: { children: ReactNode }) {
   );
 }
 
-/** 工作流首屏加载骨架：模拟全宽上下文条与中央画布。 */
 export function StudioBodySkeleton() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -74,8 +73,6 @@ export function StudioBodySkeleton() {
   );
 }
 
-/** 模态弹窗表单：用于新建、改名和复制工作流，避免内联表单顶跳工作室布局。 */
-
 export function resolveDeepLinkedRun(
   runId: string | undefined,
   listedRun: Run | undefined,
@@ -87,8 +84,6 @@ export function resolveDeepLinkedRun(
   return fetchedRun?.run_id === runId && fetchedRun.workflow_id === workflowId ? fetchedRun : undefined;
 }
 
-/** 工作室左上角轻量快切器：无需退出全屏即可在工作流间跳转。 */
-
 export function ContextStrip({ children }: { children: ReactNode }) {
   return (
     <div className="@container flex min-h-9 flex-none flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-soft bg-inset px-3 py-1.5 sm:px-4">
@@ -97,7 +92,6 @@ export function ContextStrip({ children }: { children: ReactNode }) {
   );
 }
 
-/** 轮次/画布主区骨架占位。 */
 export function RunSkeleton() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -119,5 +113,3 @@ export function RunSkeleton() {
     </div>
   );
 }
-
-/** 编排视图加载器：取得当前修订与节点类型后直接渲染统一编排画布。 */

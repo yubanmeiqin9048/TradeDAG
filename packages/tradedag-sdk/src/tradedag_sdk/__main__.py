@@ -1,7 +1,3 @@
-"""
-插件作者离线检查命令行入口：`python -m tradedag_sdk check <dir> [--config x.json]`。
-"""
-
 import argparse
 import sys
 from collections.abc import Sequence
@@ -61,9 +57,6 @@ def _build_parser() -> _Parser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """
-    离线检查插件包清单、入口点导出、框架与能力主版本及可选配置，不调用 `start()`。
-    """
     parser = _build_parser()
     args = parser.parse_args(argv)
     ok, message = check_plugin(

@@ -131,14 +131,9 @@ class BacktestRoundEnv:
         self.trade_intents: list[Intent] = []
 
     def check_interrupt(self) -> None:
-        """
-        单次虚拟时钟推进同步完成，不触发线程中断。
-        """
+        pass
 
     def require_open_trading_day(self, day: date) -> None:
-        """
-        通过历史点位行情校验目标交易日是否开市。
-        """
         trading = self.market.trading_day(day)
         if trading != "open":
             raise Rejected(
@@ -149,17 +144,11 @@ class BacktestRoundEnv:
             )
 
     def event_payload(self) -> tuple[str | None, WatchlistEventFacts | None, OrderEventFacts | None]:
-        """
-        返回本次回测事件入口的触发事件标识与股票池/委托事件载荷。
-        """
         return self._event_id, self._watchlist_event, self._order_event
 
     def read_position_context(
         self, pos_key: PositionKey, day: date, last: Decimal | None, *, need_held_days: bool
     ) -> PositionContext:
-        """
-        从纯内存 LedgerState 读取指定持仓上下文，无数据库访问。
-        """
         return self.ledger_state.context(
             pos_key,
             day,
@@ -169,44 +158,26 @@ class BacktestRoundEnv:
         )
 
     def read_unit_positions(self, unit_id: str, *, as_of: date | None = None) -> tuple[Position, ...]:
-        """
-        从纯内存 LedgerState 读取指定交易单元的持仓。
-        """
         return self.ledger_state.positions((unit_id,), as_of=as_of or self.trading_day_date)
 
     def read_unit(self, unit_id: str) -> Unit | None:
-        """
-        从纯内存 LedgerState 读取单个交易单元定义。
-        """
         found = self.ledger_state.units((unit_id,))
         return found[0] if found else None
 
     def read_unit_day_start(self, unit_id: str, *, as_of: date) -> dict[PositionKey, int]:
-        """
-        从纯内存 LedgerState 读取指定交易单元的日初持仓股数。
-        """
         return self.ledger_state.day_start_positions((unit_id,), as_of=as_of)
 
     def read_unit_trade_fills(self, unit: Unit) -> tuple[FillRecord, ...]:
-        """
-        通过回测成交回调读取指定单元的历史成交明细。
-        """
         if self._fills_provider is None:
             return ()
         return self._fills_provider(unit)
 
     def read_unit_open_orders(self, unit: Unit) -> tuple[OpenOrderSnapshot, ...]:
-        """
-        通过回测在途委托回调读取指定单元的在途委托快照。
-        """
         if self._open_orders_provider is None:
             return ()
         return self._open_orders_provider((unit.unit_id,), None, None)
 
     def read_source_candidates(self, plugin_id: str, strategy_id: str, day: date, deadline: datetime) -> SourceResult:
-        """
-        从历史点位来源读取当前虚拟时刻可见的选股结果。
-        """
         ephemeral_fn = getattr(self.sources, "candidates_ephemeral", None)
         if callable(ephemeral_fn):
             result: SourceResult = ephemeral_fn(plugin_id, strategy_id, day, deadline, self.source_publications)
@@ -214,9 +185,6 @@ class BacktestRoundEnv:
         return self.sources.candidates(plugin_id, strategy_id, day, deadline)
 
     def read_position_advice(self, day: date, deadline: datetime) -> AdviceResult:
-        """
-        从历史时点仓位建议通道读取当前虚拟时刻可见的外部建议仓位。
-        """
         if self._advice_reader is not None:
             return self._advice_reader(day, deadline)
         if self._advice is None:
@@ -231,30 +199,18 @@ class BacktestRoundEnv:
         return replace(result, received_at=virtual_received)
 
     def read_watchlist_members(self, watchlist_id: str, *, now: datetime) -> tuple[WatchlistMember, ...]:
-        """
-        从纯内存 WatchlistState 读取股票池在虚拟时刻的有效成员。
-        """
         _, members = self.watchlist_state.read_members(watchlist_id, now=now)
         return members
 
     def read_positions_for_units(self, unit_ids: tuple[str, ...], *, as_of: date | None = None) -> tuple[Position, ...]:
-        """
-        从纯内存 LedgerState 读取指定单元列表在目标交易日的持仓。
-        """
         return self.ledger_state.positions(unit_ids, as_of=as_of or self.trading_day_date)
 
     def read_units(self, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]:
-        """
-        从纯内存 LedgerState 读取指定单元列表的定义。
-        """
         return self.ledger_state.units(unit_ids)
 
     def list_open_orders(
         self, unit_ids: tuple[str, ...], *, workflow_id: str | None, side: Side | None
     ) -> tuple[OpenOrderSnapshot, ...]:
-        """
-        通过回测在途委托回调列出符合条件的在途委托。
-        """
         if self._open_orders_provider is None:
             return ()
         return self._open_orders_provider(unit_ids, workflow_id, side)
@@ -271,9 +227,6 @@ class BacktestRoundEnv:
         now: datetime,
         deadline: datetime,
     ) -> tuple[WatchlistDiff, str]:
-        """
-        在纯内存 WatchlistState 上执行股票池写入并通知可选差异回调。
-        """
         diff = self.watchlist_state.write_with_market(
             watchlist_id,
             operation,
@@ -290,9 +243,6 @@ class BacktestRoundEnv:
         return diff, f"bt_watchlist_write:{watchlist_id}"
 
     def prepare_cancel_permissions(self, node_id: str, now: datetime) -> SubmissionPermissions | None:
-        """
-        回测模式不校验实盘权限开关，直接允许模拟撤单。
-        """
         return None
 
     def cancel_order(
@@ -305,9 +255,6 @@ class BacktestRoundEnv:
         now: datetime,
         wait_seconds: float,
     ) -> tuple[CancelActionOutcome, str | None]:
-        """
-        委派给回测撤单回调处理单笔委托撤销；未提供回调时默认按已确认返回。
-        """
         if self._on_cancel_order is not None:
             return self._on_cancel_order(node_id, scope, order, now, wait_seconds)
         return "confirmed", None
@@ -323,9 +270,6 @@ class BacktestRoundEnv:
         trading_date: date,
         now: datetime,
     ) -> PositionLimitActionRecord:
-        """
-        在回测沙箱纯内存 LedgerState 上直接生效总仓位上限调整并返回执行记录。
-        """
         del now
         unit = self.read_unit(unit_id)
         if unit is None:
@@ -350,9 +294,6 @@ class BacktestRoundEnv:
         )
 
     def classify_rejected(self, step: Step, exc: Rejected) -> ResultStatus:
-        """
-        将回测执行中捕获的业务拒绝映射为节点状态。
-        """
         code = exc.problem.code
         if code == "timeout":
             return "timed_out"
@@ -365,9 +306,7 @@ class BacktestRoundEnv:
         return "failed"
 
     def on_step_running(self, step: Step, state: NodeResult) -> None:
-        """
-        纯内存回测不落盘中间 running 状态。
-        """
+        pass
 
     def on_step_waiting(
         self,
@@ -377,9 +316,6 @@ class BacktestRoundEnv:
         wait_until: datetime,
         wait_reason: str,
     ) -> tuple[NodeResult, bool]:
-        """
-        来源或仓位建议未就绪时若具备合法的后续检查时刻且未越过截止与当日收盘则挂起等待，否则立即结算为 waiting。
-        """
         del wait_reason
         if outcome.problem is None and outcome.next_check_at is not None:
             now = self.clock.now()
@@ -396,9 +332,7 @@ class BacktestRoundEnv:
         return settled, False
 
     def on_step_idle_wait(self, next_wakeup: datetime) -> None:
-        """
-        纯内存回测永不休眠等待。
-        """
+        pass
 
     def on_step_settled(
         self,
@@ -410,9 +344,6 @@ class BacktestRoundEnv:
         fingerprints: Mapping[str, str],
         interrupt_route: RouteNode | None,
     ) -> tuple[NodeResult, dict[str, PortDelivery] | None]:
-        """
-        在纯内存 condition_history 上应用有状态分流门控或在异常时中断连续计数。
-        """
         if gating is not None and isinstance(step.node.config, RouteNode):
             observed_at = self.clock.now()
             trading_day = observed_at.astimezone(BEIJING).date()
@@ -480,9 +411,6 @@ class BacktestRoundEnv:
         return state, deliveries
 
     def on_trade_batch(self, intents: tuple[Intent, ...], *, plan_seconds: int) -> Problem | None:
-        """
-        补齐单元交易环境、记录本轮意图并触发可选的同刻交易批次规划回调。
-        """
         units = {u.unit_id: u for u in self.ledger_state.units(tuple({i.position.unit_id for i in intents}))}
         typed_intents = tuple(
             replace(i, environment=units[i.position.unit_id].environment) if i.position.unit_id in units else i
@@ -494,18 +422,12 @@ class BacktestRoundEnv:
         return None
 
     def on_submission_problem(self, node_id: str, state: NodeResult, problem: Problem) -> NodeResult:
-        """
-        记录回测批次交接问题。
-        """
         return replace(
             state,
             submission_problem=replace(problem, workflow_id=self.workflow_id, node_id=node_id),
         )
 
     def on_trade_expired_before_plan(self, node_id: str, state: NodeResult) -> NodeResult:
-        """
-        返回收拢前过期的交易节点状态。
-        """
         return state
 
     def on_round_finished(
@@ -513,9 +435,7 @@ class BacktestRoundEnv:
         status: Literal["interrupted", "timed_out", "failed", "succeeded", "partial"],
         failure: Problem | None = None,
     ) -> None:
-        """
-        纯内存回测结束不落盘。
-        """
+        pass
 
     def _get_route_history(
         self,

@@ -1,7 +1,3 @@
-"""
-打包构建钩子：在缺少前端静态产物且本机存在 npm 时自动构建 web/static，不影响可编辑安装。
-"""
-
 from __future__ import annotations
 
 import shutil

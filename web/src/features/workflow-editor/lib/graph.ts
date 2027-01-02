@@ -1,7 +1,3 @@
-/**
- * 工作流图草稿、端口描述、连线结构检查、子图操作与自动排版。
- * 完整语义校验、规则诊断与可用字段目录统一由后端 /inspect 与 /fields 裁决。
- */
 import type { Definition } from "@/shared/api/resources";
 import type { components } from "@/shared/api/schema";
 import { getNodeTemplates, getNodeTypes, getSecurityRules, getTradeRules } from "@/shared/lib/field-catalog";
@@ -59,7 +55,6 @@ export type PositionLimitNodeConfig = Extract<NodeConfig, { kind: "position_limi
 export const ROUTE_OTHER_PORT_ID = "other";
 export const ROUTE_INCOMPUTABLE_PORT_ID = "incomputable";
 
-/** 同一条件分流节点保留的固定端口 ID 集合（由后端 field-catalog 统一下发）。 */
 export function getRouteReservedPortIds(): ReadonlySet<string> {
   return new Set(getTradeRules().route_reserved_port_ids);
 }
@@ -68,12 +63,10 @@ export function newId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
 }
 
-/** 创建空画布。 */
 export function blankGraph(): Graph {
   return { nodes: [], edges: [], annotations: [] };
 }
 
-/** 创建分组框或便签注释。 */
 export function createAnnotation(
   kind: AnnotationKind,
   pos: { x: number; y: number },
@@ -92,7 +85,6 @@ export function createAnnotation(
   };
 }
 
-/** 更新画布注释属性。 */
 export function updateAnnotation(
   g: Graph,
   annotationId: string,
@@ -106,7 +98,6 @@ export function updateAnnotation(
   };
 }
 
-/** 删除画布注释。 */
 export function removeAnnotation(g: Graph, annotationId: string): Graph {
   const list = g.annotations ?? [];
   if (!list.some((a) => a.annotation_id === annotationId)) return g;
@@ -124,7 +115,6 @@ export function defaultRecursiveWindow(): number {
   return getNodeTemplates().default_recursive_window;
 }
 
-/** 按公式或表达式的输入需求规范化 K 线口径：无历史依赖返回 null，固定窗口清空 window，递推/回看保证有效正整数 window。 */
 export function normalizeInputsForRequirement(
   current: KlineInput | null | undefined,
   req: S["FormulaInputRequirement"],
@@ -269,7 +259,6 @@ export function signalComparison(expected = true): Comparison {
   return { operator: "eq", threshold: constantOperand(expected ? 1 : 0), upper: null };
 }
 
-/** 若比较规则符合信号输出的是/否判断（= 1 或 = 0），返回对应布尔值，否则返回 null。 */
 export function signalComparisonValue(comparison: Comparison): boolean | null {
   if (comparison.operator !== "eq" || comparison.upper != null || comparison.threshold.kind !== "constant") {
     return null;
@@ -286,7 +275,6 @@ export function isSignalOutput(
   return def?.outputs.some((o) => o.name === output && o.kind === "signal") ?? false;
 }
 
-/** 按选定输出合并后端下发的公式输入需求；未指定输出或无独立输出需求时使用公式整体需求。 */
 export function resolveDefinitionInputRequirement(
   def: Pick<Definition, "outputs" | "input_requirement"> | undefined,
   selectedOutputs?: readonly string[],
@@ -519,9 +507,6 @@ export function isStart(kind: NodeKind): boolean {
 
 const STOCKS_DATA_TYPES: Array<"stocks"> = ["stocks"];
 
-/**
- * 识别普通 A 股代码对应的沪深市场；非受支持普通股代码返回 undefined（前缀由后端 field-catalog 下发）。
- */
 export function stockMarketForCode(code: string): "SH" | "SZ" | undefined {
   if (!/^\d{6}$/.test(code)) return undefined;
   const rules = getSecurityRules();
@@ -530,9 +515,6 @@ export function stockMarketForCode(code: string): "SH" | "SZ" | undefined {
   return undefined;
 }
 
-/**
- * 识别沪深二级市场竞价场内 ETF 代码对应的市场（沪市强制校验末位字符，前缀与末位约束由后端 field-catalog 下发）。
- */
 export function etfMarketForCode(code: string): "SH" | "SZ" | undefined {
   if (!/^\d{6}$/.test(code)) return undefined;
   const rules = getSecurityRules();
@@ -546,14 +528,10 @@ export function etfMarketForCode(code: string): "SH" | "SZ" | undefined {
   return undefined;
 }
 
-/**
- * 识别标的范围内的沪深普通 A 股或场内 ETF 代码对应的交易所；范围外代码返回 undefined。
- */
 export function marketForCode(code: string): "SH" | "SZ" | undefined {
   return stockMarketForCode(code) ?? etfMarketForCode(code);
 }
 
-/** 判断证券（市场 + 6 位代码）是否属于标的范围内的沪深场内 ETF。 */
 export function isEtfSecurity(
   security: { market: string; code: string } | null | undefined,
 ): boolean {
@@ -561,7 +539,6 @@ export function isEtfSecurity(
   return etfMarketForCode(security.code) === security.market;
 }
 
-/** 识别行情参考证券（沪深普通 A 股、场内 ETF 或参考指数，前缀由后端 field-catalog 下发）。 */
 export function isMarketReferenceCode(market: "SH" | "SZ", code: string): boolean {
   if (!/^\d{6}$/.test(code)) return false;
   if (marketForCode(code) === market) return true;
@@ -571,7 +548,6 @@ export function isMarketReferenceCode(market: "SH" | "SZ", code: string): boolea
   return false;
 }
 
-/** 按可交易证券前缀优先、参考指数次之推断 6 位参考证券代码对应的交易所；均不匹配时返回 undefined。 */
 export function inferReferenceMarket(code: string): "SH" | "SZ" | undefined {
   return (
     marketForCode(code) ??
@@ -589,10 +565,6 @@ export function isEventSchedule(
   return schedule.mode === "watchlist_event" || schedule.mode === "order_event";
 }
 
-/**
- * 返回指定节点配置声明的全部输入与输出端口。
- * 固定端口直接读取后端 field-catalog 下发的 node_types / node_templates，仅按 route.rules 展开动态规则出口。
- */
 export function nodePorts(config: NodeConfig): PortDescriptor[] {
   const templates = getNodeTemplates();
   if (config.kind === "trigger") {
@@ -639,7 +611,6 @@ export function defaultOutputPort(config: NodeConfig): PortDescriptor | undefine
   return outputPorts(config)[0];
 }
 
-/** 返回目标节点上与指定输出端口兼容且仍有容量的全部输入端口；多于一个时代表输入角色有歧义。 */
 export function compatibleInputPorts(
   g: Pick<Graph, "edges">,
   targetNode: Pick<DraftNode, "node_id" | "config">,
@@ -667,7 +638,6 @@ export function compatibleInputPorts(
   });
 }
 
-/** 为快捷追加或拖到节点主体时选取首个兼容且仍有容量的输入端口。 */
 export function defaultInputPort(
   g: Pick<Graph, "edges">,
   targetNode: Pick<DraftNode, "node_id" | "config">,
@@ -713,7 +683,6 @@ function createsDataCycle(
 
 export type ConnectCheck = { ok: true; kind: Edge["kind"] } | { ok: false; reason: string };
 
-/** 画布即时结构连线校验：检查端口存在性、方向、连线类型、数据类型、端口容量、重复端口对与循环；语义规则统一由后端 /inspect 裁决。 */
 export function canConnectPorts(
   g: Pick<Graph, "nodes" | "edges">,
   sourceNodeId: string,
@@ -786,7 +755,6 @@ export function canConnectPorts(
   return { ok: true, kind: sourcePort.edge_kind };
 }
 
-/** 换绑既有连线的起点或终点端口，返回通过结构校验后的更新图与连线。 */
 export function reconnectEdge(
   g: Graph,
   oldEdgeId: string,
@@ -816,7 +784,6 @@ export function reconnectEdge(
   };
 }
 
-/** 批量删除节点及其关联连线。 */
 export function removeNodes(g: Graph, ids: Iterable<string>): Graph {
   const drop = new Set(ids);
   if (drop.size === 0) return g;
@@ -829,12 +796,10 @@ export function removeNodes(g: Graph, ids: Iterable<string>): Graph {
   };
 }
 
-/** 删除节点及其关联连线。 */
 export function removeNode(g: Graph, id: string): Graph {
   return removeNodes(g, [id]);
 }
 
-/** 沿出边收集从指定节点出发的整条下游分支（包含起点自身）。 */
 export function downstreamNodes(g: Pick<Graph, "nodes" | "edges">, startId: string): string[] {
   const exists = new Set(g.nodes.map((n) => n.node_id));
   if (!exists.has(startId)) return [];
@@ -880,7 +845,6 @@ export interface RouteExitActivity {
 const snapCoord = (v: number) => Math.round(v / SNAP_GRID) * SNAP_GRID;
 const snapUpGrid = (v: number) => Math.ceil(v / SNAP_GRID) * SNAP_GRID;
 
-/** 判断条件分流的特殊出口（其他 / 不可计算）是否应在画布卡片上展开渲染。 */
 export function isRouteSpecialExitVisible(
   config: Extract<NodeConfig, { kind: "route" }>,
   nodeId: string,
@@ -898,12 +862,10 @@ export function isRouteSpecialExitVisible(
   return Boolean(config.show_incomputable) || Boolean(activity?.incomputableActive);
 }
 
-/** 节点在画布上的统一标准宽度（编排与轮次回放保持一致，零宽度跳变）。 */
 export function nodeWidth(n: Pick<DraftNode, "config">): number {
   return n.config.kind === "route" ? ROUTE_NODE_W : NODE_W;
 }
 
-/** 节点在 DOM 真实测量前的几何预估高度。 */
 export function nodeHeight(
   n: Pick<DraftNode, "config"> & { node_id?: string },
   edges: readonly Edge[] = [],
@@ -947,7 +909,6 @@ export function nodeHeight(
   return NODE_H;
 }
 
-/** 为新节点找一个不与现有节点重叠的落位坐标（按 8px 网格对齐）。 */
 export function placeNewNode(
   nodes: ReadonlyArray<Pick<DraftNode, "x" | "y">>,
   preferred: { x: number; y: number },
@@ -967,7 +928,6 @@ export function placeNewNode(
   return { x, y };
 }
 
-/** 为某上游节点的新下游分支计算落位：默认在其右侧留足连线与漏斗胶囊间距，若已有下游则向下顺延一行。 */
 export function placeBranchChild(
   g: Pick<Graph, "nodes" | "edges">,
   sourceId: string,
@@ -989,10 +949,6 @@ export function placeBranchChild(
   return placeNewNode(g.nodes, preferred, 0, 136);
 }
 
-/**
- * 克隆一组节点及其之间的全部内部连线，生成新 ID 并按偏移量错位落位。
- * 若指定 connectParentsOf，则同时把该起点节点来自未选中上游的入边复制到新副本上，便于一键克隆分支。
- */
 export function cloneSubgraph(
   g: Graph,
   nodeIds: Iterable<string>,
@@ -1061,7 +1017,6 @@ export function cloneSubgraph(
   };
 }
 
-/** 删除指定连线。 */
 export function removeEdge(g: Graph, edgeId: string): Graph {
   if (!g.edges.some((x) => x.edge_id === edgeId)) return g;
   return {
@@ -1070,7 +1025,6 @@ export function removeEdge(g: Graph, edgeId: string): Graph {
   };
 }
 
-/** 计算可插入指定连线中间的节点类型列表（要求同时可接入上游起点与下游终点）。 */
 export function insertableKindsForEdge(
   g: Graph,
   edge: Edge,
@@ -1135,7 +1089,6 @@ export function insertableKindsForEdge(
   return result;
 }
 
-/** 在既有连线上插入一个新节点，把原连线拆分为 上游→新节点 与 新节点→下游 两段。 */
 export function insertNodeOnEdge(
   g: Graph,
   edgeId: string,
@@ -1200,7 +1153,6 @@ export function insertNodeOnEdge(
   };
 }
 
-/** 选中入口的启动连线确定起点，后续只沿有效数据连线计算覆盖范围。 */
 export function reachableNodes(g: Pick<Graph, "edges" | "nodes">, entries: string[]): Set<string> {
   const byId = new Map(g.nodes.map((n) => [n.node_id, n]));
   const triggers = new Set(entries.filter((id) => byId.get(id)?.config.kind === "trigger"));
@@ -1228,7 +1180,6 @@ export function reachableNodes(g: Pick<Graph, "edges" | "nodes">, entries: strin
   return reachable;
 }
 
-/** 判断指定入口覆盖的路径是否包含交易执行节点；纯选股路径返回 false，以便隐藏计划期限。 */
 export function entryHasTradePath(g: Graph, entryId: string): boolean {
   const covered = reachableNodes(g, [entryId]);
   return g.nodes.some((n) => covered.has(n.node_id) && n.config.kind === "trade");
@@ -1253,7 +1204,6 @@ function resolveNodeBoxSize(
   };
 }
 
-/** 检测当前节点集合是否存在包围盒重叠或间距小于安全阈值的情况。 */
 export function hasNodeCollisions(
   nodes: ReadonlyArray<Pick<DraftNode, "node_id" | "x" | "y" | "config">>,
   measuredSizes?: ReadonlyMap<string, NodeDimensions>,
@@ -1288,11 +1238,6 @@ export function hasNodeCollisions(
   return false;
 }
 
-/**
- * 保序防碰撞消解：
- * 保持节点从左到右、同列从上到下的原始空间与拓扑相对顺序，
- * 自动顺推横向过挤的列与纵向碰撞的卡片（兼顾顶栏运行计数浮标与列间漏斗胶囊安全间距），对齐 8px 网格。
- */
 export function resolveNodeCollisions(
   nodes: ReadonlyArray<Pick<DraftNode, "node_id" | "x" | "y" | "config">>,
   measuredSizes?: ReadonlyMap<string, NodeDimensions>,
@@ -1427,21 +1372,12 @@ export function resolveNodeCollisions(
 }
 
 export interface RunBranch {
-  /** 稳定分支标识（末端节点 ID；无数据边退化时为 "__all__"）。 */
   id: string;
-  /** 该分支的末端节点 ID。 */
   leafNodeId: string;
-  /** 该分支包含的节点 ID，按 runNodeIds 拓扑序排列。 */
   nodeIds: string[];
-  /** 若该分支从条件分流节点经单一确定出口流出，记录 route_node_id -> source_port_id。 */
   routePorts?: Record<string, string>;
 }
 
-/**
- * 将一次运行覆盖的拓扑节点序列按数据边拆分为多条可独立阅读的分支链路。
- * 每条链路以一个出度为 0 的末端节点为终点，包含其全部上游祖先节点（保序）；
- * 买卖终点链路优先排在前面。若图上不存在有效数据边，则退化为单条完整序列。
- */
 export function extractRunBranches(
   runNodeIds: readonly string[],
   nodes: readonly Pick<DraftNode, "node_id" | "config">[],
@@ -1514,13 +1450,6 @@ export function extractRunBranches(
   });
 }
 
-/**
- * 升级版 Sugiyama DAG 一键自动排版：
- * - 先按弱连通分量分离独立流程（如买入入口链与卖出入口链），各自成块纵向排布，互不穿插；
- * - 拓扑最长路径分层 + 浮动短前置链右拉紧缩长边；
- * - 端口感知（条件分流多出口 / 集合运算多入口）交叉最小化；
- * - 连续像素纵坐标分配（PAVA 1D 约束松弛 + 端口锚点对齐 + 窄走线通道），对齐 8px 画布网格，并重算包裹分组框。
- */
 export function autoLayoutGraph(
   g: Graph,
   measuredSizes?: ReadonlyMap<string, NodeDimensions>,

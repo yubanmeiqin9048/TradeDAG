@@ -1,8 +1,3 @@
-/**
- * 通达信公式子集语法速查浮层：
- * - 编辑态下点击任意函数、字段或逻辑关键字，直接插入到公式编辑器当前光标位置并自动进入括号；
- * - 只读模板下点击复制对应标识符。
- */
 import { BookOpen, CornerDownLeft, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 

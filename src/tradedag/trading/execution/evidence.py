@@ -1,7 +1,3 @@
-"""
-同一原单的证据合并：区分已报告累计与逐笔可记账事实，迟到明细补足前不释放余量。
-"""
-
 from __future__ import annotations
 
 import json

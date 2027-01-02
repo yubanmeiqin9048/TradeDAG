@@ -1,7 +1,3 @@
-"""
-工作台与插件共享的结构化日志入口。只传递诊断字段，导入时不启动线程或打开文件。
-"""
-
 from __future__ import annotations
 
 import logging
@@ -184,9 +180,6 @@ logger = _Logger()
 
 
 def configure_sink(sink: Sink | None, *, debug: bool = False) -> None:
-    """
-    绑定或清除当前进程的全局结构化日志出口，并设置调试事件开关。
-    """
     global _active_sink, _debug
     with _lifecycle:
         _active_sink = sink
@@ -194,17 +187,11 @@ def configure_sink(sink: Sink | None, *, debug: bool = False) -> None:
 
 
 def configure(sink: Sink | None, *, debug: bool = False) -> None:
-    """
-    `configure_sink` 的等价入口，供宿主日志后端绑定与解绑全局出口。
-    """
     configure_sink(sink, debug=debug)
 
 
 @contextmanager
 def capture_logs(sink: Sink, *, debug: bool) -> Generator[None]:
-    """
-    在宿主生命周期内独占全局日志出口，禁止并行工作台混写数据目录。
-    """
     global _active_sink, _debug
     with _lifecycle:
         if _active_sink is not None:

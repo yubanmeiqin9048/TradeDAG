@@ -1,9 +1,3 @@
-"""
-总览交易数据分析看板聚合与分页明细路由：
-单次只读事务加载按数据库变更版本缓存的本地 FIFO 重放快照，配合非阻断实时报价返回
-核心绩效、今日盈亏、仓位结构、收益曲线、多维分布、执行漏斗及服务端分页明细，绝不触发外部终端访问。
-"""
-
 from __future__ import annotations
 
 from collections import defaultdict

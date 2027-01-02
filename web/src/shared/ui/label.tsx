@@ -1,6 +1,3 @@
-/**
- * 表单标签（原生 <label>）：防止双击误选文本并与复选框、开关等表单控件关联。
- */
 import type { ComponentProps } from "react";
 
 import { cn } from "@/shared/lib/utils";

@@ -1,7 +1,3 @@
-"""
-工作台状态接口。
-"""
-
 from __future__ import annotations
 
 from typing import Literal

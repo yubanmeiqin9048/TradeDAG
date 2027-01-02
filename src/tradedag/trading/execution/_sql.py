@@ -60,6 +60,15 @@ _NOT_FOUND_MESSAGE = "指定的交易记录不存在"
 _BOUND_ACCOUNT_ROW_ID = 1
 
 
+def _fill_average_price_order_sql(direction: str) -> str:
+    return (
+        "CASE WHEN CAST(json_extract(f.body,'$.shares') AS INTEGER) > 0 THEN 0 ELSE 1 END ASC, "
+        "CASE WHEN CAST(json_extract(f.body,'$.shares') AS INTEGER) > 0 "
+        "THEN CAST(json_extract(f.body,'$.amount') AS REAL) / CAST(json_extract(f.body,'$.shares') AS REAL) "
+        f"ELSE NULL END {direction}, f.rowid {direction}"
+    )
+
+
 def _bound_account_id(conn: Connection) -> str | None:
     row = conn.execute("SELECT account_id FROM ex_account WHERE id=?", (_BOUND_ACCOUNT_ROW_ID,)).fetchone()
     return None if row is None else str(row[0])
@@ -837,13 +846,7 @@ class ExecutionStore:
         if sort == "time":
             order_sql = f"f.rowid {direction}"
         elif sort == "price":
-            # ex_fill.body 存储 BookedFill（含 amount 与 shares，不含 price），按 FillRecord.price 语义派生均价，shares<=0 置后。
-            order_sql = (
-                "CASE WHEN CAST(json_extract(f.body,'$.shares') AS INTEGER) > 0 THEN 0 ELSE 1 END ASC, "
-                "CASE WHEN CAST(json_extract(f.body,'$.shares') AS INTEGER) > 0 "
-                "THEN CAST(json_extract(f.body,'$.amount') AS REAL) / CAST(json_extract(f.body,'$.shares') AS REAL) "
-                f"ELSE NULL END {direction}, f.rowid {direction}"
-            )
+            order_sql = _fill_average_price_order_sql(direction)
         elif sort == "shares":
             order_sql = f"CAST(json_extract(f.body,'$.shares') AS INTEGER) {direction}, f.rowid {direction}"
         else:

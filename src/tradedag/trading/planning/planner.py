@@ -1,8 +1,3 @@
-"""
-单账户同轮收拢、统一目标仓位换算、全量资金分配与对称优先级裁决。
-行情读取在事务外，规划读取同一事务中的最新单元资源，并同时支持事务化 WorkbenchLedger 与纯内存 LedgerState。
-"""
-
 from __future__ import annotations
 
 import json

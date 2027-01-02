@@ -380,7 +380,6 @@ it("按代码或简称追踪股票高亮全部多分支路径，并清晰区分�
     </TooltipProvider>,
   );
 
-  // Follow-latest vs pin-run toggle
   const toggleBtn = screen.getByRole("button", { name: /已固定本轮/ });
   fireEvent.click(toggleBtn);
   expect(onToggleFollowLatest).toHaveBeenCalledWith(true);
@@ -388,7 +387,6 @@ it("按代码或简称追踪股票高亮全部多分支路径，并清晰区分�
   const searchInput = screen.getByLabelText("按代码或简称追踪股票");
   const submitBtn = screen.getByRole("button", { name: "追踪" });
 
-  // 1. Available stock trace with frozen node name, morning watchlist snapshot, unit plan/order/fill & frozen formula snapshot
   fireEvent.change(searchInput, { target: { value: "平安" } });
   fireEvent.click(submitBtn);
   const panel = await screen.findByTestId("stock-trace-panel");
@@ -408,17 +406,14 @@ it("按代码或简称追踪股票高亮全部多分支路径，并清晰区分�
   );
   expect(within(panel).getByText(/原始冻结指标V1/)).toBeInTheDocument();
 
-  // 2. Pruned detail state
   fireEvent.change(searchInput, { target: { value: "000002" } });
   fireEvent.click(submitBtn);
   await waitFor(() => expect(within(panel).getByText(/超过保留期限的非交易逐股中间明细已清理/)).toBeInTheDocument());
 
-  // 3. Empty detail state
   fireEvent.change(searchInput, { target: { value: "600999" } });
   fireEvent.click(submitBtn);
   await waitFor(() => expect(within(panel).getByText(/本轮次未命中/)).toBeInTheDocument());
 
-  // 4. Read failure state
   fireEvent.change(searchInput, { target: { value: "corrupt" } });
   fireEvent.click(submitBtn);
   await waitFor(() => expect(within(panel).getByText(/历史轮次应保留的原公式快照缺失/)).toBeInTheDocument());

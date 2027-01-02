@@ -1,7 +1,3 @@
-/**
- * 轻提示条（基于 Base UI Toast + createToastManager）：用于保存、授权、触发、复制等瞬时反馈；
- * 严重错误与 commit_unknown 仍应保留在页面内联 Banner，不依赖自动消失的提示条。
- */
 import { Toast as ToastPrimitive } from "@base-ui/react/toast";
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
 

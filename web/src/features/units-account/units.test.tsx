@@ -115,7 +115,6 @@ it("虚拟单元独立设置费用、限制冻结资金并按周期查询流水�
   }));
   render(<UnitsPage embedded />);
   expect(await screen.findByText(/佣金 0\.025%（最低 5\.00 元）/)).toBeInTheDocument();
-  // 资金调整表单不再常驻，当前周期默认折叠。
   expect(screen.queryByLabelText("调整金额（元）")).toBeNull();
   expect(screen.queryByRole("link", { name: "查看本周期委托" })).toBeNull();
 
@@ -887,7 +886,6 @@ it("单元页筛选条件经后端接口过滤并持久化，模拟周期支持�
   await waitFor(() => expect(seenEnvParams).toContain("simulated"));
   expect(await screen.findByRole("heading", { name: "模拟策略" })).toBeInTheDocument();
 
-  // 当前周期与历史周期均默认折叠，按需展开查看历史周期及深链。
   const historyToggle = await screen.findByRole("button", { name: /历史周期/ });
   expect(screen.queryByRole("link", { name: "查看本周期委托" })).toBeNull();
   fireEvent.click(historyToggle);
@@ -1236,21 +1234,17 @@ it("交易单元支持配置基准总仓位上限、快捷/自定义单日临时
   expect(await screen.findByText("持久基准 80%")).toBeInTheDocument();
   expect(await screen.findByText("外部仓位建议：60%")).toBeInTheDocument();
 
-  // 一键套用外部仓位建议
   fireEvent.click(screen.getByRole("button", { name: "套用为单日临时仓位" }));
   expect(await screen.findByText("单日临时 60% · 目标交易日 2026-12-04")).toBeInTheDocument();
 
-  // 点击 0% 仅卖挡位，醒目展示仅允许卖出
   fireEvent.click(screen.getByRole("button", { name: "0% 仅卖" }));
   expect(await screen.findByText("单日临时 0% · 目标交易日 2026-12-04")).toBeInTheDocument();
   expect(screen.getAllByText("仅允许卖出").length).toBeGreaterThan(0);
 
-  // 自定义百分比提交
   fireEvent.change(screen.getByLabelText("自定义单日总仓位上限（%）"), { target: { value: "45" } });
   fireEvent.click(screen.getByRole("button", { name: "设为单日临时" }));
   expect(await screen.findByText("单日临时 45% · 目标交易日 2026-12-04")).toBeInTheDocument();
 
-  // 恢复基准
   fireEvent.click(screen.getByRole("button", { name: "恢复基准" }));
   await waitFor(() => expect(screen.queryByRole("button", { name: "恢复基准" })).not.toBeInTheDocument());
   expect(screen.getByText("持久基准 80%")).toBeInTheDocument();
@@ -1262,7 +1256,6 @@ it("交易单元支持配置基准总仓位上限、快捷/自定义单日临时
     { method: "DELETE" },
   ]);
 
-  // 编辑基准总仓位上限
   fireEvent.click(screen.getByRole("button", { name: "修改配置" }));
   const editDialog = within(await screen.findByRole("dialog"));
   const baseLimitInput = editDialog.getByLabelText("基准总仓位上限");

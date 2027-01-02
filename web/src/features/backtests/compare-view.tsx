@@ -94,7 +94,6 @@ function logTicks(min: number, max: number): number[] {
   return ticks.length >= 2 ? ticks : niceTicks(min, max, 5);
 }
 
-/** 图例优先显示单元名，纯组合对比优先显示区间。重名时用报告名或序号区分。 */
 function reportLabels(reports: readonly ComparedBacktestReport[]): string[] {
   if (reports.some((report) => report.scope_id !== "portfolio")) {
     const scopes = reports.map((report) => report.scope_name);

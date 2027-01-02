@@ -1,7 +1,3 @@
-/**
- * 折叠面板（基于 Base UI Collapsible）：替代原生 <details> 与手写 aria-expanded 折叠块，
- * 支持基于 --collapsible-panel-height 的原生高度过渡。
- */
 import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible";
 
 import { cnState } from "@/shared/lib/utils";

@@ -1,7 +1,3 @@
-/**
- * 浮层容器（基于 Base UI Popover）：自动定位、碰撞翻转与自定义锚点，
- * 替代手写绝对定位与外部点击监听。
- */
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { useRender } from "@base-ui/react/use-render";
 import { useRef } from "react";

@@ -1,7 +1,3 @@
-"""
-最小离线插件示例（仓位建议能力 v1）；不发起网络请求，可复制后替换为实际仓位建议来源接入。
-"""
-
 from datetime import date, datetime
 
 from tradedag_sdk import ConfigField, ConfigValue, PluginContext, Problem, StopSignal
@@ -42,21 +38,12 @@ class _DemoAdvice(AdviceCapability):
 
 
 class Plugin(BasePlugin):
-    """
-    最小仓位建议插件容器示例；构造仅保存配置与上下文，在 start() 中创建仓位建议能力对象。
-    """
-
     def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
         super().__init__(config, context)
         self._advice: _DemoAdvice | None = None
 
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
-        """
-        声明最小服务地址与可选敏感令牌字段。
-
-        :return: 有序的配置字段定义元组。
-        """
         return (
             ConfigField(
                 "endpoint",
@@ -76,13 +63,6 @@ class Plugin(BasePlugin):
 
     @classmethod
     def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
-        """
-        校验并归一化仓位建议插件配置；异常消息不得回显配置值或敏感凭据。
-
-        :param config: 已通过宿主基础类型检查的配置字典。
-        :return: 归一化后的配置字典。
-        :raises ValueError: 服务地址为空或协议不受支持时抛出。
-        """
         endpoint = str(config["endpoint"]).strip()
         if not endpoint or not endpoint.startswith(("http://", "https://")):
             raise ValueError("服务地址须以 http:// 或 https:// 开头")
@@ -92,24 +72,12 @@ class Plugin(BasePlugin):
         return normalized
 
     def start(self) -> None:
-        """
-        准备仓位建议能力对象；真实插件可在此按需导入重型第三方依赖。
-        """
         self._advice = _DemoAdvice(str(self.config["endpoint"]), self.context)
 
     def capability(self, capability_id: str) -> object | None:
-        """
-        返回仓位建议能力对象。
-
-        :param capability_id: 宿主请求的能力标识。
-        :return: 仓位建议能力对象或 None。
-        """
         if capability_id == "advice":
             return self._advice
         return None
 
     def close(self) -> None:
-        """
-        释放插件资源。
-        """
         self._advice = None

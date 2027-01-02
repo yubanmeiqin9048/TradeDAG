@@ -1,6 +1,3 @@
-/**
- * 执行与核对页面共用的常量、状态映射和加载占位组件。
- */
 import { CheckCircle2, Clock, FileSearch, Layers, Send, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -60,10 +57,10 @@ export const SIM_MATCH_OUTCOME: Record<SimulatedMatch["outcome"], [string, Tone]
   skipped: ["已跳过", "mute"],
 };
 
-/** 区分模拟委托人工撤余（cancel_state=confirmed）与日终/跨日自动释放余量（cancel_state=none）。 */
 export function orderTerminationLabel(order: Order): string {
   if (order.environment === "simulated" && order.termination === "remainder_cancelled") {
-    return order.cancel_state === "confirmed" ? "已手动撤余" : "日终释放余量";
+    if (order.cancel_state === "confirmed") return "已手动撤余";
+    if (order.cancel_state === "none") return "日终释放余量";
   }
   return formatOrderTerminationLabel(order.termination, order.filled_shares);
 }

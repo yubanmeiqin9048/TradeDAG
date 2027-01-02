@@ -1,6 +1,3 @@
-/**
- * 全站统一的交易环境视觉与文字标识原语，通过色彩与实心/空心几何形态明确区分「实盘」与「模拟」。
- */
 import type { TradingEnvironment } from "@/shared/api/resources";
 import { ENVIRONMENT_LABEL, ENVIRONMENT_TRADE_LABEL } from "@/shared/lib/labels";
 import { cn } from "@/shared/lib/utils";

@@ -891,11 +891,6 @@ def test_execution_sorting_http(tmp_path: Path) -> None:
                 store.save_plan(tx, plan)
                 store.save_order(tx, order)
                 store.insert_origin(tx, order.order_id, D1)
-            # Non-monotonic (time, price=amount/shares, shares, amount) plus shares=0 edge case:
-            # f1: price=10, shares=100, amount=1000
-            # f2: price=30, shares=150, amount=4500
-            # f3: price=20, shares=200, amount=4000
-            # f0: price=None (shares=0), shares=0, amount=0
             store.save_fill(tx, BookedFill("f1", "o1", "e1", D1, 100, Decimal(1000), broker_fill_id="bf1"))
             store.save_fill(tx, BookedFill("f2", "o1", "e1", D1, 150, Decimal(4500), broker_fill_id="bf2"))
             store.save_fill(tx, BookedFill("f3", "o1", "e1", D1, 200, Decimal(4000), broker_fill_id="bf3"))

@@ -20,9 +20,6 @@ class _Parser(argparse.ArgumentParser):
 
 
 def apply_pending_plugin_upgrades(state_root: Path | None = None) -> tuple[str, ...]:
-    """
-    在导入任何插件运行代码前应用待重启的共享依赖替换与暂存插件包。
-    """
     from tradedag.plugin_host.deps import DependencyManager
     from tradedag.plugin_host.packages import PluginPackageStore
 
@@ -39,9 +36,6 @@ def _spawn_self(argv: Sequence[str]) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """
-    工作台引导入口：先处理待重启插件依赖更新，再启动新格式工作台并在退出释放数据锁后交接重启。
-    """
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     parser = _Parser(description="启动 TradeDAG 本机交易工作台", allow_abbrev=False)
     parser.add_argument("--data-dir", type=Path, help="新格式本机数据目录，默认使用用户目录下的 .config/tradedag")

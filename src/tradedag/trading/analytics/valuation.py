@@ -1,7 +1,3 @@
-"""
-基于同一账本事务快照、交易日历与共享报价，重放 FIFO 成交成本并计算总览多维交易数据分析指标。
-"""
-
 from __future__ import annotations
 
 from collections import defaultdict

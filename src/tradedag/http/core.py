@@ -1,7 +1,3 @@
-"""
-本机 HTTP 公共约束、统一错误映射与管理路由共享运行态依赖。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence

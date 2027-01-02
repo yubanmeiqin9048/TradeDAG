@@ -1,7 +1,3 @@
-"""
-框架 v3 标准 Python 包插件清单与类导入、配置归一化及作者离线检查入口。
-"""
-
 from __future__ import annotations
 
 import importlib

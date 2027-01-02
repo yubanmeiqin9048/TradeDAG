@@ -1,7 +1,3 @@
-"""
-公式管理路由及批量对象试算；只装配依赖，业务拒绝由 HTTP 应用壳统一映射为 Problem。
-"""
-
 from __future__ import annotations
 
 from typing import Annotated

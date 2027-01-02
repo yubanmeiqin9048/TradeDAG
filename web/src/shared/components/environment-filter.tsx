@@ -1,6 +1,3 @@
-/**
- * 全站共用的交易类型筛选器（全部 / 实盘 / 模拟），在总览、交易计划、原单、成交与单元管理页保持一致交互。
- */
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 import type { EnvironmentFilter } from "@/shared/hooks/use-environment-filter";
 import { cn } from "@/shared/lib/utils";

@@ -143,7 +143,6 @@ it("工作流列表总览页支持搜索、置顶、快捷暂停与二次确认�
   expect(simAllBtn.className).not.toContain("bg-warn-surface");
   expect(simAllBtn.querySelector('[data-env-dot="simulated"]')).not.toBeNull();
 
-  // 展开入口明细面板，可查看各入口状态、单入口启停及单独操作交易许可
   await user.click(screen.getByRole("button", { name: "展开 阿尔法·双因子 的入口明细" }));
   expect(await screen.findByRole("button", { name: "早盘选股" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "午盘调仓" })).toBeInTheDocument();

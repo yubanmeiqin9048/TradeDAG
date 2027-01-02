@@ -1,6 +1,3 @@
-/**
- * 交易单元页面共用的类型、核对提示、表格和数值组件。
- */
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 

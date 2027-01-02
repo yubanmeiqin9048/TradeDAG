@@ -1,9 +1,3 @@
-/**
- * 工作台 TanStack Query 基础设施：
- * - 统一创建 QueryClient，默认错误类型为 ApiError，并通过 query meta 声明 SSE 变更主题与断线兜底策略；
- * - 由挂载在 QueryClient 上的协调器集中处理 SSE 变更失效、在途变更合并补读、断线/失败 5 秒兜底及页面隐藏暂停，
- *   避免各组件重复管理定时器、事件监听与跨组件状态同步。
- */
 import {
   isCancelledError,
   QueryClient,
@@ -16,13 +10,10 @@ import {
 import { ApiError } from "@/shared/api/client";
 import type { ChangeTopic } from "@/shared/api/events";
 
-/** SSE 不可用或请求失败时的统一兜底重试间隔（毫秒）。 */
 export const FALLBACK_POLL_MS = 5000;
 
 export interface WorkbenchQueryMeta extends Record<string, unknown> {
-  /** 订阅的服务端 SSE 变更主题。声明了 topics 时，SSE 正常连接不轮询，断线/失败时按 FALLBACK_POLL_MS 兜底。 */
   topics?: readonly ChangeTopic[];
-  /** 是否允许断线/失败时按 FALLBACK_POLL_MS 兜底轮询；未显式设置时与是否声明 topics 一致。 */
   fallbackPoll?: boolean;
 }
 
@@ -43,7 +34,6 @@ function isAbortLike(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
 }
 
-/** 包装读取函数：透传取消异常，将非 ApiError 的读取异常统一归口为 ApiError(read_failed)。 */
 export function apiQueryFn<TData, TQueryKey extends QueryKey = QueryKey>(
   load: (signal: AbortSignal) => Promise<TData>,
 ): QueryFunction<TData, TQueryKey> {
@@ -84,13 +74,9 @@ function matchesTopics(
 }
 
 export interface LiveQueryCoordinator {
-  /** SSE 首次连接或断线重连后调用。 */
   onConnected: (reconnected: boolean) => void;
-  /** SSE 断开时调用。 */
   onDisconnected: () => void;
-  /** SSE 收到主题变更或用户主动要求全量重连补读时调用。 */
   onChange: (topics: readonly ChangeTopic[] | "all") => void;
-  /** LiveProvider 卸载时复位连接状态（恢复离线兜底模式）。 */
   detach: () => void;
 }
 
@@ -287,12 +273,10 @@ function attachLiveCoordinator(queryClient: QueryClient): LiveQueryCoordinator {
   return coordinator;
 }
 
-/** 读取挂在 QueryClient 上的 SSE 协调器（若外部直接 new QueryClient 则按需补挂）。 */
 export function getLiveQueryCoordinator(queryClient: QueryClient): LiveQueryCoordinator {
   return coordinators.get(queryClient) ?? attachLiveCoordinator(queryClient);
 }
 
-/** 创建带工作台默认策略的 QueryClient 实例（每个测试可独立创建，彻底隔离缓存与定时器）。 */
 export function createWorkbenchQueryClient(): QueryClient {
   const client = new QueryClient({
     defaultOptions: {
@@ -321,14 +305,12 @@ export function commitQueryData<T>(
   queryClient.setQueryData<T>(queryKey, updater);
 }
 
-/** 废弃指定查询的在途 GET，并由协调器按当前离线/在线状态重新安排兜底。 */
 export function cancelInFlightQuery(queryClient: QueryClient, queryKey: QueryKey): void {
   void queryClient.cancelQueries({ queryKey, exact: true });
 }
 
 type Refetchable = { refetch: () => Promise<{ isError: boolean }> } | false | null | undefined;
 
-/** 并行重读一组查询并返回是否全部成功（供 RefreshButton 手感反馈使用）；falsy 项自动跳过。 */
 export async function refetchAll(...queries: Refetchable[]): Promise<boolean> {
   const active = queries.filter((q): q is { refetch: () => Promise<{ isError: boolean }> } => Boolean(q));
   if (active.length === 0) return false;
@@ -336,7 +318,6 @@ export async function refetchAll(...queries: Refetchable[]): Promise<boolean> {
   return results.every((r) => !r.isError);
 }
 
-/** 辅助构造带标准 ApiError 归一化与 SSE meta 的 Query 选项。 */
 export function workbenchQueryOptions<
   TData,
   TQueryKey extends QueryKey = QueryKey,

@@ -1,10 +1,3 @@
-/**
- * 通达信公式子集的前端词法辅助；函数、字段、关键字及 DYNAINFO/FINANCE 编号
- * 全部由后端 GET /api/workbench/field-catalog 统一下发，不在前端重复维护词表。
- * 仅服务于编辑器着色、补全、函数签名提示以及公式表单的参数/输出列表同步；
- * 语义校验、错误定位与 K 线输入需求（input_requirement）统一由后端裁决。
- */
-
 import type { FieldCatalog } from "@/shared/api/resources";
 import { getFieldCatalog } from "./field-catalog";
 
@@ -222,10 +215,6 @@ const unique = (names: string[]) => {
   return names.filter((name) => !seen.has(up(name)) && !!seen.add(up(name)));
 };
 
-/**
- * 纯词法切分与标识符归类：服务于语法着色、补全、函数签名定位与参数/输出列表推导，
- * 不做参数个数、编号范围或依赖数据流校验（统一由服务端 /formulas/validate 裁决）。
- */
 export function tokenizeFormula(text: string, options?: TokenizeFormulaOptions): FormulaLexResult {
   const lang = getLanguageIndex();
   const mode = options?.mode ?? "formula";

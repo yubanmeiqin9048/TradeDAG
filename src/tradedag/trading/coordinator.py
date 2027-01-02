@@ -1,8 +1,3 @@
-"""
-交易域最外层编排器 TradingCoordinator：无锁三阶段编排（prepare_tx -> external_io -> apply_evidence_tx）与跨模块短事务协调，
-彻底消除旧装配层的可变属性回填与闭包循环依赖。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable

@@ -1,7 +1,3 @@
-"""
-插件选择与配置接口。
-"""
-
 from __future__ import annotations
 
 from fastapi import APIRouter, Query

@@ -1,7 +1,3 @@
-"""
-TradeDAG 运行时装配、统一数据库结构登记与后台监督器出口。
-"""
-
 from tradedag.runtime.capabilities import BoundCapabilities, bind_capability_slots
 from tradedag.runtime.schemas import ALL_SCHEMA_COMPONENTS
 from tradedag.runtime.supervisor import WorkerSupervisor

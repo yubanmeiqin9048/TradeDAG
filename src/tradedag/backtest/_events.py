@@ -31,10 +31,6 @@ class _OrderNotice:
 
 
 class BacktestEvents:
-    """
-    回测日内事件。连续竞价分笔在步末按事实时刻统一派发，显式撤单即时确认；同一入口忙时按到达次序等待。
-    """
-
     def __init__(self, graphs: Iterable[tuple[str, Graph]], max_depth: int) -> None:
         self._max_depth = max_depth
         self._order_targets: dict[EntryKey, TriggerNode] = {}

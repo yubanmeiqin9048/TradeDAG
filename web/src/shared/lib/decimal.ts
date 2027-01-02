@@ -1,6 +1,3 @@
-/**
- * 十进制金额、股数均价与 A 股费用精确运算（基于 BigInt，杜绝 IEEE-754 浮点舍入误差）。
- */
 import type { FeeRule } from "@/shared/api/resources";
 import { pricePlaces, yuan, type PriceSecurity } from "./format";
 
@@ -22,7 +19,6 @@ export function parseSignedDecimal(value: string | null | undefined): SignedDeci
   return { sign: m[1] === "-" ? -1n : 1n, int: m[2], frac: m[3] ?? "" };
 }
 
-/** 将多个十进制金额字符串按 BigInt 精确累加。 */
 export function sumDecimal(values: readonly (string | null | undefined)[], minPlaces = 2): string {
   const parsed: SignedDecimalParts[] = [];
   let maxFrac = minPlaces;
@@ -61,7 +57,6 @@ export function subtractDecimal(a: string, b: string): string {
   return sumDecimal([a, negated]);
 }
 
-/** 判断十进制字符串是否严格大于零。 */
 export function isPositiveDecimal(value: string | null | undefined): boolean {
   const p = parseSignedDecimal(value);
   if (!p || p.sign < 0n) return false;
@@ -86,7 +81,6 @@ export function signedYuan(value: string): string {
   return isPositiveDecimal(value) ? `+${formatted}` : formatted;
 }
 
-/** 用 BigInt 精确计算成交均价；指定证券时按品种固定小数位（场内 ETF 3 位、普通股 2 位），未指定时保留 2~3 位。 */
 export function avgFillPrice(
   amount: string | null | undefined,
   filledShares: number,
@@ -109,7 +103,6 @@ export function avgFillPrice(
   return `${intPart}.${fracPart}`;
 }
 
-/** 将小数费率转为可读口语换算（纯十进制字符串移位，无浮点误差）。 */
 export function formatRateHint(raw: string): string | null {
   const trimmed = raw.trim();
   if (!DEC.test(trimmed)) return null;
@@ -189,7 +182,6 @@ function commissionCents(amountYuan: number, rate: string, minimum: string) {
   return { comm: min > raw ? min : raw, minApplied: min > raw };
 }
 
-/** 按 A 股普通股票口径（各项分别四舍五入到分，佣金保底）以精确 BigInt 试算参考费用。 */
 export function estimateFee(amountYuan: number, rule: FeeRule): FeeEstimate | null {
   const keys: (keyof FeeRule)[] = ["commission_rate", "minimum_commission", "transfer_fee_rate", "stamp_tax_rate"];
   if (!keys.every((k) => DEC.test(rule[k].trim()))) return null;
@@ -208,7 +200,6 @@ export function estimateFee(amountYuan: number, rule: FeeRule): FeeEstimate | nu
   };
 }
 
-/** 按沪深场内 ETF 口径（免印花税与过户费，按 ETF 佣金费率与最低佣金到分四舍五入）试算参考费用。 */
 export function estimateEtfFee(amountYuan: number, rule: FeeRule): EtfFeeEstimate | null {
   const keys: (keyof FeeRule)[] = ["etf_commission_rate", "etf_minimum_commission"];
   if (!keys.every((k) => DEC.test(rule[k].trim()))) return null;

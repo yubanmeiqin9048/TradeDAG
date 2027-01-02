@@ -80,7 +80,6 @@ export function outputPortLabel(node: GraphNode | undefined, portId: string): st
   return portId;
 }
 
-/** 根据成员视图与节点类型，返回切页标签。 */
 export function memberTabLabel(
   nodeKind: GraphNode["config"]["kind"] | undefined,
   tab: "members" | "skipped-members",
@@ -718,7 +717,7 @@ export function Members({
                   {memberColumns.score && (
                     <td className="font-mono font-medium text-foreground">
                       <Tip content={m.score == null ? undefined : String(m.score)}>
-                        <span>{num(m.score)}</span>
+                        <span>{formatRunMetric(m.score)}</span>
                       </Tip>
                     </td>
                   )}
@@ -885,8 +884,7 @@ export function RankNumber({ value, muted = false }: { value: number; muted?: bo
   return <span className="text-muted-foreground">{value}</span>;
 }
 
-/** 公式值截短显示：≥100 保留 2 位，≥1 保留 3 位，其余 4 位；完整值放在悬停提示里。 */
-export function num(v: unknown): string {
+export function formatRunMetric(v: unknown): string {
   if (typeof v !== "number") return v == null ? "—" : String(v);
   const a = Math.abs(v);
   return v.toLocaleString("en-US", {
@@ -895,7 +893,6 @@ export function num(v: unknown): string {
   });
 }
 
-/** 统一异步列表状态：将加载、错误与空状态在视觉上彻底区分。 */
 export function PollStatus({
   poll,
   empty,

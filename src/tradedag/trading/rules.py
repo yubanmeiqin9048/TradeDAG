@@ -1,7 +1,3 @@
-"""
-交易时段、限价解析、提交前价格复核与数量策略适配；底层纯规则委托至 `tradedag.kernel.rules`。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable

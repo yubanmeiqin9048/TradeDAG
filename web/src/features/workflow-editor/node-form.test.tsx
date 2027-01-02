@@ -5,6 +5,7 @@ import { useState } from "react";
 import { vi } from "vitest";
 
 import { type AvailableField, type Definition } from "@/shared/api/resources";
+import { getFieldCatalog } from "@/shared/lib/field-catalog";
 import {
   constantOperand,
   defaultComparison,
@@ -1410,7 +1411,6 @@ it("交易节点支持切换全部数量方式、调仓方向与最小差额，�
   }
   const { unmount } = render(<Harness />);
 
-  // 固定股数默认直接输入数值，不暴露冗余值来源与单位下拉，按需点击「动态值」展开
   expect(screen.queryByRole("combobox", { name: "交易数量 值来源" })).not.toBeInTheDocument();
   expect(screen.getByLabelText("交易数量 数值")).toHaveValue("200");
   fireEvent.click(screen.getByRole("button", { name: "动态值" }));
@@ -1469,7 +1469,6 @@ it("交易节点支持切换全部数量方式、调仓方向与最小差额，�
   expect(latest).toMatchObject({ kind: "trade", action: "rebalance", max_buy_count: null });
   await selectOption(screen.getByRole("combobox", { name: "调仓方式" }), "本批等权");
   fireEvent.click(screen.getByRole("radio", { name: "仅买入" }));
-  // 最小调整差额收纳在更多设置内
   expect(screen.queryByRole("checkbox", { name: "启用最小调整差额" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /更多设置/ }));
   fireEvent.click(screen.getByRole("checkbox", { name: "启用最小调整差额" }));
@@ -1573,7 +1572,6 @@ it("触发入口支持多时刻每日调度、默认收起执行期限并在纯�
   }
 
   const { unmount } = render(<Harness hasTradePath={false} />);
-  // 执行期限默认收起且纯选股路径汇总不含计划期限
   expect(screen.getByText("300s / 60s")).toBeInTheDocument();
   expect(screen.queryByRole("textbox", { name: "最长轮次（秒）" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "展开或收起执行期限" }));
@@ -1581,7 +1579,6 @@ it("触发入口支持多时刻每日调度、默认收起执行期限并在纯�
   expect(screen.getByRole("textbox", { name: "实时结果有效期（秒）" })).toBeInTheDocument();
   expect(screen.queryByRole("textbox", { name: "计划有效期（秒）" })).not.toBeInTheDocument();
 
-  // 切换到交易日指定时刻并添加多个时刻（含重复时刻提示）
   await selectOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日指定时刻");
   expect(latest).toMatchObject({ schedule: { mode: "daily", times: ["09:26:00"] } });
   fireEvent.click(screen.getByRole("button", { name: "添加时刻" }));
@@ -1592,7 +1589,6 @@ it("触发入口支持多时刻每日调度、默认收起执行期限并在纯�
   expect(latest).toMatchObject({ schedule: { mode: "daily", times: ["09:26:00"] } });
   unmount();
 
-  // 含交易节点路径展示计划有效期
   render(<Harness hasTradePath={true} />);
   expect(screen.getByText("300s / 60s / 60s")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "展开或收起执行期限" }));
@@ -1624,13 +1620,11 @@ it("筛选节点支持确认方式（连续次数/持续秒数）、放行方式
   }
   render(<Harness />);
 
-  // Single-rule hides match-mode switcher and folds confirmation/pass_mode/exits under 更多设置
   expect(screen.queryByRole("radiogroup", { name: "匹配模式" })).not.toBeInTheDocument();
   const moreTrigger = screen.getByRole("button", { name: /更多设置/ });
   expect(moreTrigger).toHaveTextContent("默认");
   expect(screen.queryByRole("radiogroup", { name: "确认方式" })).not.toBeInTheDocument();
 
-  // Open 更多设置 -> switch confirmation to consecutive_count and pass_mode to first_match
   fireEvent.click(moreTrigger);
   fireEvent.click(screen.getByRole("radio", { name: "连续次数" }));
   expect(latest.kind === "route" && latest.rules[0]!.confirmation?.mode).toBe("consecutive_count");
@@ -1638,14 +1632,12 @@ it("筛选节点支持确认方式（连续次数/持续秒数）、放行方式
   expect(latest.kind === "route" && latest.rules[0]!.pass_mode).toBe("first_match");
   expect(screen.getByRole("button", { name: /更多设置/ })).toHaveTextContent("连续 3 次 · 当日仅首次");
 
-  // Switch confirmation to duration_seconds and pass_mode to rising_edge
   fireEvent.click(screen.getByRole("radio", { name: "持续秒数" }));
   expect(latest.kind === "route" && latest.rules[0]!.confirmation?.mode).toBe("duration_seconds");
   fireEvent.click(screen.getByRole("radio", { name: "转满足时" }));
   expect(latest.kind === "route" && latest.rules[0]!.pass_mode).toBe("rising_edge");
   expect(screen.getByRole("button", { name: /更多设置/ })).toHaveTextContent("持续 30 秒 · 转满足时");
 
-  // Adding a 2nd rule opens match-mode dialog; picking independent preserves rule-1 confirmation & pass_mode
   fireEvent.click(screen.getByRole("button", { name: "添加分流规则" }));
   const dlg = screen.getByRole("dialog", { name: "选择匹配模式" });
   fireEvent.click(within(dlg).getByRole("button", { name: "独立匹配" }));
@@ -1816,7 +1808,6 @@ it("交易节点将优先级收纳进更多设置，并根据工作流启用交�
   expect(moreBtn).toHaveTextContent("默认");
   expect(screen.queryByRole("button", { name: /高级设置/ })).not.toBeInTheDocument();
 
-  // 单交易节点图展开「更多设置」时，优先级直接位于其中并通过气泡提示给出保持默认 0 的说明
   fireEvent.click(moreBtn);
   expect(screen.getByRole("textbox", { name: "优先级" })).toBeInTheDocument();
   const priorityTipBtn = screen.getByRole("button", { name: "优先级说明" });
@@ -1826,7 +1817,6 @@ it("交易节点将优先级收纳进更多设置，并根据工作流启用交�
   );
   await user.unhover(priorityTipBtn);
 
-  // 多交易节点图切换为冲突与资金分配优先级说明
   rerender(<Harness graph={multiTradeGraph} />);
   await user.hover(screen.getByRole("button", { name: "优先级说明" }));
   expect(await screen.findByRole("tooltip")).toHaveTextContent(
@@ -1880,7 +1870,6 @@ it("交易节点价格基准提供三模式标注盘口方向，指定价格下�
   }
   render(<Harness />);
 
-  // 指定价格下展示 6 个快捷价格按钮
   for (const label of ["最新价", "涨停价", "跌停价", "开盘价", "昨收价", "固定价"]) {
     expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
   }
@@ -1889,7 +1878,6 @@ it("交易节点价格基准提供三模式标注盘口方向，指定价格下�
   await user.click(screen.getByRole("button", { name: "固定价" }));
   expect(latest.kind === "trade" && latest.rule.pricing?.value).toEqual(constantOperand(0, "yuan"));
 
-  // 买入节点：对手/同侧标明对应卖盘/买盘
   await user.click(screen.getByRole("combobox", { name: "价格基准" }));
   expect(await screen.findByRole("option", { name: "对手盘口（卖盘）" })).toBeInTheDocument();
   expect(screen.getByRole("option", { name: "同侧盘口（买盘）" })).toBeInTheDocument();
@@ -1897,14 +1885,12 @@ it("交易节点价格基准提供三模式标注盘口方向，指定价格下�
   await user.click(screen.getByRole("option", { name: "对手盘口（卖盘）" }));
   expect(latest.kind === "trade" && latest.rule.pricing?.mode).toBe("counterparty");
 
-  // 卖出节点：对手/同侧标明对应买盘/卖盘
   await user.click(screen.getByRole("radio", { name: "卖出" }));
   await user.click(screen.getByRole("combobox", { name: "价格基准" }));
   expect(await screen.findByRole("option", { name: "对手盘口（买盘）" })).toBeInTheDocument();
   expect(screen.getByRole("option", { name: "同侧盘口（卖盘）" })).toBeInTheDocument();
   await user.keyboard("{Escape}");
 
-  // 调仓节点：使用无方向括号的对手盘口/同侧盘口
   await user.click(screen.getByRole("radio", { name: "调仓" }));
   await user.click(screen.getByRole("combobox", { name: "价格基准" }));
   expect(await screen.findByRole("option", { name: "对手盘口" })).toBeInTheDocument();
@@ -1972,6 +1958,16 @@ it("设置单元仓位节点按端口连接控制单元范围与集合统计，�
     value: { kind: "constant", value: 0.5, unit: "percent" },
   };
 
+  const availableFields = [
+    ...getFieldCatalog().fields.advice,
+    ...getFieldCatalog().fields.unit,
+    ...getFieldCatalog().fields.market,
+  ].map((spec) => ({
+    ...spec,
+    display_label: spec.label,
+    disambiguate_source: false,
+  }));
+
   function Harness({ connectedPort }: { connectedPort: "start" | "in" }) {
     const [config, setConfig] = useState<NodeConfig>(latest);
     latest = config;
@@ -1979,11 +1975,18 @@ it("设置单元仓位节点按端口连接控制单元范围与集合统计，�
       connectedPort === "start"
         ? [{ edgeId: "e1", sourceNodeId: "trg", sourcePortId: "start", targetPortId: "start", label: "开盘入口", targetPortLabel: "启动" }]
         : [{ edgeId: "e2", sourceNodeId: "src", sourcePortId: "out", targetPortId: "in", label: "强势池", targetPortLabel: "触发集合" }];
-    return <NodeForm config={config} catalog={unitCatalog} inputs={inputs} onChange={setConfig} />;
+    return (
+      <NodeForm
+        config={config}
+        catalog={unitCatalog}
+        inputs={inputs}
+        editorContext={{ availableFields }}
+        onChange={setConfig}
+      />
+    );
   }
 
   const { rerender, unmount } = render(<Harness connectedPort="start" />);
-  // 连 start 时不支持沿用输入归属，固定显示指定单元列表
   expect(screen.queryByRole("radio", { name: "沿用输入归属" })).not.toBeInTheDocument();
   expect(screen.getByText(/不可同时连接「触发集合」端口/)).toBeInTheDocument();
 
@@ -1998,14 +2001,12 @@ it("设置单元仓位节点按端口连接控制单元范围与集合统计，�
     operation: "lower_only",
   });
 
-  // 切换到引用字段并选择外部建议仓位
   await selectOption(screen.getByRole("combobox", { name: "目标总仓位上限 值来源" }), "引用字段");
   expect(latest).toMatchObject({
     kind: "position_limit",
     value: { kind: "field", namespace: "advice", field: "position_pct" },
   });
 
-  // 切换为连 in（触发集合）：开放沿用输入归属与集合统计
   rerender(<Harness connectedPort="in" />);
   fireEvent.click(screen.getByRole("radio", { name: "沿用输入归属" }));
   expect(latest).toMatchObject({

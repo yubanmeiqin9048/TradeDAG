@@ -1,7 +1,3 @@
-"""
-交易领域统一契约模型：涵括资产账本、持仓批次、规划意图、固定计划、原单证据、账户核对与总览绩效视图。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence

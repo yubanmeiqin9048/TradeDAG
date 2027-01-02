@@ -1,22 +1,14 @@
-/**
- * 工作台 HTTP 客户端：直接消费 OpenAPI 生成的 paths / operations 合同，
- * 在编译期校验路径、方法、路径参数、查询参数（含数组序列化）、请求体、响应类型以及
- * Idempotency-Key 必传约束；金额与价格 Decimal 字段保持十进制字符串，错误统一抛出 ApiError(Problem)。
- */
 import type { components, operations, paths } from "./schema";
 
 type ProblemSchema = components["schemas"]["Problem-Output"];
 export type PlanCancellationConflict = components["schemas"]["PlanCancellationConflict"];
 
-/** 序列化合同列出全部定位字段；客户端构造的 Problem 只保证 code 与 message。 */
 export type Problem = Pick<ProblemSchema, "code" | "message"> & Partial<Omit<ProblemSchema, "code" | "message">>;
 
-/** 判定 409 冲突响应是否为带原单进度的计划取消冲突。 */
 export function isPlanCancellationConflict(problem: Problem | undefined): problem is PlanCancellationConflict {
   return Boolean(problem && "order" in problem && (problem as { order?: unknown }).order !== undefined);
 }
 
-/** 工作台 HTTP 根路径；SSE 事件流使用同一前缀下的 /events。 */
 export const API_BASE = "/api/workbench";
 
 export class ApiError extends Error {
@@ -101,25 +93,16 @@ export async function get<T>(path: string, query?: Query, signal?: AbortSignal):
   return parse<T>(response);
 }
 
-/** 生成一次命令身份或客户端资源 id；同一次用户意图重试时必须复用同一个键。 */
 export function newCommandKey(): string {
   return crypto.randomUUID();
 }
 
 type WriteMethod = "POST" | "PUT" | "PATCH" | "DELETE";
 
-/**
- * 发送不带命令身份的写请求；后端直接写入或按资源标识去重。
- * 网络中断时抛出 read_failed，调用方按需核对或重试。
- */
 export function write<T>(method: WriteMethod, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   return send<T>(method, path, null, body, undefined, signal);
 }
 
-/**
- * 发送带请求身份的命令。key 由调用方为“一次用户意图”生成并在重试时复用，后端按命令收据去重。
- * 网络中断时结果未知，抛出 commit_unknown，调用方应按原身份重试而非换键重发。
- */
 export function command<T>(method: WriteMethod, path: string, key: string, body?: unknown): Promise<T> {
   return send<T>(method, path, key, body);
 }
@@ -195,15 +178,10 @@ type CallOptions<Op> = ([PathParamsOf<Op>] extends [never] ? { path?: never } : 
     signal?: AbortSignal;
   };
 
-/** 从指定 operationId 直接提取 OpenAPI 查询参数类型，消除前端手写联合类型重复。 */
 export type OperationQuery<OpId extends keyof operations> = NonNullable<
   operations[OpId]["parameters"]["query"]
 >;
 
-/**
- * 基于 OpenAPI paths/operations 的零依赖类型化请求适配器：
- * 编译期强制核对路径、HTTP 方法、路径参数、查询参数、请求体与 Idempotency-Key 要求。
- */
 export function openapiCall<M extends UpperMethod, P extends PathsForMethod<M>>(
   method: M,
   path: P,

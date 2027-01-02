@@ -1,7 +1,3 @@
-/**
- * 原位反馈复制组件：点击后直接在光标处将复制图标切换为对勾并轻高亮，
- * 避免全站复制粘贴 `copyText` 并在右下角弹出远离视线的 Toast。
- */
 import { Check, Copy } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
@@ -11,15 +7,10 @@ import { shortId } from "@/shared/lib/format";
 import { cn } from "@/shared/lib/utils";
 
 export interface CopyableIdProps {
-  /** 要写入剪贴板的完整原始值。 */
   value: string;
-  /** 语义名称（用于无障碍与悬浮提示，如“计划编号”）。 */
   label: string;
-  /** 短编号前缀（如 "P-"）；若传入 display 则优先展示 display。 */
   prefix?: string;
-  /** 自定义展示文本或节点。 */
   display?: ReactNode;
-  /** 是否阻止冒泡（用于嵌套在可点击表格行或卡片内）。 */
   stopPropagation?: boolean;
   className?: string;
 }

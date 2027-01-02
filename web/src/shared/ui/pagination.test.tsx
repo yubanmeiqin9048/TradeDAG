@@ -134,7 +134,6 @@ describe("usePagination", () => {
 
     observed.length = 0;
     rerender(<ScopeHarness scopeKey="wf-b" />);
-    // 切换后的第一次渲染即应为 page=1, offset=0，不出现旧 offset 闪烁
     expect(observed[0]).toEqual({ scope: "wf-b", page: 1, offset: 0 });
     expect(screen.getByTestId("state")).toHaveTextContent("wf-b:1:0");
 
@@ -161,11 +160,9 @@ describe("usePagination", () => {
     await user.click(screen.getByRole("button", { name: "go3" }));
     expect(screen.getByTestId("page")).toHaveTextContent("3");
 
-    // 传入相同元素的新数组引用，不应重置页码
     rerender(<DepsHarness filter="all" sort="desc" />);
     expect(screen.getByTestId("page")).toHaveTextContent("3");
 
-    // 依赖项变化后重置回第 1 页
     rerender(<DepsHarness filter="buy" sort="desc" />);
     expect(screen.getByTestId("page")).toHaveTextContent("1");
   });
@@ -334,26 +331,22 @@ describe("PaginationBar", () => {
     const input = screen.getByRole("textbox", { name: "跳转页码" });
     expect(input).toHaveValue("1");
 
-    // 回车跳转
     fireEvent.change(input, { target: { value: "3" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(screen.getByTestId("current-page")).toHaveTextContent("3");
     expect(input).toHaveValue("3");
 
-    // 失焦跳转
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "4" } });
     fireEvent.blur(input);
     expect(screen.getByTestId("current-page")).toHaveTextContent("4");
     expect(input).toHaveValue("4");
 
-    // 越界向上钳制
     fireEvent.change(input, { target: { value: "99" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(screen.getByTestId("current-page")).toHaveTextContent("5");
     expect(input).toHaveValue("5");
 
-    // 越界向下钳制
     fireEvent.change(input, { target: { value: "0" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(screen.getByTestId("current-page")).toHaveTextContent("1");
@@ -364,7 +357,6 @@ describe("PaginationBar", () => {
     expect(screen.getByTestId("current-page")).toHaveTextContent("1");
     expect(input).toHaveValue("1");
 
-    // 同页回车不重复回调
     const onSamePage = vi.fn();
     const { unmount } = render(
       <PaginationBar page={2} pageSize={50} total={250} onPageChange={onSamePage} />,
@@ -374,7 +366,6 @@ describe("PaginationBar", () => {
     expect(onSamePage).not.toHaveBeenCalled();
     unmount();
 
-    // 非法输入回退
     fireEvent.change(input, { target: { value: "abc" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(screen.getByTestId("current-page")).toHaveTextContent("1");
@@ -385,11 +376,9 @@ describe("PaginationBar", () => {
     expect(screen.getByTestId("current-page")).toHaveTextContent("1");
     expect(input).toHaveValue("1");
 
-    // 点击下一页后输入草稿同步更新
     await user.click(screen.getByRole("button", { name: "下一页" }));
     expect(input).toHaveValue("2");
 
-    // 仅有 1 页时禁用跳转输入框
     rerender(<JumpHarness total={10} />);
     expect(screen.getByRole("textbox", { name: "跳转页码" })).toBeDisabled();
     expect(screen.queryByRole("combobox", { name: "每页条数" })).not.toBeInTheDocument();

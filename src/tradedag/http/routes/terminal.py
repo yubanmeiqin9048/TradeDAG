@@ -1,7 +1,3 @@
-"""
-终端会话接口；终端运行态查询由通用插件接口 GET /plugins 提供，此处仅保留主动连接命令。
-"""
-
 from __future__ import annotations
 
 from fastapi import APIRouter

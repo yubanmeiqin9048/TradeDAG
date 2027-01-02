@@ -1,7 +1,3 @@
-"""
-工作台 FastAPI 应用装配：复用缓存的路由与 OpenAPI 模板，仅在请求到达时读取 `app.state` 运行态依赖。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable

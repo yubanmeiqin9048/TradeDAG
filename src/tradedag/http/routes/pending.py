@@ -1,7 +1,3 @@
-"""
-待处理首屏聚合查询路由；在单次只读事务内返回计划、原单、轮次、目录及完整范围统计的一致快照。
-"""
-
 from __future__ import annotations
 
 from decimal import Decimal

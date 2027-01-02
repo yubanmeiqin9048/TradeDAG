@@ -1114,7 +1114,6 @@ it("左侧原单列表与详情子表支持独立分页、页码直跳与每页�
   expect(fillsSpy).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 20, order: "asc" }, expect.any(AbortSignal));
   expect(evidenceSpy).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 20, order: "asc" }, expect.any(AbortSignal));
 
-  // 左侧原单列表分页（第一个 PaginationBar）
   const listSection = screen.getByRole("tab", { name: /全部/ }).closest("section")!;
   const listJump = within(listSection).getByRole("textbox", { name: "跳转页码" });
   fireEvent.change(listJump, { target: { value: "3" } });
@@ -1126,7 +1125,6 @@ it("左侧原单列表与详情子表支持独立分页、页码直跳与每页�
     ),
   );
 
-  // 切换左侧原单列表排序方向应重置回第 1 页
   fireEvent.click(within(listSection).getByRole("button", { name: "当前最早在前，点击切换为最新在前" }));
   await waitFor(() =>
     expect(ordersSpy).toHaveBeenCalledWith(
@@ -1144,7 +1142,6 @@ it("左侧原单列表与详情子表支持独立分页、页码直跳与每页�
     ),
   );
 
-  // 已入账成交子表独立分页、每页条数与排序方向切换，不影响券商证据
   const fillsCard = screen.getByRole("heading", { name: /已入账成交/ }).closest("section")!;
   const fillsJump = within(fillsCard).getByRole("textbox", { name: "跳转页码" });
   fireEvent.change(fillsJump, { target: { value: "2" } });
@@ -1167,7 +1164,6 @@ it("左侧原单列表与详情子表支持独立分页、页码直跳与每页�
   );
   expect(evidenceSpy).toHaveBeenLastCalledWith(order.order_id, { offset: 0, limit: 20, order: "asc" }, expect.any(AbortSignal));
 
-  // 券商证据子表独立翻页与排序方向切换，不影响已入账成交
   const evidenceCard = screen.getByRole("heading", { name: /券商证据/ }).closest("section")!;
   fireEvent.click(within(evidenceCard).getByRole("button", { name: "下一页" }));
   await waitFor(() =>

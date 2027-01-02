@@ -21,7 +21,6 @@ import {
 } from "@/shared/lib/format";
 import { cn } from "@/shared/lib/utils";
 
-/** 测试环境或首帧量不到宽度时使用的回退宽度。 */
 const FALLBACK_W = 680;
 const PAD_L = 56;
 const PAD_R = 16;
@@ -30,18 +29,13 @@ const PAD_B = 24;
 
 type ChartProps = {
   data: readonly BacktestEquityPoint[];
-  /** 绘图区高度（像素），宽度随容器自适应。 */
   height?: number;
-  /** 是否在图上方显示当日读数条；多图叠放时只让主图显示。 */
   readout?: boolean;
-  /** 是否绘制底部日期刻度。 */
   dateLabels?: boolean;
-  /** 高度随父级 flex 容器伸缩（父级需给出确定高度），`height` 只作量取前的回退值。 */
   fill?: boolean;
 } & ChartDateSelection &
   ChartHoverSync;
 
-/** 在 [min, max] 内取约 count 个 1/2/5 × 10^n 步长的整齐刻度。 */
 export function niceTicks(min: number, max: number, count = 4): number[] {
   if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return [min];
   const raw = (max - min) / Math.max(1, count);
@@ -185,9 +179,7 @@ export function BacktestNavChart({
   readoutExtra,
 }: ChartProps & {
   benchmarkLabel: string;
-  /** 启用对数纵轴坐标（仅对有效正净值生效）。 */
   logScale?: boolean;
-  /** 读数条末尾追加内容（如选中交易日后的下钻按钮）。 */
   readoutExtra?: ReactNode;
 }) {
   const gradId = useId();
@@ -381,7 +373,6 @@ export function BacktestNavChart({
   );
 }
 
-/** 水下回撤图上的一段回撤区间：从峰值日铺到修复日，未修复时铺到最后一个交易日。 */
 export type DrawdownBand = { peak_date: string; recovery_date: string | null };
 
 export function BacktestDrawdownChart({
@@ -396,9 +387,7 @@ export function BacktestDrawdownChart({
   bands,
   activeBand = null,
 }: ChartProps & {
-  /** 在曲线背后用浅色底块标出的回撤区间。 */
   bands?: readonly DrawdownBand[];
-  /** 需要加深强调的区间下标。 */
   activeBand?: number | null;
 }) {
   const gradId = useId();
@@ -767,18 +756,19 @@ export function BacktestRollingChart({
   data,
   windowDays = 60,
   height: heightProp = 220,
+  minHeight,
   fill = false,
 }: {
   data: BacktestScopePerformance["risk"]["rolling"];
   windowDays?: 20 | 60;
   height?: number;
-  /** 高度随父级 flex 容器伸缩，`height` 同时作为最小高度。 */
+  minHeight?: number;
   fill?: boolean;
 }) {
   const [mode, setMode] = useState<"return" | "volatility" | "sharpe">("return");
   const [ref, size] = useChartSize(FALLBACK_W, heightProp);
   const width = size.width;
-  const height = fill ? Math.max(heightProp, size.height) : heightProp;
+  const height = fill ? Math.max(minHeight ?? 48, size.height) : heightProp;
   const { activeIdx, axis, xOf, onMouseLeave } = useChartDateAxis({
     data,
     left: PAD_L,
@@ -870,7 +860,7 @@ export function BacktestRollingChart({
         <div
           ref={ref}
           className={cn("px-1 pt-1", fill && "relative min-h-0 flex-1 p-0")}
-          style={fill ? { minHeight: heightProp } : undefined}
+          style={fill && minHeight != null ? { minHeight } : undefined}
         >
           <ChartSvg
             label={chartLabel}

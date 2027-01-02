@@ -1,7 +1,3 @@
-"""
-资产账本管理路由；归档、删除交易单元与模拟周期重置统一经由 TradingCoordinator 编排跨模块写事务。
-"""
-
 from __future__ import annotations
 
 from decimal import Decimal

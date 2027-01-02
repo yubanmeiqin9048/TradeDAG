@@ -1,7 +1,3 @@
-"""
-交易执行场所接缝：统一实盘终端、实时模拟撮合与历史回测撮合的协议与不可变调用钩子契约。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable

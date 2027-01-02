@@ -1,6 +1,3 @@
-/**
- * 数据备份与隔离恢复面板（`#/plugins/backups`）。
- */
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,

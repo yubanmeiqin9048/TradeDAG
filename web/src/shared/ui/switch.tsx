@@ -1,6 +1,3 @@
-/**
- * 布尔开关（基于 Base UI Switch）：用于启用/停用或即时状态切换，提供标准 role="switch" 语义。
- */
 import { Switch as SwitchPrimitive } from "@base-ui/react/switch";
 
 import { cn, cnState } from "@/shared/lib/utils";

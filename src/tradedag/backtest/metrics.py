@@ -1,7 +1,3 @@
-"""
-历史回测双层（组合汇总与单回测单元）净值曲线、对比基准、核心绩效指标、除权派息结算与收盘盯市估值核算。
-"""
-
 from __future__ import annotations
 
 import math

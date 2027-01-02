@@ -80,7 +80,6 @@ export function DistributionPanel({
 }: {
   distributions: OverviewDistributions;
   batching?: boolean;
-  /** 随父级 flex 容器伸缩：分布行均分可用高度（单行不超过 56px），超出时内部滚动。 */
   fill?: boolean;
 }) {
   const [selectedKind, setKind] = useState<DistKind>("return");

@@ -1,7 +1,3 @@
-"""
-正式历史回测后台异步任务调度、画布回放零重算转存、双层净值基准绩效组装、分级追溯复盘与多报告并排对比服务。
-"""
-
 from __future__ import annotations
 
 import copy

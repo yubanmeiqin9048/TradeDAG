@@ -1,7 +1,3 @@
-/**
- * 工作台服务端查询的统一 queryKey 与 queryOptions 工厂。
- * 所有页面、Shell、QuickSwitcher 与 QuickPeek 共享同一套键空间，确保跨组件缓存复用、请求去重与 SSE 按主题失效一致。
- */
 import type { ChangeTopic } from "./events";
 import {
   api,

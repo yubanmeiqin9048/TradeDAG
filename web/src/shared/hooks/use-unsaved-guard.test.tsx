@@ -8,7 +8,7 @@ import { UnsavedGuardProvider, useUnsavedGuard } from "./use-unsaved-guard";
 
 function Editor() {
   const [value, setValue] = useState("");
-  const release = useUnsavedGuard(!!value, "测试编辑页", () => setValue(""));
+  const { release } = useUnsavedGuard(!!value, "测试编辑页", () => setValue(""));
   return <>
     <input aria-label="草稿" value={value} onChange={event => setValue(event.target.value)} />
     <button onClick={() => { release(); setValue(""); }}>保存</button>

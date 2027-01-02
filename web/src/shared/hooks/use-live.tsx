@@ -7,12 +7,10 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { EVENTS_PATH, parseChangeTopics, type ChangeTopic } from "@/shared/api/events";
-import { getLiveQueryCoordinator } from "@/shared/lib/query";
+import { FALLBACK_POLL_MS, getLiveQueryCoordinator } from "@/shared/lib/query";
 
 export interface LiveContextValue {
-  /** 事件流当前是否可用；连接变化会触发消费者重新渲染。 */
   connected: boolean;
-  /** 用户主动请求立即重连事件流并触发订阅重读。 */
   reconnect: () => void;
 }
 
@@ -23,7 +21,6 @@ const OFFLINE: LiveContextValue = {
 
 const LiveContext = createContext<LiveContextValue>(OFFLINE);
 
-/** 读取当前事件连接；未挂载 LiveProvider 时按断开处理，使用低频兜底轮询。 */
 export function useLive(): LiveContextValue {
   return useContext(LiveContext);
 }
@@ -58,11 +55,7 @@ type LiveMessage =
   | { type: "reconnect" }
   | { type: "change"; topics: ChangeTopic[] };
 
-/** EventSource 判定连接失败并关闭时的 readyState。 */
-const CLOSED = 2;
-
-/** 连接被浏览器判定关闭后主动重建的间隔，与不可用时的兜底轮询节奏一致。 */
-const RETRY_MS = 5000;
+const EVENT_SOURCE_CLOSED = 2;
 
 function isLiveMessage(data: unknown): data is LiveMessage {
   if (!data || typeof data !== "object") return false;
@@ -141,7 +134,7 @@ export function LiveProvider({
     function scheduleRetry() {
       if (disposed || !isLeader) return;
       clearTimeout(retry);
-      retry = setTimeout(connect, RETRY_MS);
+      retry = setTimeout(connect, FALLBACK_POLL_MS);
     }
 
     function onOpen() {
@@ -170,7 +163,7 @@ export function LiveProvider({
       updateConnected(false);
       coordinator?.onDisconnected();
       broadcast({ type: "state", connected: false });
-      if (events?.readyState === CLOSED) {
+      if (events?.readyState === EVENT_SOURCE_CLOSED) {
         events.close();
         events = undefined;
         scheduleRetry();

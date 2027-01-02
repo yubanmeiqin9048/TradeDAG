@@ -14,7 +14,6 @@ describe("FormulaEditor 自动补全与中文输入法", () => {
     const input = screen.getByRole("textbox", { name: "公式文本" }) as HTMLTextAreaElement;
     fireEvent.focus(input);
 
-    // 模拟主流拼音输入法：先输入带分隔符的预编辑串 zui'xin，再上屏为更短的中文“最新”（Chromium 顺序：change -> compositionEnd）
     fireEvent.compositionStart(input);
     fireEvent.change(input, { target: { value: "a:=zui'xin", selectionStart: 10, selectionEnd: 10 } });
     expect(screen.queryByRole("listbox", { name: "补全候选" })).not.toBeInTheDocument();

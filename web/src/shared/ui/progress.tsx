@@ -1,7 +1,3 @@
-/**
- * 进度条（基于 Base UI Progress）：提供标准 role="progressbar" 与 aria-valuenow 语义，
- * 由原语自动计算填充比例，用于成交与管线进度。
- */
 import { Progress as ProgressPrimitive } from "@base-ui/react/progress";
 
 import { cn, cnState } from "@/shared/lib/utils";

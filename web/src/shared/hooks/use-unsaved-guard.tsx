@@ -48,8 +48,11 @@ export function UnsavedGuardProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** Returns a release function for a page's own confirmed leave or successful save. */
-export function useUnsavedGuard(dirty: boolean, label: string, onDiscard?: () => void) {
+export function useUnsavedGuard(
+  dirty: boolean,
+  label: string,
+  onDiscard?: () => void,
+): { release: () => void } {
   const guard = useContext(Context);
   const id = useId();
   const discard = useRef(onDiscard);
@@ -60,5 +63,5 @@ export function useUnsavedGuard(dirty: boolean, label: string, onDiscard?: () =>
     guard?.register(id, { label, discard: () => discard.current?.() });
     return release;
   }, [dirty, guard, id, label, release]);
-  return release;
+  return useMemo(() => ({ release }), [release]);
 }

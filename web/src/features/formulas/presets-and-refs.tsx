@@ -1,6 +1,3 @@
-/**
- * 公式库辅助模块：工作流引用卡片与结构化报错横幅。
- */
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, GitBranch, RefreshCw } from "lucide-react";

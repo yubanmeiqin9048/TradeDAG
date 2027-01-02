@@ -1,6 +1,3 @@
-/**
- * 右侧宽屏抽屉：补录券商证据（单次补录意图独立生成 evidence_id，结果未知重试沿用同一身份）。
- */
 import { Check, Plus, Sparkles, X } from "lucide-react";
 import { useMemo, useState } from "react";
 

@@ -1,8 +1,3 @@
-/**
- * 写请求的执行状态。useAction 用于不带命令身份的写请求，只记录进行中与失败状态；
- * useCommand 用于带 Idempotency-Key 的命令：一次用户意图对应一个命令身份，首次执行生成键；结果未知（网络中断、commit_unknown、5xx）时
- * 重试复用同一键，成功或被后端明确拒绝（4xx，未落库）后换新键，避免修改输入后用旧键提交不同请求体。
- */
 import { useCallback, useRef, useState } from "react";
 
 import { ApiError, newCommandKey } from "@/shared/api/client";
@@ -15,11 +10,9 @@ export interface Action<A extends unknown[], T> {
 }
 
 export interface Command<A extends unknown[], T> extends Action<A, T> {
-  /** 上次失败结果未知：下次执行沿用原请求身份。 */
   uncertain: boolean;
 }
 
-/** 是否可能已落库：未收到回应、后端声明结果未知或服务端错误。 */
 export function isUncertain(error: ApiError): boolean {
   return error.status === 0 || error.status >= 500 || error.problem.code === "commit_unknown";
 }
@@ -28,7 +21,6 @@ function toApiError(e: unknown): ApiError {
   return e instanceof ApiError ? e : new ApiError(0, { code: "read_failed", message: "请求未完成" });
 }
 
-/** 执行不带命令身份的写请求，记录进行中与失败状态；失败时 run 返回 undefined。 */
 export function useAction<A extends unknown[], T>(
   action: (...args: A) => Promise<T>,
   onUncertain?: () => void,
@@ -59,7 +51,6 @@ export function useAction<A extends unknown[], T>(
   return { run, pending, error, reset };
 }
 
-/** 执行带 Idempotency-Key 的命令，按上述规则管理请求身份。 */
 export function useCommand<A extends unknown[], T>(
   action: (key: string, ...args: A) => Promise<T>,
 ): Command<A, T> {

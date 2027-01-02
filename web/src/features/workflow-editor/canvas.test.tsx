@@ -603,23 +603,19 @@ it("在异步 ResizeObserver 下多次重渲染不会清空节点测量与句柄
 
     const { container, rerender } = render(buildTree());
 
-    // 模拟刚进入编辑器时异步接口回包触发多次重渲染，发生在首次 ResizeObserver 回调之前
     rerender(buildTree({ selection: { node: "s1" } }));
     rerender(buildTree({ selection: undefined, flagged: new Set(["r1"]) }));
 
-    // 浏览器完成首次布局测量后，连线应当稳定渲染
     flushResizeObserver();
     expect(container.querySelector('[data-edge-id="e-start"]')).not.toBeNull();
     expect(container.querySelector('[data-edge-id="e-data"]')).not.toBeNull();
 
-    // 后续重渲染（即使不再触发 ResizeObserver）连线不得消失或闪烁，且不应触发二次重新观测
     expect(pending.size).toBe(0);
     rerender(buildTree({ selection: { node: "r1" }, flagged: new Set() }));
     expect(container.querySelector('[data-edge-id="e-start"]')).not.toBeNull();
     expect(container.querySelector('[data-edge-id="e-data"]')).not.toBeNull();
     expect(pending.size).toBe(0);
 
-    // 切换到只读态重渲染同样保留测量与连线
     rerender(buildTree({ editable: false, selection: { node: "t1" } }));
     expect(container.querySelector('[data-edge-id="e-start"]')).not.toBeNull();
     expect(container.querySelector('[data-edge-id="e-data"]')).not.toBeNull();
@@ -658,7 +654,6 @@ it("拖拽便签右下角与分组左上角缩放手柄时框尺寸和位置随�
     toJSON: () => {},
   });
 
-  // 1. 便签右下角缩放：拖拽过程中松手前即应实时变化
   const noteNode = container.querySelector('[data-id="ann::note-1"]') as HTMLElement;
   const noteHandle = noteNode.querySelector(
     ".react-flow__resize-control.handle.bottom.right",
@@ -684,10 +679,8 @@ it("拖拽便签右下角与分组左上角缩放手柄时框尺寸和位置随�
   expect(noteNode.style.width).toBe("280px");
   expect(noteNode.style.height).toBe("144px");
 
-  // 连续拖动验证：重渲染不会在缩放过程中重置或中断拖拽手柄
   dispatchMouse(window, "mousemove", { clientX: 1016, clientY: 448 });
 
-  // 松手前：尺寸已随鼠标实时变化（+80, +48），且尚未触发最终提交
   expect(noteNode.style.width).toBe("320px");
   expect(noteNode.style.height).toBe("168px");
   expect(onUpdateAnnotation).not.toHaveBeenCalled();
@@ -700,7 +693,6 @@ it("拖拽便签右下角与分组左上角缩放手柄时框尺寸和位置随�
     height: 168,
   });
 
-  // 2. 分组左上角缩放：同时实时更新位置与尺寸，松手后清理临时位姿
   onUpdateAnnotation.mockClear();
   rerender(
     <TooltipProvider>
@@ -733,7 +725,6 @@ it("拖拽便签右下角与分组左上角缩放手柄时框尺寸和位置随�
 
   dispatchMouse(window, "mousemove", { clientX: 56, clientY: 56 });
 
-  // 松手前：分组位置向右向下移动，尺寸同步缩小（600-40=560, 240-32=208）
   expect(groupNode.style.width).toBe("560px");
   expect(groupNode.style.height).toBe("208px");
   expect(groupNode.style.transform).toContain("translate(56px,56px)");
@@ -746,6 +737,5 @@ it("拖拽便签右下角与分组左上角缩放手柄时框尺寸和位置随�
     width: 560,
     height: 208,
   });
-  // 松手后临时拖拽偏移已清理，回退到受控 props 坐标（测试未回写 graph）
   expect(groupNode.style.transform).toContain("translate(16px,24px)");
 });

@@ -1,4 +1,3 @@
-/** 从真实 Python 路由导出 OpenAPI，再生成前端类型；不启动工作台。 */
 import { spawnSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";

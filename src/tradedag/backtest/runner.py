@@ -1,8 +1,3 @@
-"""
-精简历史回测执行器：直接驱动统一 WorkflowEngine、BacktestRoundEnv、纯内存 LedgerState、WatchlistState
-与历史撮合器 sim_historical，零重复节点求值与零影子账本，产出不可变 BacktestRunArtifact。
-"""
-
 from __future__ import annotations
 
 import copy
@@ -198,9 +193,7 @@ def _exposure(
 
 
 class BacktestStoppedError(Exception):
-    """
-    回测任务收到用户协作取消或宿主退出信号时抛出的内部停止异常。
-    """
+    pass
 
 
 class SourcesBackendAdapter:

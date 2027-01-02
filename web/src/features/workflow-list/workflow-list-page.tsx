@@ -350,7 +350,6 @@ export function WorkflowListPage({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4 sm:px-6">
       <div className="mx-auto flex w-full max-w-[1360px] flex-col gap-4">
-        {/* 顶部概览带：工作流与触发入口双维度汇总 */}
         <section
           aria-label="工作流态势概览"
           className="grid grid-cols-2 divide-x divide-y divide-border-soft overflow-hidden rounded-xl border border-border-soft bg-card shadow-surface sm:grid-cols-4 sm:divide-y-0"
@@ -432,7 +431,6 @@ export function WorkflowListPage({
           </Banner>
         )}
 
-        {/* 工具筛选条 */}
         <div className="flex flex-wrap items-center gap-2">
           <ToggleGroup
             value={[filter]}
@@ -509,7 +507,6 @@ export function WorkflowListPage({
 
         {error && workflows.length > 0 && <ErrorBanner error={error} />}
 
-        {/* 主表格列表 */}
         {loading && workflows.length === 0 ? (
           <div className="rounded-xl border border-border-soft bg-card p-4 shadow-surface">
             <div className="space-y-3">

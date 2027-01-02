@@ -1,8 +1,3 @@
-"""
-历史回测撮合场所：统一标准模式（1 分钟线 + 滑点 + 集合竞价）与精细模式（逐笔历史分笔成交）撮合器。
-通过 HistoricalMatchHost 与 HistoricalMarketView 协议解耦回测沙箱实现。
-"""
-
 from __future__ import annotations
 
 from bisect import bisect_right
@@ -717,6 +712,16 @@ class FineBacktestMatcher:
             return
         self._match_checkpoint(sandbox, at_bj, eligible, mode="close_auction")
 
+    def _advance_trading_date(self, trading_date: date) -> None:
+        if self._trading_date == trading_date:
+            return
+        if self._trading_date is not None and trading_date < self._trading_date:
+            raise ValueError(f"精细撮合交易日不可回退: {trading_date} < {self._trading_date}")
+        self._day_books.clear()
+        self._continuous_cursors.clear()
+        self._seen_in_step.clear()
+        self._trading_date = trading_date
+
     def _get_day_book(
         self,
         sandbox: HistoricalMatchHost,
@@ -724,12 +729,7 @@ class FineBacktestMatcher:
         trading_date: date,
         deadline: datetime,
     ) -> _FineDayBook:
-        # 回测按交易日顺序推进，昨天的分笔和游标不会再参与撮合。
-        if trading_date != self._trading_date:
-            self._day_books.clear()
-            self._continuous_cursors.clear()
-            self._seen_in_step.clear()
-            self._trading_date = trading_date
+        self._advance_trading_date(trading_date)
         sec_key = _security_key(security)
         cached = self._day_books.get(sec_key)
         if cached is not None:

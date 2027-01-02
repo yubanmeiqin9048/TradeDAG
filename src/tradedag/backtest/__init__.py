@@ -1,7 +1,3 @@
-"""
-TradeDAG 历史回测、画布回放、绩效分析与异步回测服务公共出口。
-"""
-
 from tradedag.backtest.clock import (
     CLOSE_AUCTION_TIME,
     OPEN_AUCTION_TIME,

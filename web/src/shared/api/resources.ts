@@ -1,6 +1,3 @@
-/**
- * 工作台资源的类型化读取与命令。路径、参数、幂等头要求与响应类型全部直接消费 OpenAPI 合同（paths / operations / components）。
- */
 import { openapiCall, type OperationQuery } from "./client";
 import type { components } from "./schema";
 

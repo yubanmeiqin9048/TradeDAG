@@ -1,7 +1,3 @@
-"""
-同源静态资源托管；外层注入绝对资源目录，不依赖当前工作目录。
-"""
-
 from __future__ import annotations
 
 from pathlib import Path

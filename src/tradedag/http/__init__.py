@@ -1,7 +1,3 @@
-"""
-TradeDAG 本机 HTTP 接口层、OpenAPI 合同导出与静态构建挂载出口。
-"""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any

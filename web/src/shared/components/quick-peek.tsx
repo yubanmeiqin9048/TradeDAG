@@ -69,7 +69,6 @@ export function useQuickPeek() {
   return useContext(QuickPeekContext);
 }
 
-/** 通用速览触发器：在 Provider 内打开右侧速览抽屉，否则降级为带来源返回的链接。 */
 export function PeekLink({
   target,
   className,

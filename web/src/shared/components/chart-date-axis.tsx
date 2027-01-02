@@ -7,7 +7,6 @@ export interface ChartDateSelection {
   onSelectDate?: (tradingDate: string) => void;
 }
 
-/** 多张图共用同一悬停日期时传入，由父组件持有状态实现十字线联动。 */
 export interface ChartHoverSync {
   hoverDate?: string | null;
   onHoverDate?: (tradingDate: string | null) => void;
@@ -19,20 +18,14 @@ interface DateAxisProps extends ChartDateSelection, ChartHoverSync {
   width: number;
   height: number;
   bars?: boolean;
-  /** 是否绘制底部日期刻度；上下叠放的图只让最下面一张显示。 */
   labels?: boolean;
 }
 
-/**
- * 量取容器实际像素宽度，让 SVG 的 viewBox 与渲染尺寸一致：曲线铺满卡片，字号与线宽不随缩放变形。
- * 测试环境或首帧无法量取时回退到 `fallback`。
- */
 export function useChartWidth(fallback: number) {
   const [ref, size] = useChartSize(fallback, 0);
   return [ref, size.width] as const;
 }
 
-/** 同时量取宽高，供高度随父容器伸缩的图表使用；量不到时回退到给定尺寸。 */
 export function useChartSize(fallbackWidth: number, fallbackHeight: number) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: fallbackWidth, height: fallbackHeight });

@@ -1,8 +1,3 @@
-/**
- * 工作流整图快速控制钩子（暂停/恢复调度 + 整图实盘/模拟提交许可开关）：
- * - 供画布左上角下拉面板与首页总览「工作流快览」共用；
- * - 暂停调度与禁止提交一键生效；允许提交（实盘/模拟）必须经 ConfirmDialog 二次确认，守住安全防线。
- */
 import { useState } from "react";
 
 import { api, type TradingEnvironment, type Workflow } from "@/shared/api/resources";

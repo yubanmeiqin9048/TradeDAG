@@ -1,9 +1,3 @@
-/**
- * 触发入口状态与调度摘要的纯计算模块：
- * - 统一输出顶栏状态胶囊、悬停速览排序、下一批同时触发分组与画布触发节点摘要；
- * - 所有时间按北京时间（Asia/Shanghai）展示；秒数为 :00 时省略秒，非整分保留精确到秒；
- * - 严格按精确到秒的触发时刻判断同批并发数量（×N），不与总入口数混淆。
- */
 import type { EntryOverview, ScheduleSkip } from "@/shared/api/resources";
 import { ORDER_EVENT_KIND_LABEL, ORDER_EVENT_KIND_SHORT, type Tone } from "./labels";
 
@@ -42,18 +36,15 @@ function getBeijingParts(date: Date): BeijingDateParts | null {
   };
 }
 
-/** 仅当秒为 :00 时省略秒，如 09:26:00 → 09:26，09:25:30 保持 09:25:30。 */
 export function trimZeroSeconds(clock: string): string {
   const trimmed = clock.trim();
   return /^(\d{2}:\d{2}):00$/.test(trimmed) ? trimmed.slice(0, 5) : trimmed;
 }
 
-/** 去重并按北京时间顺序排列每日指定时刻。 */
 export function uniqueSortedDailyTimes(times: readonly string[]): string[] {
   return [...new Set(times.map((t) => t.trim()).filter(Boolean))].sort();
 }
 
-/** 紧凑调度规则文案，供画布触发节点与悬停速览使用。 */
 export function formatScheduleCompact(schedule: EntryOverview["schedule"]): string {
   switch (schedule.mode) {
     case "manual":
@@ -85,7 +76,6 @@ export function formatScheduleCompact(schedule: EntryOverview["schedule"]): stri
   }
 }
 
-/** 完整调度规则文案，供入口检视抽屉与详细提示使用。 */
 export function formatScheduleFull(schedule: EntryOverview["schedule"]): string {
   switch (schedule.mode) {
     case "manual":
@@ -123,16 +113,12 @@ export function formatSkipReason(skip: ScheduleSkip): string {
 }
 
 export interface NextTriggerDisplay {
-  /** 胶囊与节点卡片使用的紧凑时间：今日 09:26 → "09:26"，非今日 → "12/21 09:26"。 */
   short: string;
-  /** 悬停速览使用的完整时间：今日 → "今日 09:26"，非今日 → "12/21 09:26"。 */
   full: string;
   isToday: boolean;
-  /** 精确到秒的数值键（Unix 秒），用于判断多个入口是否同一时刻触发。 */
   secondKey: number;
 }
 
-/** 将下次预定时间按北京时间格式化；无效时间返回 null。 */
 export function formatNextTrigger(iso: string | null | undefined, now: Date = new Date()): NextTriggerDisplay | null {
   if (!iso) return null;
   const target = new Date(iso);
@@ -165,9 +151,7 @@ export interface EntryStateDescriptor {
   tone: Tone;
   pulse: boolean;
   scheduleCompact: string;
-  /** 节点柔舱与速览行展示的当前触发状态文案。 */
   triggerLine: string;
-  /** 悬停速览右列精简时间/状态文案。 */
   hoverRightText: string;
   next: NextTriggerDisplay | null;
 }
@@ -279,21 +263,14 @@ export interface EntrySummaryItem {
 }
 
 export interface WorkflowTriggerSummary {
-  /** 顶栏按钮主文案（不含右侧总数 CountBadge）。 */
   capsuleLabel: string;
-  /** 是否以等宽数字渲染胶囊文案（含时间或倍率时启用）。 */
   tabular: boolean;
   tone: Tone;
   pulse: boolean;
-  /** 是否回退显示播放图标（无明确运行/调度点态，如加载中、无入口、纯手动）。 */
   showPlayIcon: boolean;
-  /** 辅助状态说明（例如悬停速览顶部标题）。 */
   headline: string;
-  /** 额外提示（如部分入口暂停或受阻数量）。 */
   cautionNote: string | null;
-  /** 属于最近同一触发时刻的入口 ID 集合。 */
   nextBatchIds: Set<string>;
-  /** 按紧迫度排序的入口明细，供悬停速览渲染。 */
   items: EntrySummaryItem[];
 }
 

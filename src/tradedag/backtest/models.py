@@ -1,7 +1,3 @@
-"""
-历史回测与画布回放的配置、假设披露、回测单元核算及逐日逐轮追溯契约。
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass

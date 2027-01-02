@@ -69,10 +69,8 @@ describe("Ticket #271 集合统计、组合排序与截取 UI", () => {
 
     render(<Harness />);
 
-    // Single-term sort does NOT show multi-term 排序方式 selector
     expect(screen.queryByRole("radiogroup", { name: "排序方式" })).not.toBeInTheDocument();
 
-    // Enable inline top_n
     const topToggle = screen.getByRole("checkbox", { name: "仅保留前 N 只" });
     fireEvent.click(topToggle);
     expect(latest.top_n).toBe(10);
@@ -81,7 +79,6 @@ describe("Ticket #271 集合统计、组合排序与截取 UI", () => {
     expect(latest.top_n).toBe(3);
     expect(nodeSummary(latest, CATALOG)).toContain("前 3 只");
 
-    // Add 2nd term -> shows 逐项排序 / 加权评分
     fireEvent.click(screen.getByRole("button", { name: "添加排序项" }));
     expect(latest.terms).toHaveLength(2);
     expect(latest.method).toBe("lexicographic");
@@ -90,13 +87,11 @@ describe("Ticket #271 集合统计、组合排序与截取 UI", () => {
     expect(within(modeGroup).getByRole("radio", { name: "逐项排序" })).toBeChecked();
     expect(within(modeGroup).getByRole("radio", { name: "加权评分" })).toBeInTheDocument();
 
-    // Switch to weighted -> weight inputs appear
     fireEvent.click(within(modeGroup).getByRole("radio", { name: "加权评分" }));
     expect(latest.method).toBe("weighted");
     expect(screen.getAllByLabelText("权重").length).toBeGreaterThanOrEqual(1);
     expect(nodeSummary(latest, CATALOG)).toContain("加权评分");
 
-    // Remove 2nd term -> collapses back to 1-term lexicographic sort
     const removeButtons = screen.getAllByRole("button", { name: "删除排序项" });
     fireEvent.click(removeButtons[removeButtons.length - 1]!);
     expect(latest.terms).toHaveLength(1);
@@ -144,7 +139,6 @@ describe("Ticket #271 集合统计、组合排序与截取 UI", () => {
     const statSelect = screen.getByRole("combobox", { name: /统计类型/ });
     expect(statSelect).toBeInTheDocument();
 
-    // Switch to match_ratio -> condition sub-editor appears with denominator tooltip
     await selectOption(statSelect, "满足条件占比");
     expect(latest.fields[0]?.kind).toBe("field");
     if (latest.fields[0]?.kind === "field") {
@@ -157,7 +151,6 @@ describe("Ticket #271 集合统计、组合排序与截取 UI", () => {
     fireEvent.focus(screen.getByRole("button", { name: "统计类型说明" }));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(/有效.*分母/);
 
-    // Switch to share_of_sum -> target value editor appears
     await selectOption(statSelect, "个体占总和比例");
     if (latest.fields[0]?.kind === "field" && latest.fields[0].value.kind === "set_stat") {
       expect(latest.fields[0].value.stat).toBe("share_of_sum");

@@ -1,7 +1,3 @@
-"""
-账户与归属 HTTP 路由；普通查询仅读取保存结果，不触发外部终端采集，主动核对与归属确认交由外层编排执行。
-"""
-
 from __future__ import annotations
 
 from typing import Annotated, Protocol

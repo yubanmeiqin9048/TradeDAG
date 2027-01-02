@@ -20,7 +20,6 @@ const CHANGE_BADGE = {
   deleted: ["删除", "fail"],
 } as const;
 
-/** 将受影响入口列表浓缩为工具条胶囊文案，优先暴露删除风险。 */
 export function summarizeEntryImpact(entries: EntryImpact[]): string {
   if (!entries.length) return "无入口影响";
   let deleted = 0;
@@ -83,7 +82,6 @@ export function EntryImpactSummary({ entries, saved = false }: { entries: EntryI
   );
 }
 
-/** 随草稿预览，先前草稿的迟到结果不能覆盖当前列表。保存回执使用写事务内的实际范围。 */
 export function EntryImpactPreview({ load }: { load: () => Promise<EntryImpact[]> }) {
   const [entries, setEntries] = useState<EntryImpact[]>();
   const [error, setError] = useState<string>();
@@ -124,9 +122,7 @@ export function EntryImpactPopover({
   load,
   savedEntries,
 }: {
-  /** 草稿存在有效结构修改时传入预览加载函数；为空时不发预览请求。 */
   load?: () => Promise<EntryImpact[]>;
-  /** 保存完成后且草稿未再修改时展示的写事务回执。 */
   savedEntries?: EntryImpact[];
 }) {
   const [entries, setEntries] = useState<EntryImpact[]>();

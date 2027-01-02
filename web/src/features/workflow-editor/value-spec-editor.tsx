@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, ChevronDown, ChevronRight, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { ApiError } from "@/shared/api/client";
 import { availableFieldsQueryOptions } from "@/shared/api/queries";
 import {
   api,
@@ -198,10 +199,6 @@ function toExternalFields(fields: readonly AvailableField[]): ExternalFieldSpec[
   }));
 }
 
-/**
- * 读取当前编辑节点处可用业务字段：在具备 workflowId 与草稿图时由后端 POST /workflows/{id}/fields 统一计算，
- * 未提供 workflowId 时优先使用注入字段列表，否则仅回退静态行情字段（不再在前端重复推导整图字段能力）。
- */
 export function useAvailableFields(
   editorContext: EditorContext | undefined,
   fieldIndex?: number | null,
@@ -248,10 +245,6 @@ export function useAvailableFields(
   return fallbackFields;
 }
 
-/**
- * 可搜索业务字段选择器；支持“选择字段引用”与“向表达式插入字段”两种模式。
- * 仅在异源同名冲突时通过 display_label 标明来源节点。
- */
 export function SearchableFieldPicker({
   fields,
   mode,
@@ -353,10 +346,6 @@ export function SearchableFieldPicker({
   );
 }
 
-/**
- * 统一内联表达式编辑器：复用通用 FormulaEditor（语法着色、函数签名、上下文可用字段补全与轻量诊断），
- * 并提供「插入字段」快捷面板。
- */
 export function InlineExpressionEditor({
   value,
   fields,
@@ -425,7 +414,6 @@ export function InlineExpressionEditor({
   );
 }
 
-/** 可选参考证券或指数选择器：默认折叠为单行摘要「当前股票」，按需展开切换参考指数或自定义代码。 */
 export function ReferenceSecurityPicker({
   security,
   ariaPrefix = "",
@@ -835,7 +823,6 @@ export function MissingFallbackEditor({
   );
 }
 
-/** 公式参数绑定编辑器：支持每个参数在「固定数值」与「动态字段/内联表达式」间切换。 */
 export function FormulaParameterBindings({
   def,
   use,
@@ -982,10 +969,6 @@ export function FormulaParameterBindings({
   );
 }
 
-/**
- * 统一 ValueSpec 编辑器：支持常量（含 % <-> 0.2 单位换算）、可搜索字段引用、
- * 内联表达式（复用 FormulaEditor 与可用字段补全/插入）和公式输出（含动态参数绑定与参考指数）。
- */
 export function ValueSpecEditor({
   value,
   formulas,
@@ -1375,6 +1358,7 @@ function ExpressionSubEditor({
 }) {
   const prefix = ariaPrefix ? `${ariaPrefix} ` : "";
   const [liveReq, setLiveReq] = useState<{ text: string; req: FormulaInputRequirement } | null>(null);
+  const [inspectError, setInspectError] = useState<string | null>(null);
   const valueRef = useRef(value);
   valueRef.current = value;
   const onChangeRef = useRef(onChange);
@@ -1390,6 +1374,7 @@ function ExpressionSubEditor({
     const trimmed = value.text.trim();
     if (!trimmed) {
       setLiveReq(null);
+      setInspectError(null);
       return;
     }
     const controller = new AbortController();
@@ -1402,6 +1387,7 @@ function ExpressionSubEditor({
       )
         .then((res) => {
           if (controller.signal.aborted || !res?.input_requirement) return;
+          setInspectError(null);
           const req = res.input_requirement;
           setLiveReq({ text: trimmed, req });
           const cur = valueRef.current;
@@ -1424,8 +1410,13 @@ function ExpressionSubEditor({
             });
           }
         })
-        .catch(() => {
-          // 语法未写完或离线测试未 mock 时保持已有配置，避免编辑闪烁
+        .catch((err: unknown) => {
+          if (controller.signal.aborted) return;
+          if (err instanceof ApiError && err.problem.code === "invalid") {
+            setInspectError(null);
+            return;
+          }
+          setInspectError(err instanceof Error ? err.message : "表达式输入要求检查失败");
         });
     }, 250);
     return () => {
@@ -1459,6 +1450,11 @@ function ExpressionSubEditor({
         searchAriaLabel={`${prefix}搜索待插入字段`}
         onChange={(text) => onChange({ ...value, text })}
       />
+      {inspectError && (
+        <p role="alert" className="text-2xs text-destructive">
+          表达式输入检查失败：{inspectError}
+        </p>
+      )}
       <ReferenceSecurityPicker
         security={value.security}
         ariaPrefix={ariaPrefix}

@@ -1,6 +1,3 @@
-/**
- * 横幅与内联警示条：统一页面顶部状态条与命令错误提示，支持内联快捷操作。
- */
 import { AlertCircle, AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -35,7 +32,6 @@ export function Banner({
   children,
 }: {
   tone?: BannerTone;
-  /** strip 为通栏顶条，inline 为带圆角的卡片内警示条。 */
   variant?: "strip" | "inline";
   icon?: boolean;
   action?: ReactNode;
@@ -61,7 +57,6 @@ export function Banner({
   );
 }
 
-/** 统一写请求错误条：区分 commit_unknown（结果未知，需核对后再决定是否重试）与普通错误。 */
 export function ErrorBanner({
   error,
   className,

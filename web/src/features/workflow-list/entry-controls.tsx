@@ -849,5 +849,3 @@ export function OrchestrateView({
     </div>
   );
 }
-
-/** 节点摘要所需目录；与图编辑器共用同一摘要函数，两种模式显示一致。 */

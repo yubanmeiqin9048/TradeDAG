@@ -114,15 +114,16 @@ export function useFieldCatalog(): FieldCatalog {
   return useSyncExternalStore(subscribeFieldCatalog, getFieldCatalog, getFieldCatalog);
 }
 
-/** 工作台字段、语言与节点目录的 TanStack Query 定义：拉取成功后同步写入模块镜像供纯逻辑函数同步读取。 */
-export function fieldCatalogQueryOptions() {
+async function fetchAndSyncFieldCatalog(signal: AbortSignal): Promise<FieldCatalog> {
+  const catalog = await api.fieldCatalog(signal);
+  setFieldCatalog(catalog);
+  return catalog;
+}
+
+export function syncFieldCatalogQueryOptions() {
   return workbenchQueryOptions<FieldCatalog>({
     queryKey: queryKeys.fieldCatalog,
-    queryFn: async (signal) => {
-      const catalog = await api.fieldCatalog(signal);
-      setFieldCatalog(catalog);
-      return catalog;
-    },
+    queryFn: fetchAndSyncFieldCatalog,
     staleTime: Infinity,
     gcTime: Infinity,
     ...(preloaded ? { initialData: preloaded } : {}),

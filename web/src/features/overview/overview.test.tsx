@@ -18,7 +18,7 @@ import {
   type Workflow,
 } from "@/shared/api/resources";
 import { toast } from "@/shared/ui/toast";
-import { resetEnvironmentFilter } from "@/shared/hooks/use-environment-filter";
+import { resetEnvironmentFilterForTest } from "@/shared/hooks/use-environment-filter";
 
 const NOW = "2026-11-24T02:05:00+00:00";
 
@@ -569,7 +569,7 @@ afterEach(() => {
   toast.clear();
   window.location.hash = "";
   localStorage.removeItem("workbench.overview.analytics.collapsed");
-  resetEnvironmentFilter();
+  resetEnvironmentFilterForTest();
   vi.restoreAllMocks();
 });
 
@@ -1252,7 +1252,6 @@ it("明细四表支持统一列头与排序方向切换、移除旧 best/worst �
   const detailSection = await screen.findByRole("region", { name: "交易收益明细分析" });
   expect(await within(detailSection).findByText("SZ000002")).toBeInTheDocument();
 
-  // 买入表：默认按买入日降序，无冗余升降序按钮，翻到第 2 页后切列头重置回 offset=0
   expect(within(detailSection).queryByRole("button", { name: /点击切换为/ })).not.toBeInTheDocument();
   expect(within(detailSection).getByRole("columnheader", { name: "买入日期" })).toHaveAttribute(
     "aria-sort",
@@ -1277,7 +1276,6 @@ it("明细四表支持统一列头与排序方向切换、移除旧 best/worst �
     "descending",
   );
 
-  // 持仓表：无冗余升降序按钮，支持按持有天数排序与方向切换
   fireEvent.click(within(detailSection).getByRole("tab", { name: /当前持仓/ }));
   expect(await within(detailSection).findByText("万科A")).toBeInTheDocument();
   expect(within(detailSection).queryByRole("button", { name: /点击切换为/ })).not.toBeInTheDocument();
@@ -1300,7 +1298,6 @@ it("明细四表支持统一列头与排序方向切换、移除旧 best/worst �
     "descending",
   );
 
-  // 平仓表：无旧 盈利最高/亏损最大 及冗余升降序按钮；按盈亏额 + 列头双向切换
   fireEvent.click(within(detailSection).getByRole("tab", { name: /每笔平仓收益/ }));
   expect(await within(detailSection).findByText("SH600001")).toBeInTheDocument();
   expect(within(detailSection).queryByRole("button", { name: "盈利最高" })).not.toBeInTheDocument();
@@ -1350,7 +1347,6 @@ it("明细四表支持统一列头与排序方向切换、移除旧 best/worst �
     "ascending",
   );
 
-  // 归因表：无冗余升降序按钮，支持列头排序与 aria-sort
   fireEvent.click(within(detailSection).getByRole("tab", { name: /多维归因/ }));
   expect(await within(detailSection).findByText("+1,135.50")).toBeInTheDocument();
   expect(within(detailSection).queryByRole("button", { name: /点击切换为/ })).not.toBeInTheDocument();

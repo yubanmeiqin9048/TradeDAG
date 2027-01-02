@@ -188,7 +188,7 @@ export function GraphEditor({
   const json = JSON.stringify(graph);
   const dirty = json !== baseline;
   const hasUnsavedChanges = dirty || hasServerDraft;
-  const releaseGuard = useUnsavedGuard(hasUnsavedChanges, `工作流「${wf.name}」节点图`);
+  const { release: releaseGuard } = useUnsavedGuard(hasUnsavedChanges, `工作流「${wf.name}」节点图`);
   const structuralDirty = structure !== baseStructure;
 
   const dry = useDryRun({
@@ -380,8 +380,9 @@ export function GraphEditor({
       if (res) {
         draftVersionRef.current = Math.max(draftVersionRef.current, res.draft_version ?? nextVersion);
       }
-    } catch {
-      // ignore network failure when resetting local unsaved state
+    } catch (err) {
+      toast.error("放弃草稿失败", err instanceof Error ? err.message : "服务端未能删除草稿，请稍后重试");
+      return;
     } finally {
       setDiscardingDraft(false);
     }

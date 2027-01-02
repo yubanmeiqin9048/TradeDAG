@@ -1,7 +1,3 @@
-/**
- * 确认弹窗（基于 Base UI AlertDialog）：用于授权、归档、放弃未保存修改等高风险或不可逆操作，
- * 替代原生 window.confirm，保持主题一致且不阻塞事件流与倒计时。
- */
 import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { AlertTriangle } from "lucide-react";
 import { useRef, type ReactNode } from "react";
@@ -22,7 +18,6 @@ export interface ConfirmDialogProps {
   onConfirm: () => void | Promise<void>;
 }
 
-/** 标准化二次确认弹窗：区分普通与危险（如实盘授权、撤单、归档、丢弃修改）语气。 */
 export function ConfirmDialog({
   open,
   onOpenChange,

@@ -37,10 +37,6 @@ export interface DryRunControlProps {
   onReset: () => void;
 }
 
-/**
- * 顶栏紧凑试运行分体按钮：平时不占纵向画布高度，一键执行试运行；
- * 点击右侧下拉可切换入口、选择/手填事件样本或重置试运行会话。
- */
 export function DryRunControl({
   graph,
   hasUnsavedChanges,

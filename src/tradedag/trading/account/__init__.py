@@ -1,7 +1,3 @@
-"""
-账户核对与资源推算子包：AccountService、AccountReadiness、AccountCollection 与账户域 schema。
-"""
-
 from __future__ import annotations
 
 from tradedag.trading.account._sql import ACCOUNT_SCHEMA, AccountBaselineRecord, CollectionCoverage

@@ -65,7 +65,7 @@ import {
   routeSummary,
 } from "@/features/workflow-editor/lib/route-rules";
 import { PLAN_OUTCOME } from "./run-history";
-import { num, outputPortLabel } from "./run-members";
+import { formatRunMetric, outputPortLabel } from "./run-members";
 
 export type NodeCatalog = SummaryCatalog;
 
@@ -101,7 +101,7 @@ function formatMeasurement(m?: ComparisonMeasurement | null, isSignal = false): 
   if (isSignal) {
     return m.left_value == null ? "缺失" : m.left_value !== 0 ? "是" : "否";
   }
-  const fmt = (v: number | null | undefined) => (v == null ? "缺失" : num(v));
+  const fmt = (v: number | null | undefined) => (v == null ? "缺失" : formatRunMetric(v));
   if (m.upper_value != null) {
     return `${fmt(m.left_value)} vs [${fmt(m.right_value)}, ${fmt(m.upper_value)}]`;
   }
@@ -440,7 +440,7 @@ export function MemberTracePanel({
                         (hop.holdings?.length ?? 0) > 0) && (
                         <div className="flex flex-wrap gap-3 pl-7 font-mono text-2xs text-muted-foreground tabular-nums">
                           {hop.rank != null && <span>名次 #{hop.rank}</span>}
-                          {hop.score != null && <span>评分 {num(hop.score)}</span>}
+                          {hop.score != null && <span>评分 {formatRunMetric(hop.score)}</span>}
                           {hop.strategy_hit_count != null && <span>命中 {hop.strategy_hit_count} 个策略</span>}
                           {(hop.source_ids?.length ?? 0) > 0 && (
                             <span>来源 {(hop.source_ids ?? []).map((sid) => strategyLabel(sid, catalog)).join("、")}</span>
@@ -499,7 +499,6 @@ export function evaluationLeaves(item: ConditionEvaluation): ConditionEvaluation
   return item.kind === "group" ? item.items.flatMap(evaluationLeaves) : [item];
 }
 
-/** 成员展开区顶部的节点配置/选择条件说明条目。 */
 export function nodeConfigDetails(
   node: GraphNode | undefined,
   nodes: GraphNode[],
@@ -822,7 +821,7 @@ export function RunStockSearchFloat({
                                     </Badge>
                                   )}
                                   {hop.rank != null && <span className="font-mono text-muted-foreground tabular-nums">第 {hop.rank} 名</span>}
-                                  {hop.score != null && <span className="font-mono text-muted-foreground tabular-nums">分 {num(hop.score)}</span>}
+                                  {hop.score != null && <span className="font-mono text-muted-foreground tabular-nums">分 {formatRunMetric(hop.score)}</span>}
                                   {hop.watchlist_snapshot && (
                                     <span className="font-mono text-muted-foreground tabular-nums">
                                       入池价 {hop.watchlist_snapshot.entry_price != null ? formatPrice(hop.watchlist_snapshot.entry_price, match.security) : "不可算"}

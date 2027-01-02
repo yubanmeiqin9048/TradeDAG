@@ -68,13 +68,6 @@ _CACHE_DDL = (
 
 
 class SourceHistoryCacheStore:
-    """
-    独立于正式业务库的本地选股响应存储库（`source_history_cache.sqlite3`）。
-
-    统一保存已确认的时点终态响应（`source_snapshots`，供正式、试运行与回测共用）与当日运行态进度
-    （`source_progress`）；不随工作台备份导出，删除后可自动重建。
-    """
-
     def __init__(
         self,
         directory: Path,
@@ -117,9 +110,6 @@ class SourceHistoryCacheStore:
         return self._conn
 
     def close(self) -> None:
-        """
-        关闭底层 SQLite 连接；重复调用安全幂等。
-        """
         with self._lock:
             if self._closed:
                 return
@@ -129,9 +119,6 @@ class SourceHistoryCacheStore:
                 self._conn = None
 
     def get_snapshot(self, plugin_id: str, strategy_id: str, trading_date: date) -> CachedSourceSnapshot | None:
-        """
-        查询指定插件、策略与交易日的已归档时点终态响应，未命中时返回 None。
-        """
         with self._lock:
             conn = self._require_conn()
             row = conn.execute(
@@ -153,9 +140,6 @@ class SourceHistoryCacheStore:
         )
 
     def put_snapshot(self, snapshot: CachedSourceSnapshot) -> None:
-        """
-        保存或覆盖单条已确认的时点终态响应。
-        """
         payload = _MEMBERS.dump_json(snapshot.members).decode("utf-8")
         stored_at = datetime.now(UTC).isoformat()
         with self._lock:
@@ -184,9 +168,6 @@ class SourceHistoryCacheStore:
             )
 
     def get_progress(self, plugin_id: str, strategy_id: str, trading_date: date) -> Publication | None:
-        """
-        查询当日运行态观测进度或非时点快照，不存在时返回 None。
-        """
         with self._lock:
             conn = self._require_conn()
             row = conn.execute(
@@ -199,9 +180,6 @@ class SourceHistoryCacheStore:
         return _PUBLICATION.validate_json(row[0]) if row is not None else None
 
     def save_progress(self, plugin_id: str, strategy_id: str, trading_date: date, value: Publication) -> None:
-        """
-        保存或更新当日运行态观测进度或非时点快照。
-        """
         payload = _PUBLICATION.dump_json(value).decode("utf-8")
         stored_at = datetime.now(UTC).isoformat()
         with self._lock:
@@ -217,9 +195,6 @@ class SourceHistoryCacheStore:
             )
 
     def get_advice_snapshot(self, plugin_id: str, trading_date: date) -> CachedAdviceSnapshot | None:
-        """
-        查询指定插件与交易日的已归档时点仓位建议快照，未命中时返回 None。
-        """
         with self._lock:
             conn = self._require_conn()
             row = conn.execute(
@@ -240,9 +215,6 @@ class SourceHistoryCacheStore:
         )
 
     def put_advice_snapshot(self, snapshot: CachedAdviceSnapshot) -> None:
-        """
-        保存或覆盖单条已确认的时点仓位建议快照。
-        """
         stored_at = datetime.now(UTC).isoformat()
         with self._lock:
             conn = self._require_conn()
@@ -269,9 +241,6 @@ class SourceHistoryCacheStore:
             )
 
     def get_advice_progress(self, plugin_id: str, trading_date: date) -> AdviceProgress | None:
-        """
-        查询当日运行态仓位建议进度或非时点快照，不存在时返回 None。
-        """
         with self._lock:
             conn = self._require_conn()
             row = conn.execute(
@@ -284,9 +253,6 @@ class SourceHistoryCacheStore:
         return _ADVICE_PROGRESS.validate_json(row[0]) if row is not None else None
 
     def save_advice_progress(self, plugin_id: str, trading_date: date, value: AdviceProgress) -> None:
-        """
-        保存或更新当日运行态仓位建议进度或非时点快照。
-        """
         payload = _ADVICE_PROGRESS.dump_json(value).decode("utf-8")
         stored_at = datetime.now(UTC).isoformat()
         with self._lock:
@@ -302,9 +268,6 @@ class SourceHistoryCacheStore:
             )
 
     def clear(self) -> None:
-        """
-        清空全部已保存的选股与仓位建议响应及运行态进度并回收磁盘空间。
-        """
         with self._lock:
             conn = self._require_conn()
             conn.execute("BEGIN IMMEDIATE")

@@ -1,7 +1,3 @@
-"""
-交易执行与核对管理路由。路径已包含工作台前缀，业务拒绝由应用层统一映射为 Problem 正文。
-"""
-
 from __future__ import annotations
 
 from datetime import datetime

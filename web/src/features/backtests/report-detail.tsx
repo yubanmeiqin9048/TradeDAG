@@ -60,7 +60,6 @@ interface ReportSectionTab {
   count?: number;
 }
 
-/** 顶部一级视图；账本和排查类视图在一级视图下再分二级。 */
 interface ReportSection {
   id: string;
   label: string;

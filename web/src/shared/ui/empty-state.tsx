@@ -1,6 +1,3 @@
-/**
- * 统一空状态：清晰区分“无数据”与“读取失败”，提供温和图标、说明和下一步操作入口。
- */
 import { AlertTriangle, CheckCircle2, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 

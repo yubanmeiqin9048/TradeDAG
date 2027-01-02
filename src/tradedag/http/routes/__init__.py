@@ -1,7 +1,3 @@
-"""
-工作台 HTTP 路由组聚合出口。
-"""
-
 from fastapi import APIRouter
 
 from tradedag.http.routes.account import router as account_router

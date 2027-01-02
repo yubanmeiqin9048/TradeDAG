@@ -471,7 +471,6 @@ function PluginsSkeleton() {
   );
 }
 
-/** 左栏：宿主已注册能力的插件选用（单选 / 多选）与终端就地连接核验。 */
 function CapabilitiesCard({
   overview,
   pluginNames,
@@ -848,7 +847,6 @@ function CapabilitySelectionRow({
   );
 }
 
-/** 右栏：插件切换条 + 当前插件元信息、能力就地启用与共享配置表单。 */
 function PluginsConfigCard({
   plugins,
   activePlugin,
@@ -1004,7 +1002,6 @@ function PluginsConfigCard({
   );
 }
 
-/** 选中插件的元信息、能力就地启用控制、依赖提示与跨能力共享配置表单。 */
 function PluginDetailBody({
   plugin,
   visible,

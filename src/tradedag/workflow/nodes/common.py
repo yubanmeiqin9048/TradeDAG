@@ -67,10 +67,6 @@ from ..models import (
 
 
 class AdvicePending(Exception):
-    """
-    节点读取外部仓位建议尚处于 pending 状态时向 WorkflowEngine 上抛的内部等待控制异常。
-    """
-
     def __init__(self, result: AdviceResult, wait_deadline: datetime, wait_reason: str) -> None:
         super().__init__("advice pending")
         self.result = result
@@ -79,11 +75,6 @@ class AdvicePending(Exception):
 
 
 def identity() -> str:
-    """
-    创建不携带业务含义的新标识。
-
-    :return: 32 位十六进制随机标识字符串。
-    """
     return uuid4().hex
 
 

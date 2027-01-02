@@ -145,7 +145,6 @@ describe("Event-driven TriggerNode (watchlist_event & order_event)", () => {
 
     renderWithRouter(<Harness />);
 
-    // Switch to watchlist_event
     await selectOption(screen.getByRole("combobox", { name: "调度模式" }), "股票池变化事件");
     expect(latest).toEqual(
       expect.objectContaining({
@@ -179,7 +178,6 @@ describe("Event-driven TriggerNode (watchlist_event & order_event)", () => {
       }),
     );
 
-    // Switch to order_event
     await selectOption(screen.getByRole("combobox", { name: "调度模式" }), "委托事件");
     expect(latest).toEqual(
       expect.objectContaining({
@@ -323,7 +321,6 @@ describe("Event-driven TriggerNode (watchlist_event & order_event)", () => {
 
     renderPage(<WorkflowsPage />);
 
-    // Open entries inspector
     const triggerBtn = await screen.findByRole("button", { name: /防循环阻断|事件监听|触发入口/ });
     fireEvent.click(triggerBtn);
 

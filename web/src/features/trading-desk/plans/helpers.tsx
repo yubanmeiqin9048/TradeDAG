@@ -1,6 +1,3 @@
-/**
- * 固定交易计划状态推导与小型视觉组件。
- */
 import type { ReactNode } from "react";
 
 import type { Plan, PlanStatus, ServiceStatus } from "@/shared/api/resources";
@@ -17,7 +14,6 @@ export interface PlanItem {
   plan: Plan;
 }
 
-/** 待确认计划剩余时间低于该阈值（秒）时切为紧急高亮，提醒立即决策。 */
 export const URGENT_SECONDS = 20;
 
 export const PLAN_ORDER: Record<PlanMode, number> = {
@@ -36,7 +32,6 @@ const PLAN_MODE: Record<PlanMode, [string, Tone, boolean]> = {
   invalid: ["已失效", "mute", false],
 };
 
-/** 计划展示状态由服务端状态和本地截止时间共同决定，超时后立即停止提供确认入口。 */
 export function planMode(plan: Plan, now: number): PlanMode {
   if (plan.status === "submitted") return "submitted";
   if (plan.status === "authorized") return "authorized";
@@ -45,9 +40,12 @@ export function planMode(plan: Plan, now: number): PlanMode {
   return "invalid";
 }
 
-/** 等待中的计划只有在服务端写明原因且未到本地截止时间时才显示具体等待原因。 */
+function isAwaitingAccountEvidence(plan: Plan, now: number): boolean {
+  return Boolean(plan.reason) && secondsLeft(plan.deadline, now) > 0;
+}
+
 export function planBadge(plan: Plan, mode: PlanMode, now: number): [string, Tone, boolean] {
-  if (mode === "authorized" && (!plan.reason || secondsLeft(plan.deadline, now) <= 0)) {
+  if (mode === "authorized" && !isAwaitingAccountEvidence(plan, now)) {
     return ["等待结果", "mute", false];
   }
   return PLAN_MODE[mode];
@@ -58,7 +56,7 @@ export function planNote(plan: Plan, mode: PlanMode, now: number): string {
     return plan.status === "invalid" ? (plan.reason ?? "计划已失效") : "已到截止时间，等待服务端确认失效";
   }
   if (mode === "authorized") {
-    return plan.reason && secondsLeft(plan.deadline, now) > 0 ? plan.reason : "等待服务端返回最新状态";
+    return isAwaitingAccountEvidence(plan, now) ? plan.reason! : "等待服务端返回最新状态";
   }
   if (mode === "preview") {
     return plan.reason ?? "预览计划未获提交授权，不会发送委托";
@@ -78,7 +76,6 @@ export function countdown(s: number): string {
   return s >= 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s} 秒`;
 }
 
-/** 带北京时间日期判断的时刻：与当前同属北京时间同一天时只显示时刻，否则带上月日。 */
 export function deadlineText(iso: string, now: number): string {
   return beijingDay(iso) === beijingDay(new Date(now).toISOString()) ? beijingTime(iso) : beijingDateTime(iso);
 }

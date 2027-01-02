@@ -221,7 +221,6 @@ export function WorkflowFormDialog({
   );
 }
 
-/** 「更多」操作菜单（Base UI Menu）：低频与危险操作分层收纳。 */
 export function MoreMenu({
   items,
 }: {
@@ -365,5 +364,3 @@ export function StudioWorkflowSwitcher({
     </Popover>
   );
 }
-
-/** 统一沉浸式全屏工作流工作室：单层 48px 顶栏 + 双切页（编排 | 运行记录）。 */

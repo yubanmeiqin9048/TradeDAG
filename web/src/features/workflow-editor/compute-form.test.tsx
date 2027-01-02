@@ -150,7 +150,6 @@ describe("Ticket #270 ComputeNode 与批量试算 UI", () => {
 
     render(<Harness />);
 
-    // 1. 百分比字段：界面显示 10（表示 10%），输入 20 后底层存储 0.2
     const numInput = screen.getByLabelText("止盈阈值 数值");
     expect(numInput).toHaveValue("10");
     fireEvent.change(numInput, { target: { value: "20" } });
@@ -161,7 +160,6 @@ describe("Ticket #270 ComputeNode 与批量试算 UI", () => {
       unit: "percent",
     });
 
-    // 2. 展开第 2 项（内联表达式），打开可搜索字段插入，验证异源同名显示来源节点，而无冲突字段不带来源
     fireEvent.click(screen.getByRole("button", { name: /超额/ }));
     fireEvent.click(screen.getByRole("button", { name: "插入字段" }));
     const searchBox = screen.getByLabelText("超额 搜索待插入字段");
@@ -176,7 +174,6 @@ describe("Ticket #270 ComputeNode 与批量试算 UI", () => {
 
     expect(screen.getByLabelText("超额 表达式")).toHaveValue("止盈阈值");
 
-    // 3. 验证内联表达式接入了通用公式编辑器：Ctrl+空格可补全上下文计算字段与通达信函数
     const exprArea = screen.getByRole("textbox", { name: "超额 表达式" }) as HTMLTextAreaElement;
     fireEvent.focus(exprArea);
     fireEvent.change(exprArea, { target: { value: "止盈阈值 + 止", selectionStart: 8 } });
@@ -246,7 +243,6 @@ describe("Ticket #270 ComputeNode 与批量试算 UI", () => {
 
     render(<Harness />);
 
-    // 将 BASE 参数从固定数值切换为绑定字段
     await selectOption(screen.getByRole("combobox", { name: "偏离 BASE 绑定方式" }), "绑定字段");
     expect(
       latest.fields[0]?.kind === "field" &&
@@ -254,7 +250,6 @@ describe("Ticket #270 ComputeNode 与批量试算 UI", () => {
         latest.fields[0].value.use.parameters.BASE?.kind === "field",
     ).toBe(true);
 
-    // 展开节点试算并执行试算
     fireEvent.click(screen.getByRole("button", { name: /节点试算/ }));
     fireEvent.click(screen.getByRole("button", { name: "执行试算" }));
 
@@ -304,11 +299,9 @@ describe("Ticket #270 ComputeNode 与批量试算 UI", () => {
 
     render(<TrialCard def={DEVIATION_FORMULA} outputIssue={null} />);
 
-    // 快捷点击沪深300 填充单股试算代码
     fireEvent.click(screen.getByRole("button", { name: "沪深300" }));
     expect(screen.getByLabelText("试算证券代码")).toHaveValue("000300");
 
-    // 切换到批量集合模式并执行试算
     fireEvent.click(screen.getByRole("button", { name: "批量集合" }));
     fireEvent.click(screen.getByRole("button", { name: "试算" }));
 

@@ -1,7 +1,3 @@
-/**
- * 切换按钮组（基于 Base UI ToggleGroup + Toggle）：用于单选或多选紧凑选项组（筛选胶囊、多输出芯片等），
- * 提供方向键漫游焦点与标准 aria-pressed / data-pressed 状态管理。
- */
 import { Toggle as TogglePrimitive } from "@base-ui/react/toggle";
 import { ToggleGroup as ToggleGroupPrimitive } from "@base-ui/react/toggle-group";
 

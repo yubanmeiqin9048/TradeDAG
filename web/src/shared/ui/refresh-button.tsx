@@ -8,18 +8,13 @@ import { cn } from "@/shared/lib/utils";
 type FeedbackPhase = "idle" | "spinning" | "done" | "error";
 
 export interface RefreshButtonProps {
-  /** 触发刷新；若返回 false 或抛出异常则进入错误反馈态。 */
   onRefresh: () => unknown | Promise<unknown>;
-  /** 外部重读状态（如 poll.refreshing）。 */
   refreshing?: boolean;
-  /** 按钮可见文字；省略时渲染为紧凑纯图标按钮。 */
   label?: string;
-  /** 悬浮提示文案。 */
   tip?: string;
   "aria-label"?: string;
   size?: ButtonProps["size"];
   variant?: ButtonProps["variant"];
-  /** 最小旋转持续时间（毫秒），默认 360ms。 */
   minSpinMs?: number;
   disabled?: boolean;
   className?: string;

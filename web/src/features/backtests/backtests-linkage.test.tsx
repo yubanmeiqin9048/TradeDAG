@@ -2642,13 +2642,11 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
       return cell.closest("tr")!;
     };
 
-    // 默认第 1 列带「基线」徽章
     const headers = within(kpiSection).getAllByRole("columnheader");
     expect(within(headers[1]!).getByText("基线")).toBeInTheDocument();
     expect(within(headers[2]!).queryByText("基线")).not.toBeInTheDocument();
     expect(within(headers[3]!).queryByText("基线")).not.toBeInTheDocument();
 
-    // 索提诺比率 2 位小数格式化、最优值高亮与差值着色
     const sortinoCells = within(rowByLabel("索提诺比率")).getAllByRole("cell");
     expect(within(sortinoCells[1]!).getByText("2.85")).toBeInTheDocument();
     expect(sortinoCells[1]!.querySelector("[data-delta]")).toBeNull();
@@ -2663,7 +2661,6 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(sortinoDelta3).toHaveTextContent("Δ +0.25");
     expect(sortinoDelta3).toHaveClass("text-gain-fg");
 
-    // 最大回撤：越低越优，负差值着 text-gain-fg，正差值着 text-loss-fg
     const ddCells = within(rowByLabel("最大回撤")).getAllByRole("cell");
     expect(ddCells[3]!).toHaveAttribute("data-best", "true");
     const ddDelta2 = ddCells[2]!.querySelector("[data-delta]")!;
@@ -2673,20 +2670,17 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(ddDelta3).toHaveTextContent("Δ -3.30%");
     expect(ddDelta3).toHaveClass("text-gain-fg");
 
-    // 基准累计收益率差值为 0 时不展示冗余差值；中性行不标最优
     const benchCells = within(rowByLabel("基准累计收益率")).getAllByRole("cell");
     expect(benchCells[2]!.querySelector("[data-delta]")).toBeNull();
     expect(benchCells[3]!.querySelector("[data-delta]")).toBeNull();
     expect(rowByLabel("基准累计收益率").querySelector("[data-best='true']")).toBeNull();
 
-    // 年化换手率：中性行，不标最优，差值带「倍」并着 text-faint
     const turnoverRow = rowByLabel("年化换手率");
     expect(turnoverRow.querySelector("[data-best='true']")).toBeNull();
     const turnoverDelta2 = within(turnoverRow).getAllByRole("cell")[2]!.querySelector("[data-delta]")!;
     expect(turnoverDelta2).toHaveTextContent("Δ +1.70 倍");
     expect(turnoverDelta2).toHaveClass("text-faint");
 
-    // 不同本金时，期末总资产与费用行不标最优且差值着 text-faint
     const endingRowDiff = rowByLabel("期末总资产");
     expect(endingRowDiff.querySelector("[data-best='true']")).toBeNull();
     const endingDelta3Diff = within(endingRowDiff).getAllByRole("cell")[3]!.querySelector("[data-delta]")!;
@@ -2699,7 +2693,6 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(feesDelta3Diff).toHaveTextContent("Δ -630.60");
     expect(feesDelta3Diff).toHaveClass("text-faint");
 
-    // 切换对照基线至第 2 列，再切换至「不显示差值」
     const baselineTrigger = within(kpiSection).getByRole("combobox", { name: "绩效对照基线" });
     await selectOption(baselineTrigger, "策略对照乙");
     const headersAfterSwitch = within(kpiSection).getAllByRole("columnheader");
@@ -2714,7 +2707,6 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(within(kpiSection).queryByText("基线")).not.toBeInTheDocument();
     expect(kpiSection.querySelectorAll("[data-delta]")).toHaveLength(0);
 
-    // 切回第 1 列基线，刷新为相同本金数据后验证绝对金额行启用优劣方向与最优值高亮
     await selectOption(baselineTrigger, "策略基线甲");
     const refreshBtn = screen.getByRole("button", { name: "刷新回测对比数据" });
     await user.click(refreshBtn);
@@ -2733,7 +2725,6 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(feesCellsSame[2]!.querySelector("[data-delta]")).toHaveClass("text-loss-fg");
     expect(rowByLabel("起始本金").querySelector("[data-best='true']")).toBeNull();
 
-    // 选中第 2 列（bt-m2）后若对比列集合变化且不再包含 bt-m2，自动回退第 1 列
     await selectOption(baselineTrigger, "策略对照乙");
     expect(within(within(kpiSection).getAllByRole("columnheader")[2]!).getByText("基线")).toBeInTheDocument();
     await waitFor(() => expect(refreshBtn).toBeEnabled());
@@ -2832,7 +2823,6 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
       [...d.matchAll(/[ML]\s+[\d.-]+\s+([\d.-]+)/g)].map((m) => Number(m[1]));
 
     const navPathsLinear = navSvg.querySelectorAll("path");
-    // paths[0] 是基准线，paths[1] 是第 1 条策略线（1.0 -> 2.0 -> 4.0）
     const linearYs = parsePathYs(navPathsLinear[1]!.getAttribute("d")!);
     expect(linearYs).toHaveLength(3);
     const linearRatio = (linearYs[0]! - linearYs[1]!) / (linearYs[0]! - linearYs[2]!);
@@ -2848,19 +2838,16 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(navSvg).toHaveAttribute("data-scale", "log");
     expect(ddSvg).toHaveAttribute("data-scale", "linear");
 
-    // 对数坐标下 1.0 -> 2.0 -> 4.0 呈等比增长，2.0 的 Y 坐标应位于 1.0 与 4.0 的精确中点
     const navPathsLog = navSvg.querySelectorAll("path");
     const logYs = parsePathYs(navPathsLog[1]!.getAttribute("d")!);
     expect(logYs).toHaveLength(3);
     const logRatio = (logYs[0]! - logYs[1]!) / (logYs[0]! - logYs[2]!);
     expect(logRatio).toBeCloseTo(0.5, 2);
 
-    // 刻度仍显示真实净值（含 1.00、2.00）
     const tickLabels = [...navSvg.querySelectorAll("text")].map((el) => el.textContent);
     expect(tickLabels).toContain("1.00");
     expect(tickLabels).toContain("2.00");
 
-    // 右侧回撤图保持线性，路径完全不变
     const ddPathsAfter = [...ddSvg.querySelectorAll("path")].map((p) => p.getAttribute("d"));
     expect(ddPathsAfter).toEqual(ddPathsBefore);
   }, 15_000);
