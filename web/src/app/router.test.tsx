@@ -1,4 +1,4 @@
-import { createMemoryHistory, Link, useLocation, type RegisteredRouter } from "@tanstack/react-router";
+import { createMemoryHistory, Link, useLocation, type HistoryState, type RegisteredRouter } from "@tanstack/react-router";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, expectTypeOf, it } from "vitest";
 
@@ -15,6 +15,7 @@ it("按路由推导必填路径参数和可选筛选类型", () => {
   type Order = Routes["/execution/orders/$orderId"]["types"];
   expectTypeOf<Order["allParams"]["orderId"]>().toEqualTypeOf<string>();
   expectTypeOf<Order["fullSearchSchema"]["filter"]>().toEqualTypeOf<FilterKey | undefined>();
+  expectTypeOf<HistoryState["compareIds"]>().toEqualTypeOf<string[] | undefined>();
 });
 
 it.each([
@@ -25,7 +26,8 @@ it.each([
   ["/units/unassigned", "/units/unassigned"],
   ["/plans", "/plans"],
   ["/plans/plan-1", "/plans/$planId"],
-  ["/workflows/w/edit", "/workflows/$workflowId/edit"],
+  ["/workflows/w", "/workflows/$workflowId"],
+  ["/workflows/w/runs", "/workflows/$workflowId/runs"],
   ["/workflows/w/runs/r", "/workflows/$workflowId/runs/$runId"],
   ["/backtests", "/backtests"],
   ["/backtests/compare?ids=r1,r2", "/backtests/compare"],
@@ -35,6 +37,30 @@ it.each([
   const router = createWorkbenchRouter(createMemoryHistory({ initialEntries: [path] }));
   await router.load();
   expect(router.state.matches.at(-1)?.routeId).toBe(id);
+});
+
+it("旧工作流编辑深链保留参数重定向到规范路由且返回目标仍有效", async () => {
+  const history = createMemoryHistory({ initialEntries: ["/workflows/w/edit?node=n-1"] });
+  const router = createWorkbenchRouter(history);
+  await router.load();
+  expect(router.state.matches.at(-1)?.routeId).toBe("/workflows/$workflowId");
+  expect(router.state.location.href).toBe("/workflows/w?node=n-1");
+  expect(history.length).toBe(1);
+  expect(returnTarget(router, "/workflows/w/edit")).toEqual({
+    label: "工作流 · W-W",
+    to: "/workflows/w/edit",
+    search: {},
+  });
+});
+
+it("历史回测对比勾选状态通过强类型 HistoryState 往返", async () => {
+  const router = createWorkbenchRouter(createMemoryHistory({ initialEntries: ["/backtests"] }));
+  await router.load();
+  await router.navigate({
+    to: "/backtests",
+    state: (prev) => ({ ...prev, compareIds: ["r1", "r2:u1"] }),
+  });
+  expect(router.state.location.state.compareIds).toEqual(["r1", "r2:u1"]);
 });
 
 it("只解析当前页面的有效参数，数字和布尔形式的 ID 保持字符串", async () => {

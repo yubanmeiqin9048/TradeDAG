@@ -67,7 +67,6 @@ export function EditorToolbar({
   drySampleId,
   onSelectDrySampleId,
   dryRealSamples,
-  onDrySamplesLoaded,
   dryManualDraft,
   onChangeDryManualDraft,
   dryRunPending,
@@ -123,7 +122,6 @@ export function EditorToolbar({
   drySampleId: string;
   onSelectDrySampleId: (next: string) => void;
   dryRealSamples: DryRunEventSample[];
-  onDrySamplesLoaded: (samples: DryRunEventSample[]) => void;
   dryManualDraft: ManualSampleDraft;
   onChangeDryManualDraft: (next: ManualSampleDraft) => void;
   dryRunPending: boolean;
@@ -348,7 +346,6 @@ export function EditorToolbar({
         {!readOnly && (
           <>
             <DryRunControl
-              workflowId={workflowId}
               graph={graph}
               hasUnsavedChanges={hasUnsavedChanges}
               selectedEntryId={dryEntryId}
@@ -356,7 +353,6 @@ export function EditorToolbar({
               selectedSampleId={drySampleId}
               onSelectSampleId={onSelectDrySampleId}
               realSamples={dryRealSamples}
-              onSamplesLoaded={onDrySamplesLoaded}
               manualDraft={dryManualDraft}
               onChangeManualDraft={onChangeDryManualDraft}
               units={units}

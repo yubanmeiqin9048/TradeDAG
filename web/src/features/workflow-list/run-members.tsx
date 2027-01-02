@@ -11,7 +11,7 @@ import {
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { ApiError } from "@/shared/api/client";
-import { queryKeys } from "@/shared/api/queries";
+import { nodeSnapshotsQueryOptions, queryKeys } from "@/shared/api/queries";
 import {
   api,
   type FormulaSnapshot,
@@ -172,24 +172,24 @@ export function Members({
   });
   const members = useQuery({
     ...workbenchQueryOptions({
-      queryKey: [
-        ...queryKeys.runs.members(
-          result.run_id,
-          result.node_id,
-          result.result_id,
-          queryPortId,
-          kind,
-          offset,
-          pageSize,
-          order,
-        ),
-        result.status,
-        result.total,
-        result.skipped_total,
-        activePort?.status,
-        activePort?.total,
-        activePort?.skipped_total,
-      ],
+      queryKey: queryKeys.runs.members(
+        result.run_id,
+        result.node_id,
+        result.result_id,
+        queryPortId,
+        kind,
+        offset,
+        pageSize,
+        order,
+        {
+          status: result.status,
+          total: result.total,
+          skippedTotal: result.skipped_total,
+          portStatus: activePort?.status,
+          portTotal: activePort?.total,
+          portSkippedTotal: activePort?.skipped_total,
+        },
+      ),
       queryFn: async (s) => {
         const page = await api.portMembers(
           result.run_id,
@@ -228,14 +228,7 @@ export function Members({
     (routeConfig?.rules.length === 1 ? routeConfig.rules[0] : undefined);
   const sortConfig = node?.config.kind === "sort" ? node.config : undefined;
   const snapshotIds = result.snapshot_ids ?? [];
-  const snaps = useQuery(
-    workbenchQueryOptions({
-      queryKey: ["snapshots", "node", snapshotIds],
-      queryFn: (s) => Promise.all(snapshotIds.map((id) => api.snapshot(id, s))),
-      enabled: snapshotIds.length > 0,
-      staleTime: Infinity,
-    }),
-  );
+  const snaps = useQuery(nodeSnapshotsQueryOptions(snapshotIds));
   const resolvedSnaps = useMemo(() => {
     const byId = new Map<string, FormulaSnapshot>();
     for (const sn of runSnapshots ?? []) byId.set(sn.snapshot_id, sn);

@@ -109,7 +109,7 @@ export function RunDetail({
   const hasTrades = nodes.some((n) => run.node_ids.includes(n.node_id) && n.config.kind === "trade");
   const execution = useQuery(
     workbenchQueryOptions({
-      queryKey: [...queryKeys.runs.execution(run.run_id), run.status],
+      queryKey: queryKeys.runs.execution(run.run_id, run.status),
       queryFn: async (signal) => {
         const { items: [batch] } = await api.batches({ run_id: run.run_id, limit: 1 }, signal);
         const plansByNode = new Map<string, Plan[]>();

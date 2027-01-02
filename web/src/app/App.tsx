@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { createRootRoute, createRoute, createRouter, Link, Outlet, useMatch, useMatches, type RouterHistory } from "@tanstack/react-router";
+import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, useMatch, useMatches, type RouterHistory } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
 
 import { QuickPeekProvider } from "@/shared/components/quick-peek";
@@ -73,7 +73,13 @@ const plugins = createRoute({
 const order = createRoute({ getParentRoute: () => execution, path: "orders/$orderId" });
 const plan = createRoute({ getParentRoute: () => plans, path: "$planId" });
 const workflow = createRoute({ getParentRoute: () => workflows, path: "$workflowId" });
-const workflowEdit = createRoute({ getParentRoute: () => workflow, path: "edit" });
+const workflowEdit = createRoute({
+  getParentRoute: () => workflow,
+  path: "edit",
+  beforeLoad: ({ params, search }) => {
+    throw redirect({ to: "/workflows/$workflowId", params: { workflowId: params.workflowId }, search, replace: true });
+  },
+});
 const workflowRuns = createRoute({ getParentRoute: () => workflow, path: "runs" });
 const workflowRun = createRoute({ getParentRoute: () => workflow, path: "runs/$runId" });
 const formula = createRoute({ getParentRoute: () => formulas, path: "$formulaId" });
@@ -105,6 +111,7 @@ export function createWorkbenchRouter(history: RouterHistory = createWorkbenchHi
 declare module "@tanstack/react-router" {
   interface Register { router: ReturnType<typeof createWorkbenchRouter> }
   interface StaticDataRouteOption { page?: Route; tab?: UnitsTab | PluginsTab }
+  interface HistoryState { compareIds?: string[] }
 }
 
 function Workbench() {

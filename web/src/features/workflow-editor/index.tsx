@@ -8,6 +8,7 @@ import {
   strategiesQueryOptions,
   unitsPageQueryOptions,
   watchlistsQueryOptions,
+  workflowDraftQueryOptions,
 } from "@/shared/api/queries";
 import {
   api,
@@ -120,7 +121,7 @@ export function GraphEditor({
   const [baseStructure, setBaseStructure] = useState(() => structureOf(base));
 
   const draftVersionRef = useRef(0);
-  const draftLoadedRef = useRef(false);
+  const appliedDraftWfRef = useRef<string | null>(null);
   const localEditedRef = useRef(false);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [hasServerDraft, setHasServerDraft] = useState(false);
@@ -163,6 +164,7 @@ export function GraphEditor({
   const units = useQuery(unitsPageQueryOptions({ limit: 100 }));
   const formulas = useQuery(formulasListQueryOptions(100));
   const watchlists = useQuery(watchlistsQueryOptions());
+  const draftQuery = useQuery(workflowDraftQueryOptions(wf.workflow_id, { enabled: !readOnly }));
 
   const check = useAction(api.inspectGraph);
   const save = useAction(api.saveRevision);
@@ -306,33 +308,28 @@ export function GraphEditor({
   const canSave = !save.pending && hasUnsavedChanges && issues.length === 0 && !conflict;
 
   useEffect(() => {
-    const controller = new AbortController();
-    draftLoadedRef.current = false;
+    appliedDraftWfRef.current = null;
     localEditedRef.current = false;
-    void api
-      .workflowDraft(wf.workflow_id, controller.signal)
-      .then((state) => {
-        if (controller.signal.aborted || !state) return;
-        draftLoadedRef.current = true;
-        draftVersionRef.current = Math.max(draftVersionRef.current, state.draft_version ?? 0);
-        if (state.draft && !localEditedRef.current) {
-          const restored = normalizeGraphNodes(state.draft.graph);
-          setGraph(restored);
-          setHasServerDraft(true);
-          setDraftState("saved");
-        }
-      })
-      .catch(() => {
-        draftLoadedRef.current = true;
-      });
     return () => {
-      controller.abort();
       if (autosaveTimerRef.current) {
         clearTimeout(autosaveTimerRef.current);
         autosaveTimerRef.current = null;
       }
     };
   }, [wf.workflow_id]);
+
+  useEffect(() => {
+    const state = draftQuery.data;
+    if (!state || appliedDraftWfRef.current === wf.workflow_id) return;
+    appliedDraftWfRef.current = wf.workflow_id;
+    draftVersionRef.current = Math.max(draftVersionRef.current, state.draft_version ?? 0);
+    if (state.draft && !localEditedRef.current) {
+      const restored = normalizeGraphNodes(state.draft.graph);
+      setGraph(restored);
+      setHasServerDraft(true);
+      setDraftState("saved");
+    }
+  }, [draftQuery.data, wf.workflow_id]);
 
   useEffect(() => {
     if (!dirty || !localEditedRef.current) return;
@@ -632,18 +629,10 @@ export function GraphEditor({
         savedImpact={savedImpact}
         units={catalog.units}
         dryEntryId={dry.dryEntryId}
-        onSelectDryEntryId={(next) => {
-          dry.setDryEntryId(next);
-          dry.setDryRealSamples([]);
-          dry.setDrySampleId("");
-        }}
+        onSelectDryEntryId={dry.setDryEntryId}
         drySampleId={dry.drySampleId}
         onSelectDrySampleId={dry.setDrySampleId}
         dryRealSamples={dry.dryRealSamples}
-        onDrySamplesLoaded={(samples) => {
-          dry.setDryRealSamples(samples);
-          dry.setDrySampleId(samples[0]?.sample_id ?? "manual");
-        }}
         dryManualDraft={dry.dryManualDraft}
         onChangeDryManualDraft={dry.setDryManualDraft}
         dryRunPending={dry.dryRunAction.pending}

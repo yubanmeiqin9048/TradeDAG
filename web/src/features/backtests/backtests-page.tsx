@@ -33,7 +33,7 @@ export function BacktestsPage() {
   const compareMatch = useMatch({ from: "/backtests/compare", shouldThrow: false });
   const restoredIds = useLocation({
     select: (l) => {
-      const raw = (l.state as unknown as Record<string, unknown> | undefined)?.compareIds;
+      const raw = l.state.compareIds;
       return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : [];
     },
   });
@@ -53,7 +53,7 @@ export function BacktestsPage() {
           setSelectedIds(compareIds);
           void navigate({
             to: "/backtests",
-            state: ((prev: Record<string, unknown>) => ({ ...prev, compareIds })) as never,
+            state: (prev) => ({ ...prev, compareIds }),
           });
         }}
       />

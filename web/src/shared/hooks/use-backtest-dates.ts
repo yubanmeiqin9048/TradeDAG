@@ -1,18 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
-import { api } from "@/shared/api/resources";
+import { backtestTradingDaysQueryOptions } from "@/shared/api/queries";
 import { computeBacktestDateRange, currentBeijingYmd, type DatePresetKey } from "@/shared/lib/backtest-trace";
 
 const ALL_PRESET_KEYS: readonly DatePresetKey[] = ["5d", "10d", "1m", "3m", "1y", "ytd"];
 
 export function useBacktestDates(open: boolean, initial: DatePresetKey) {
-  const calendar = useQuery({
-    queryKey: ["backtests", "trading-days", currentBeijingYmd()],
-    queryFn: ({ signal }) => api.recentBacktestTradingDays(signal),
-    enabled: open,
-    staleTime: Infinity,
-  });
+  const calendar = useQuery(backtestTradingDaysQueryOptions(currentBeijingYmd(), { enabled: open }));
   const tradingDays = calendar.data ?? [];
   const [selection, setSelection] = useState<DatePresetKey | { startDate: string; endDate: string }>(initial);
   const range = typeof selection === "string"

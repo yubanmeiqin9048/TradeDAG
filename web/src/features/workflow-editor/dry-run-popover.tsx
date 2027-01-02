@@ -1,12 +1,7 @@
 import { ChevronDown, Play, RotateCcw } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
-import {
-  api,
-  type DryRunEventSample,
-  type EventSamplesQuery,
-  type Unit,
-} from "@/shared/api/resources";
+import type { DryRunEventSample, Unit } from "@/shared/api/resources";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
@@ -25,7 +20,6 @@ function displayNodeName(node: DraftNode | undefined, fallbackId: string): strin
 }
 
 export interface DryRunControlProps {
-  workflowId: string;
   graph: Graph;
   hasUnsavedChanges: boolean;
   selectedEntryId: string;
@@ -33,7 +27,6 @@ export interface DryRunControlProps {
   selectedSampleId: string;
   onSelectSampleId: (sampleId: string) => void;
   realSamples: DryRunEventSample[];
-  onSamplesLoaded: (samples: DryRunEventSample[]) => void;
   manualDraft: ManualSampleDraft;
   onChangeManualDraft: (next: ManualSampleDraft) => void;
   units: Unit[];
@@ -49,7 +42,6 @@ export interface DryRunControlProps {
  * 点击右侧下拉可切换入口、选择/手填事件样本或重置试运行会话。
  */
 export function DryRunControl({
-  workflowId,
   graph,
   hasUnsavedChanges,
   selectedEntryId,
@@ -57,7 +49,6 @@ export function DryRunControl({
   selectedSampleId,
   onSelectSampleId,
   realSamples,
-  onSamplesLoaded,
   manualDraft,
   onChangeManualDraft,
   units,
@@ -78,41 +69,6 @@ export function DryRunControl({
     [triggerNodes, selectedEntryId],
   );
   const eventEntry = isEventTrigger(selectedEntryNode);
-  const schedKey =
-    selectedEntryNode && selectedEntryNode.config.kind === "trigger"
-      ? JSON.stringify(selectedEntryNode.config.schedule)
-      : "";
-
-  useEffect(() => {
-    if (!selectedEntryNode || selectedEntryNode.config.kind !== "trigger") return;
-    const sched = selectedEntryNode.config.schedule;
-    if (sched.mode !== "watchlist_event" && sched.mode !== "order_event") return;
-
-    const controller = new AbortController();
-    const query: EventSamplesQuery =
-      sched.mode === "watchlist_event"
-        ? { event_type: "watchlist_event", watchlist_id: sched.watchlist_id, change: sched.change }
-        : {
-            event_type: "order_event",
-            event_kind: sched.event_kind,
-            scope: sched.scope,
-            side: sched.side ?? undefined,
-            unit_ids: sched.unit_ids,
-            node_ids: sched.node_ids,
-          };
-
-    api
-      .listEventSamples(workflowId, selectedEntryNode.node_id, query, controller.signal)
-      .then((res) => {
-        if (controller.signal.aborted) return;
-        onSamplesLoaded(res.samples);
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        onSamplesLoaded([]);
-      });
-    return () => controller.abort();
-  }, [workflowId, selectedEntryNode?.node_id, schedKey]);
 
   const effectiveManual = eventEntry && (selectedSampleId === "manual" || realSamples.length === 0);
   const entryOptions: [string, string][] = [

@@ -135,7 +135,7 @@ export function WorkflowListPage({
   } | null>(null);
 
   const handleWorkflowMutated = () => {
-    void queryClient.invalidateQueries({ queryKey: ["workflows"] });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.workflows.root });
     onChanged();
   };
 

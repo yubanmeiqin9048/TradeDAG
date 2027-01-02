@@ -1,29 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Columns3, Play, RotateCcw, X } from "lucide-react";
+import { Columns3, X } from "lucide-react";
 
-import {
-  api,
-  type DryRunEntryReport,
-  type DryRunEventInput,
-  type DryRunEventSample,
-  type DryRunResponse,
-  type EventSamplesQuery,
-  type Unit,
-  type Watchlist,
+import type {
+  DryRunEntryReport,
+  DryRunEventInput,
+  DryRunEventSample,
+  DryRunResponse,
+  Unit,
+  Watchlist,
 } from "@/shared/api/resources";
 import { EnvironmentPill } from "@/shared/components/environment-pill";
 import { PositionLimitActionsList } from "@/shared/components/position-limit-actions";
 import { Badge } from "@/shared/ui/badge";
 import { Banner } from "@/shared/ui/banner";
 import { Button } from "@/shared/ui/button";
-import { Input } from "@/shared/ui/input";
 import { beijingDateTime, formatPrice, yuan } from "@/shared/lib/format";
 import { RESULT_STATUS, type Tone } from "@/shared/lib/labels";
 import { ROUTE_INCOMPUTABLE_PORT_ID, findPort, type DraftNode, type Graph } from "@/features/workflow-editor/lib/graph";
 import { cn } from "@/shared/lib/utils";
 
 import type { Overlay, PortStatOverlay } from "./canvas";
-import { Select } from "./inspector-primitives";
 
 export type TriggerSchedule = Extract<DraftNode["config"], { kind: "trigger" }>["schedule"];
 
@@ -232,211 +228,6 @@ export function buildEventSampleInput(
       average_fill_price: priceStr,
     },
   };
-}
-
-export function DryRunToolbar({
-  workflowId,
-  graph,
-  hasUnsavedChanges,
-  selectedEntryId,
-  onSelectEntryId,
-  selectedSampleId,
-  onSelectSampleId,
-  realSamples,
-  onSamplesLoaded,
-  manualDraft,
-  onChangeManualDraft,
-  units,
-  pending,
-  resetting,
-  onRun,
-  onReset,
-}: {
-  workflowId: string;
-  graph: Graph;
-  hasUnsavedChanges: boolean;
-  selectedEntryId: string;
-  onSelectEntryId: (entryId: string) => void;
-  selectedSampleId: string;
-  onSelectSampleId: (sampleId: string) => void;
-  realSamples: DryRunEventSample[];
-  onSamplesLoaded: (samples: DryRunEventSample[]) => void;
-  manualDraft: ManualSampleDraft;
-  onChangeManualDraft: (next: ManualSampleDraft) => void;
-  units: Unit[];
-  pending: boolean;
-  resetting: boolean;
-  onRun: () => void;
-  onReset: () => void;
-}) {
-  const triggerNodes = useMemo(
-    () => graph.nodes.filter((n) => n.config.kind === "trigger"),
-    [graph.nodes],
-  );
-  const selectedEntryNode = useMemo(
-    () => triggerNodes.find((n) => n.node_id === selectedEntryId),
-    [triggerNodes, selectedEntryId],
-  );
-  const eventEntry = isEventTrigger(selectedEntryNode);
-  const schedKey =
-    selectedEntryNode && selectedEntryNode.config.kind === "trigger"
-      ? JSON.stringify(selectedEntryNode.config.schedule)
-      : "";
-
-  useEffect(() => {
-    if (!selectedEntryNode || selectedEntryNode.config.kind !== "trigger") return;
-    const sched = selectedEntryNode.config.schedule;
-    if (sched.mode !== "watchlist_event" && sched.mode !== "order_event") return;
-
-    const controller = new AbortController();
-    const query: EventSamplesQuery =
-      sched.mode === "watchlist_event"
-        ? { event_type: "watchlist_event", watchlist_id: sched.watchlist_id, change: sched.change }
-        : {
-            event_type: "order_event",
-            event_kind: sched.event_kind,
-            scope: sched.scope,
-            side: sched.side ?? undefined,
-            unit_ids: sched.unit_ids,
-            node_ids: sched.node_ids,
-          };
-
-    api
-      .listEventSamples(workflowId, selectedEntryNode.node_id, query, controller.signal)
-      .then((res) => {
-        if (controller.signal.aborted) return;
-        onSamplesLoaded(res.samples);
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        onSamplesLoaded([]);
-      });
-    return () => controller.abort();
-  }, [workflowId, selectedEntryNode?.node_id, schedKey]);
-
-  const effectiveManual = eventEntry && (selectedSampleId === "manual" || realSamples.length === 0);
-  const entryOptions: [string, string][] = [
-    ...triggerNodes.map((n): [string, string] => [n.node_id, `入口：${displayNodeName(n, n.node_id)}`]),
-    ...(triggerNodes.length > 0 ? ([["all", "全部入口预览"]] as [string, string][]) : []),
-  ];
-  const sampleOptions: [string, string][] = [
-    ...realSamples.map((s): [string, string] => [s.sample_id, s.label || s.sample_id]),
-    ["manual", "手动填写样本"],
-  ];
-  const unitOptions: [string, string][] = units.map((u) => [u.unit_id, u.config.name]);
-
-  return (
-    <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-inset/50 px-3 py-1.5 text-xs sm:px-4">
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span className="font-medium text-muted-foreground">试运行</span>
-        <Badge tone={hasUnsavedChanges ? "draft" : "mute"}>{hasUnsavedChanges ? "草稿" : "正式修订"}</Badge>
-        <div className="min-w-0 max-w-full">
-          <Select
-            size="sm"
-            ariaLabel="试运行入口"
-            value={selectedEntryId}
-            placeholder="选择试运行入口"
-            disabled={entryOptions.length === 0}
-            options={entryOptions}
-            onChange={onSelectEntryId}
-            className="w-auto min-w-[140px] max-w-[220px]"
-          />
-        </div>
-      </div>
-
-      {eventEntry && (
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:border-l sm:border-border-soft sm:pl-2">
-          <div className="min-w-0 max-w-[min(240px,100%)]">
-            <Select
-              size="sm"
-              ariaLabel="事件样本"
-              value={effectiveManual ? "manual" : selectedSampleId}
-              options={sampleOptions}
-              onChange={onSelectSampleId}
-              className="w-auto min-w-[132px] max-w-[240px]"
-            />
-          </div>
-
-          {effectiveManual && (
-            <>
-              <Badge tone="warn">手动样本</Badge>
-              <Select<"SH" | "SZ">
-                size="sm"
-                ariaLabel="样本市场"
-                value={manualDraft.market}
-                options={[
-                  ["SH", "SH"],
-                  ["SZ", "SZ"],
-                ]}
-                onChange={(market) => onChangeManualDraft({ ...manualDraft, market })}
-                className="w-[68px]"
-              />
-              <Input
-                aria-label="样本证券代码"
-                value={manualDraft.code}
-                onChange={(e) => onChangeManualDraft({ ...manualDraft, code: e.target.value })}
-                placeholder="600519"
-                className="h-7 w-24 font-mono text-xs"
-              />
-              {selectedEntryNode?.config.kind === "trigger" &&
-                selectedEntryNode.config.schedule.mode === "order_event" && (
-                  <>
-                    <Input
-                      aria-label="样本成交价"
-                      value={manualDraft.fillPrice}
-                      onChange={(e) => onChangeManualDraft({ ...manualDraft, fillPrice: e.target.value })}
-                      placeholder="10.00"
-                      className="h-7 w-20 font-mono text-xs"
-                    />
-                    <Input
-                      aria-label="样本股数"
-                      value={manualDraft.fillShares}
-                      onChange={(e) => onChangeManualDraft({ ...manualDraft, fillShares: e.target.value })}
-                      placeholder="100"
-                      className="h-7 w-16 font-mono text-xs"
-                    />
-                    {units.length > 0 && (
-                      <Select
-                        size="sm"
-                        ariaLabel="样本单元"
-                        value={manualDraft.unitId || units[0]?.unit_id || ""}
-                        options={unitOptions}
-                        onChange={(unitId) => onChangeManualDraft({ ...manualDraft, unitId })}
-                        className="w-auto min-w-[96px] max-w-[160px]"
-                      />
-                    )}
-                  </>
-                )}
-            </>
-          )}
-        </div>
-      )}
-
-      <div className="ml-auto flex items-center gap-1.5">
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={triggerNodes.length === 0}
-          pending={pending}
-          pendingText="试运行中…"
-          onClick={onRun}
-        >
-          {!pending && <Play />}
-          试运行
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          pending={resetting}
-          pendingText="重置中…"
-          onClick={onReset}
-        >
-          {!resetting && <RotateCcw />}
-          重置试运行状态
-        </Button>
-      </div>
-    </div>
-  );
 }
 
 const WATCHLIST_WRITE_OP_LABEL: Record<string, string> = {

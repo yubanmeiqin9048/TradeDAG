@@ -240,10 +240,10 @@ function PlanPeekContent({
 
   const syncAfterPlanMutation = () => {
     void planQuery.refetch();
-    void queryClient.invalidateQueries({ queryKey: ["pending"] });
-    void queryClient.invalidateQueries({ queryKey: ["plans"] });
-    void queryClient.invalidateQueries({ queryKey: ["orders"] });
-    void queryClient.invalidateQueries({ queryKey: ["overview"] });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.pending.all });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.plans.all });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.orders.all });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.overview.all });
   };
 
   const handleConfirm = async () => {

@@ -5,6 +5,7 @@
 import type { ChangeTopic } from "./events";
 import {
   api,
+  type AvailableField,
   type BacktestConfigPreview,
   type BacktestDailyPosition,
   type BacktestDividendRecord,
@@ -16,7 +17,10 @@ import {
   type BacktestReportSummary,
   type Definition,
   type EntryOverview,
+  type EventSamplesQuery,
+  type EventSamplesResponse,
   type FormulaSnapshot,
+  type GraphInput,
   type ListBacktestDividendsQuery,
   type ListBacktestFillsQuery,
   type ListBacktestOrdersQuery,
@@ -40,6 +44,7 @@ import {
   type Unit,
   type Watchlist,
   type Workflow,
+  type WorkflowDraftState,
 } from "./resources";
 import { workbenchQueryOptions } from "@/shared/lib/query";
 import type { SortOrder } from "@/shared/ui/table";
@@ -71,10 +76,20 @@ export const queryKeys = {
     historyCache: ["market", "history-cache"] as const,
   },
   workflows: {
+    root: ["workflows"] as const,
     all: ["workflows", "all"] as const,
     page: (params: { offset?: number; limit?: number }) => ["workflows", "page", params] as const,
     revision: (workflowId: string, revisionId: string) =>
       ["workflows", workflowId, "revisions", revisionId] as const,
+    draft: (workflowId: string) => ["workflows", workflowId, "draft"] as const,
+    eventSamples: (workflowId: string, entryId: string, query: EventSamplesQuery | undefined) =>
+      ["workflows", workflowId, "entries", entryId, "event-samples", query ?? null] as const,
+    availableFields: (
+      workflowId: string,
+      nodeId: string,
+      fieldIndex: number | null,
+      graphKey: string,
+    ) => ["workflows", workflowId, "available-fields", nodeId, fieldIndex, graphKey] as const,
     runs: (workflowId: string, params: { offset: number; limit: number; order?: SortOrder }) =>
       ["workflows", workflowId, "runs", params] as const,
     entries: (workflowId: string, revisionId: string) =>
@@ -93,8 +108,9 @@ export const queryKeys = {
   runs: {
     detail: (runId: string) => ["runs", runId] as const,
     results: (runId: string, status: string) => ["runs", runId, "results", status] as const,
-    execution: (runId: string) => ["runs", runId, "execution"] as const,
+    execution: (runId: string, status: string) => ["runs", runId, "execution", status] as const,
     snapshots: (snapshotIds: readonly string[]) => ["snapshots", "batch", snapshotIds] as const,
+    nodeSnapshots: (snapshotIds: readonly string[]) => ["snapshots", "node", snapshotIds] as const,
     stockTrace: (runId: string, query: string) => ["runs", runId, "trace", query] as const,
     memberTrace: (runId: string, key: string) => ["runs", runId, "member-trace", key] as const,
     members: (
@@ -106,6 +122,14 @@ export const queryKeys = {
       offset: number,
       limit: number,
       order?: SortOrder,
+      cursor?: {
+        status: string;
+        total: number;
+        skippedTotal: number;
+        portStatus?: string;
+        portTotal?: number;
+        portSkippedTotal?: number;
+      },
     ) =>
       [
         "runs",
@@ -116,6 +140,7 @@ export const queryKeys = {
         portId ?? "",
         kind,
         order !== undefined ? { offset, limit, order } : { offset, limit },
+        cursor ?? null,
       ] as const,
   },
   units: {
@@ -142,6 +167,7 @@ export const queryKeys = {
     feeRule: ["account", "fee-rule"] as const,
   },
   plans: {
+    all: ["plans"] as const,
     list: (params: Record<string, unknown>) => ["plans", "list", params] as const,
     detail: (planId: string) => ["plans", planId] as const,
     resources: (planId: string) => ["plans", planId, "resources"] as const,
@@ -151,6 +177,7 @@ export const queryKeys = {
     detail: (batchId: string) => ["batches", batchId] as const,
   },
   orders: {
+    all: ["orders"] as const,
     list: (params: Record<string, unknown>) => ["orders", "list", params] as const,
     summary: (params: Record<string, unknown>) => ["orders", "summary", params] as const,
     detail: (orderId: string) => ["orders", orderId] as const,
@@ -165,10 +192,12 @@ export const queryKeys = {
     list: (params: Record<string, unknown>) => ["fills", "list", params] as const,
   },
   pending: {
+    all: ["pending"] as const,
     overview: (environment: TradingEnvironment | undefined) =>
       ["pending", "overview", environment ?? "all"] as const,
   },
   overview: {
+    all: ["overview"] as const,
     summary: (params: Record<string, unknown>) => ["overview", "summary", params] as const,
     detail: (params: Record<string, unknown>) => ["overview", "detail", params] as const,
   },
@@ -217,6 +246,7 @@ export const queryKeys = {
   },
   backtests: {
     all: ["backtests"] as const,
+    tradingDays: (asOfDate: string) => ["backtests", "trading-days", asOfDate] as const,
     list: (params: ListBacktestsQuery = {}) => ["backtests", "list", params] as const,
     preview: (workflowIds: readonly string[]) => ["backtests", "preview", workflowIds] as const,
     detail: (reportId: string, benchmark?: string | null) =>
@@ -420,6 +450,53 @@ export function revisionQueryOptions(workflowId: string, revisionId: string) {
   });
 }
 
+export function workflowDraftQueryOptions(
+  workflowId: string,
+  options?: { enabled?: boolean },
+) {
+  return workbenchQueryOptions<WorkflowDraftState>({
+    queryKey: queryKeys.workflows.draft(workflowId),
+    queryFn: (signal) => api.workflowDraft(workflowId, signal),
+    gcTime: 0,
+    enabled: (options?.enabled ?? true) && Boolean(workflowId),
+  });
+}
+
+export function workflowEventSamplesQueryOptions(
+  workflowId: string,
+  entryId: string,
+  query: EventSamplesQuery | undefined,
+  options?: { enabled?: boolean },
+) {
+  return workbenchQueryOptions<EventSamplesResponse>({
+    queryKey: queryKeys.workflows.eventSamples(workflowId, entryId, query),
+    queryFn: (signal) => api.listEventSamples(workflowId, entryId, query, signal),
+    enabled: (options?.enabled ?? true) && Boolean(workflowId) && Boolean(entryId) && query !== undefined,
+  });
+}
+
+export function availableFieldsQueryOptions(
+  workflowId: string,
+  nodeId: string,
+  fieldIndex: number | null,
+  graphKey: string,
+  graph: GraphInput | undefined,
+  options?: { enabled?: boolean },
+) {
+  return workbenchQueryOptions<AvailableField[] | null>({
+    queryKey: queryKeys.workflows.availableFields(workflowId, nodeId, fieldIndex, graphKey),
+    queryFn: async (signal) => {
+      const res = await api.listAvailableFields(
+        workflowId,
+        { graph: graph!, node_id: nodeId, query: "", field_index: fieldIndex },
+        signal,
+      );
+      return res && Array.isArray(res.fields) ? res.fields : null;
+    },
+    enabled: (options?.enabled ?? true) && Boolean(workflowId) && Boolean(nodeId) && Boolean(graph),
+  });
+}
+
 export function planQueryOptions(
   planId: string,
   options?: { enabled?: boolean; topics?: readonly ChangeTopic[] },
@@ -484,6 +561,30 @@ export function snapshotBatchQueryOptions(snapshotIds: readonly string[], option
     },
     staleTime: Infinity,
     ...options,
+  });
+}
+
+export function nodeSnapshotsQueryOptions(
+  snapshotIds: readonly string[],
+  options?: { enabled?: boolean },
+) {
+  return workbenchQueryOptions<FormulaSnapshot[]>({
+    queryKey: queryKeys.runs.nodeSnapshots(snapshotIds),
+    queryFn: (signal) => Promise.all(snapshotIds.map((id) => api.snapshot(id, signal))),
+    staleTime: Infinity,
+    enabled: (options?.enabled ?? true) && snapshotIds.length > 0,
+  });
+}
+
+export function backtestTradingDaysQueryOptions(
+  asOfDate: string,
+  options?: { enabled?: boolean },
+) {
+  return workbenchQueryOptions<string[]>({
+    queryKey: queryKeys.backtests.tradingDays(asOfDate),
+    queryFn: (signal) => api.recentBacktestTradingDays(signal),
+    staleTime: Infinity,
+    enabled: options?.enabled,
   });
 }
 

@@ -1,6 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { api, type DryRunEventSample, type DryRunResponse } from "@/shared/api/resources";
+import { workflowEventSamplesQueryOptions } from "@/shared/api/queries";
+import { api, type DryRunResponse, type EventSamplesQuery } from "@/shared/api/resources";
 import { useAction } from "@/shared/hooks/use-command";
 import { toast } from "@/shared/ui/toast";
 
@@ -35,7 +37,6 @@ export function useDryRun({
     [graph.nodes],
   );
   const [dryEntryId, setDryEntryId] = useState<string>(() => triggerIds[0] ?? "all");
-  const [dryRealSamples, setDryRealSamples] = useState<DryRunEventSample[]>([]);
   const [drySampleId, setDrySampleId] = useState<string>("");
   const [dryManualDraft, setDryManualDraft] = useState<ManualSampleDraft>({
     market: "SH",
@@ -51,6 +52,58 @@ export function useDryRun({
   const [dryFocusedNodeId, setDryFocusedNodeId] = useState<string | null>(null);
   const dryRunAction = useAction(api.dryRunWorkflow);
   const dryResetAction = useAction(api.resetDryRunSession);
+
+  const selectedEntryNode = useMemo(
+    () => graph.nodes.find((n) => n.config.kind === "trigger" && n.node_id === dryEntryId),
+    [graph.nodes, dryEntryId],
+  );
+  const schedKey =
+    selectedEntryNode?.config.kind === "trigger" &&
+    (selectedEntryNode.config.schedule.mode === "watchlist_event" ||
+      selectedEntryNode.config.schedule.mode === "order_event")
+      ? JSON.stringify(selectedEntryNode.config.schedule)
+      : "";
+  const eventSamplesQuery = useMemo<EventSamplesQuery | undefined>(() => {
+    if (!selectedEntryNode || selectedEntryNode.config.kind !== "trigger") return undefined;
+    const sched = selectedEntryNode.config.schedule;
+    if (sched.mode === "watchlist_event") {
+      return {
+        event_type: "watchlist_event",
+        watchlist_id: sched.watchlist_id,
+        change: sched.change,
+      };
+    }
+    if (sched.mode === "order_event") {
+      return {
+        event_type: "order_event",
+        event_kind: sched.event_kind,
+        scope: sched.scope,
+        side: sched.side ?? undefined,
+        unit_ids: sched.unit_ids,
+        node_ids: sched.node_ids,
+      };
+    }
+    return undefined;
+  }, [selectedEntryNode?.node_id, schedKey]);
+
+  const samplesQuery = useQuery(
+    workflowEventSamplesQueryOptions(workflowId, selectedEntryNode?.node_id ?? "", eventSamplesQuery),
+  );
+  const dryRealSamples = useMemo(
+    () => (eventSamplesQuery && samplesQuery.data ? samplesQuery.data.samples : []),
+    [eventSamplesQuery, samplesQuery.data],
+  );
+
+  useEffect(() => {
+    setDrySampleId("");
+  }, [selectedEntryNode?.node_id, schedKey]);
+
+  useEffect(() => {
+    if (!eventSamplesQuery || drySampleId !== "") return;
+    if (samplesQuery.isSuccess || samplesQuery.isError) {
+      setDrySampleId(samplesQuery.data?.samples[0]?.sample_id ?? "manual");
+    }
+  }, [eventSamplesQuery, drySampleId, samplesQuery.isSuccess, samplesQuery.isError, samplesQuery.data]);
 
   useEffect(() => {
     if (dryEntryId === "all") return;
@@ -134,7 +187,6 @@ export function useDryRun({
     dryEntryId,
     setDryEntryId,
     dryRealSamples,
-    setDryRealSamples,
     drySampleId,
     setDrySampleId,
     dryManualDraft,

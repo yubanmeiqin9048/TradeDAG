@@ -1,7 +1,9 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, ChevronDown, ChevronRight, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { availableFieldsQueryOptions } from "@/shared/api/queries";
 import {
   api,
   type AvailableField,
@@ -216,48 +218,32 @@ export function useAvailableFields(
     }));
   }, [catalog, editorContext?.availableFields]);
 
-  const [remote, setRemote] = useState<{ nodeId: string; fields: AvailableField[] } | null>(null);
-  const graphKey = useMemo(
-    () => (editorContext?.graph ? JSON.stringify(editorContext.graph) : ""),
-    [editorContext?.graph],
-  );
+  const workflowId = editorContext?.workflowId ?? "";
+  const nodeId = editorContext?.nodeId ?? "";
+  const graph = editorContext?.graph;
+  const graphKey = useMemo(() => (graph ? JSON.stringify(graph) : ""), [graph]);
+  const scopeKey = workflowId && nodeId && graph ? `${workflowId}:${nodeId}` : "";
 
-  useEffect(() => {
-    const workflowId = editorContext?.workflowId;
-    const nodeId = editorContext?.nodeId;
-    const graph = editorContext?.graph;
-    if (!workflowId || !nodeId || !graph) {
-      setRemote(null);
-      return;
-    }
-    const controller = new AbortController();
-    Promise.resolve(
-      api.listAvailableFields(
-        workflowId,
-        {
-          graph,
-          node_id: nodeId,
-          query: "",
-          field_index: fieldIndex ?? null,
-        },
-        controller.signal,
-      ),
-    )
-      .then((res) => {
-        if (!controller.signal.aborted && res && Array.isArray(res.fields)) {
-          setRemote({ nodeId, fields: res.fields });
-        }
-      })
-      .catch(() => {
-        // 保留最近一次有效字段或回退静态行情字段，避免编辑抖动
-      });
-    return () => {
-      controller.abort();
-    };
-  }, [editorContext?.workflowId, editorContext?.nodeId, graphKey, fieldIndex]);
+  const fieldsQuery = useQuery({
+    ...availableFieldsQueryOptions(workflowId, nodeId, fieldIndex ?? null, graphKey, graph),
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[1] === workflowId && previousQuery?.queryKey[3] === nodeId
+        ? previousData
+        : undefined,
+  });
 
-  if (remote && remote.nodeId === editorContext?.nodeId) {
-    return remote.fields;
+  const lastValidRef = useRef<{ key: string; fields: AvailableField[] } | null>(null);
+  if (!scopeKey) {
+    lastValidRef.current = null;
+  } else if (fieldsQuery.data != null) {
+    lastValidRef.current = { key: scopeKey, fields: fieldsQuery.data };
+  }
+
+  if (scopeKey && fieldsQuery.data != null) {
+    return fieldsQuery.data;
+  }
+  if (scopeKey && lastValidRef.current?.key === scopeKey) {
+    return lastValidRef.current.fields;
   }
   return fallbackFields;
 }
