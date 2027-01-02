@@ -16,6 +16,7 @@ import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { Progress } from "@/shared/ui/progress";
+import { RefreshButton } from "@/shared/ui/refresh-button";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/shared/ui/sheet";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { toast } from "@/shared/ui/toast";
@@ -183,43 +184,45 @@ export function UnitsPage({
     setAllocationSheet(preset);
   };
 
-  return (
-    <div className="flex h-full min-h-0 flex-col gap-3.5 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4 min-[900px]:overflow-hidden">
-      <AccountStrip
-        account={account}
-        unassigned={unassigned}
-        viewingUnassigned={viewingUnassigned}
-        onViewUnassigned={() => switchTab("unassigned")}
-        onRefreshed={() => void units.refetch()}
-      />
+  const accountStrip = (
+    <AccountStrip
+      account={account}
+      unassigned={unassigned}
+      viewingUnassigned={viewingUnassigned}
+      onViewUnassigned={() => switchTab("unassigned")}
+      onRefreshed={() => void units.refetch()}
+    />
+  );
 
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-hidden">
       {viewingUnassigned ? (
-        <section className="flex-none min-[900px]:min-h-0 min-[900px]:flex-1 min-[900px]:overflow-y-auto min-[900px]:pr-0.5">
-          <div className="flex flex-col gap-4">
-            <UnassignedDetail
-              account={account}
-              unassigned={unassigned}
-              canAllocate={activeUnits.length > 0}
-              onAllocateAll={() => openAllocate({ unitId: activeUnits[0]?.unit_id })}
-              onAllocateHolding={(h) =>
-                openAllocate({
-                  unitId: activeUnits[0]?.unit_id,
-                  initialLots: [
-                    {
-                      ...NEW_LOT,
-                      market: h.security.market as "SH" | "SZ",
-                      code: h.security.code,
-                      shares: String(h.shares),
-                    },
-                  ],
-                })
-              }
-            />
-            <ExternalTrades units={live} />
-          </div>
-        </section>
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto bg-inset/40 p-3 sm:p-4 dark:bg-background">
+          {accountStrip}
+          <UnassignedDetail
+            account={account}
+            unassigned={unassigned}
+            canAllocate={activeUnits.length > 0}
+            onAllocateAll={() => openAllocate({ unitId: activeUnits[0]?.unit_id })}
+            onAllocateHolding={(h) =>
+              openAllocate({
+                unitId: activeUnits[0]?.unit_id,
+                initialLots: [
+                  {
+                    ...NEW_LOT,
+                    market: h.security.market as "SH" | "SZ",
+                    code: h.security.code,
+                    shares: String(h.shares),
+                  },
+                ],
+              })
+            }
+          />
+          <ExternalTrades units={live} />
+        </div>
       ) : viewingFee ? (
-        <section className="flex-none min-[900px]:min-h-0 min-[900px]:flex-1 min-[900px]:overflow-y-auto min-[900px]:pr-0.5">
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto bg-inset/40 p-3 sm:p-4 dark:bg-background">
+          {accountStrip}
           {fee.data || feeMissing ? (
             <FeeCard key={JSON.stringify(fee.data ?? null)} rule={fee.data} onSaved={() => void fee.refetch()} />
           ) : fee.isPending ? (
@@ -249,16 +252,28 @@ export function UnitsPage({
               />
             </Card>
           )}
-        </section>
+        </div>
       ) : (
         <div
           className={
             compact
-              ? "flex min-h-[360px] flex-1 flex-col overflow-hidden"
-              : "grid min-h-0 flex-1 grid-cols-[288px_minmax(0,1fr)] gap-4 overflow-hidden xl:grid-cols-[316px_minmax(0,1fr)]"
+              ? "flex min-h-0 flex-1 flex-col overflow-y-auto bg-background"
+              : "grid min-h-0 flex-1 grid-cols-[296px_minmax(0,1fr)] overflow-hidden xl:grid-cols-[324px_minmax(0,1fr)]"
           }
         >
-          <Card className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+          {compact && (
+            <div className="flex-none border-b border-border-soft bg-inset/40 p-3 dark:bg-background">
+              {accountStrip}
+            </div>
+          )}
+
+          <section
+            className={
+              compact
+                ? "flex min-h-[360px] flex-1 flex-col overflow-hidden bg-background"
+                : "flex h-full min-h-0 flex-col overflow-hidden border-r border-border-soft bg-background"
+            }
+          >
             <CardHeader
               title={
                 <>
@@ -267,18 +282,24 @@ export function UnitsPage({
                 </>
               }
               aside={
-                <Button size="sm" variant="secondary" onClick={() => setCreateOpen(true)}>
-                  <Plus />
-                  新建
-                </Button>
+                <div className="flex items-center gap-1.5">
+                  <RefreshButton
+                    tip="刷新交易单元"
+                    aria-label="刷新交易单元"
+                    refreshing={units.isRefetching}
+                    onRefresh={() => void units.refetch()}
+                  />
+                  <Button size="sm" variant="secondary" onClick={() => setCreateOpen(true)}>
+                    <Plus />
+                    新建
+                  </Button>
+                </div>
               }
             />
 
-            <div className="flex-none border-b border-border-soft bg-overlay/[.018] px-3 py-2">
+            <div className="flex-none space-y-2 border-b border-border-soft p-2.5">
               <EnvironmentFilterControl value={filter} onChange={setFilter} size="compact" fullWidth />
-            </div>
-            {(visible.length > 4 || search !== "") && (
-              <div className="flex-none border-b border-border-soft bg-overlay/[.018] px-3 py-2">
+              {(all.length > 0 || search !== "") && (
                 <div className="relative">
                   <Search
                     aria-hidden
@@ -289,7 +310,7 @@ export function UnitsPage({
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="搜索单元名称或编号"
                     aria-label="搜索交易单元"
-                    className="h-7 bg-card pr-7 pl-8 text-2xs"
+                    className="h-7 pr-7 pl-8 text-2xs"
                   />
                   {search && (
                     <button
@@ -302,8 +323,8 @@ export function UnitsPage({
                     </button>
                   )}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto">
               {units.isPending && !units.data ? (
@@ -340,7 +361,7 @@ export function UnitsPage({
                           onClick={() => selectUnit(u.unit_id)}
                           aria-current={active || undefined}
                           className={cn(
-                            "group block w-full border-b border-border-soft px-4 py-3 text-left transition-colors hover:bg-overlay/[.025]",
+                            "group block w-full border-b border-border-soft px-3.5 py-2.5 text-left transition-colors hover:bg-overlay/[.025]",
                             active && "bg-muted/85",
                             u.archived && "opacity-75",
                           )}
@@ -356,27 +377,27 @@ export function UnitsPage({
                                 </span>
                               </Tip>
                             )}
-                            <span className="ml-auto flex-none font-mono text-2xs text-faint">
+                            <span className="ml-auto flex-none font-mono text-2xs text-faint tabular-nums">
                               <b className="font-medium text-body">{u.occupied_holding_quota}</b>/{u.config.max_holdings}
                             </span>
                           </div>
                           <Progress
                             value={Math.round(ratio * 100)}
                             aria-label={`${u.config.name}持股名额占用`}
-                            className="mt-2 h-1 bg-slot"
+                            className="mt-1.5 h-1 bg-slot"
                             indicatorClassName={
                               u.archived ? "bg-faint/50" : u.blockers.length ? "bg-warn" : "bg-primary"
                             }
                           />
-                          <div className="mt-2 flex items-center justify-between gap-2 text-2xs text-faint">
+                          <div className="mt-1.5 flex items-center justify-between gap-2 text-2xs text-faint">
                             <span>
-                              现金 <b className="font-mono font-semibold text-foreground">{yuan(u.cash)}</b>
+                              现金 <b className="font-mono font-semibold text-foreground tabular-nums">{yuan(u.cash)}</b>
                             </span>
                             <span>
                               预占{" "}
                               <b
                                 className={cn(
-                                  "font-mono font-medium",
+                                  "font-mono font-medium tabular-nums",
                                   hasReserved ? "font-semibold text-foreground" : "text-muted-foreground",
                                 )}
                               >
@@ -384,10 +405,10 @@ export function UnitsPage({
                               </b>
                             </span>
                           </div>
-                          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-2xs">
+                          <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-2xs">
                             <span className="text-faint">
                               总仓位上限{" "}
-                              <b className="font-mono font-medium text-body">
+                              <b className="font-mono font-medium text-body tabular-nums">
                                 {formatPositionLimitPct(limit.effectivePct)}
                               </b>
                             </span>
@@ -448,14 +469,14 @@ export function UnitsPage({
             </div>
 
             {(visible.length > 0 || archivedCount > 0) && (
-              <div className="flex flex-none flex-col gap-1.5 border-t border-border-soft bg-inset/40 px-4 py-2 text-2xs text-faint">
+              <div className="flex flex-none flex-col gap-1.5 border-t border-border-soft bg-inset/40 px-3.5 py-2 text-2xs text-faint">
                 {visible.length > 0 && (
                   <div className="flex items-center justify-between">
                     <span>
-                      {cashLabel} <b className="font-mono font-medium text-body">{yuan(totalUnitCash)}</b> 元
+                      {cashLabel} <b className="font-mono font-medium text-body tabular-nums">{yuan(totalUnitCash)}</b> 元
                     </span>
                     <span>
-                      名额 <b className="font-mono font-medium text-body">{totalOccupied}/{totalMax}</b>
+                      名额 <b className="font-mono font-medium text-body tabular-nums">{totalOccupied}/{totalMax}</b>
                     </span>
                   </div>
                 )}
@@ -471,10 +492,11 @@ export function UnitsPage({
                 )}
               </div>
             )}
-          </Card>
+          </section>
 
           {!compact && (
-            <section className="flex h-full min-h-0 min-w-0 flex-col gap-4 overflow-y-auto pr-0.5">
+            <div className="@container flex h-full min-h-0 min-w-0 flex-col gap-4 overflow-y-auto bg-inset/40 p-4 dark:bg-background">
+              {accountStrip}
               {current ? (
                 <UnitDetail
                   key={`${current.unit_id}-${current.cycle_id}-${allocationEpoch}`}
@@ -490,8 +512,7 @@ export function UnitsPage({
               ) : units.isPending && !units.data ? (
                 <Card className="flex flex-none flex-col gap-4 p-5">
                   <Skeleton className="h-8 w-52" />
-                  <div className="grid grid-cols-4 gap-3">
-                    <Skeleton className="h-16 w-full rounded-lg" />
+                  <div className="grid grid-cols-3 gap-3">
                     <Skeleton className="h-16 w-full rounded-lg" />
                     <Skeleton className="h-16 w-full rounded-lg" />
                     <Skeleton className="h-16 w-full rounded-lg" />
@@ -514,7 +535,7 @@ export function UnitsPage({
                   />
                 </Card>
               )}
-            </section>
+            </div>
           )}
 
           {compact && (
@@ -524,7 +545,7 @@ export function UnitsPage({
                   <SheetTitle>交易单元详情</SheetTitle>
                   <SheetDescription className="sr-only">查看交易单元持仓、资金配置与运行状态</SheetDescription>
                 </SheetHeader>
-                <SheetBody className="p-4">
+                <SheetBody className="@container p-4">
                   {current && (
                     <UnitDetail
                       key={`${current.unit_id}-${current.cycle_id}-${allocationEpoch}`}

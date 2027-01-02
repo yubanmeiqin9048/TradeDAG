@@ -1106,6 +1106,12 @@ def test_portfolio_workflows_backups_formulas_sorting_http(tmp_path: Path) -> No
         assert [
             r["reservation_id"] for r in s.call("GET", f"reservations?unit_id={uid}&sort=shares&order=desc")["items"]
         ] == ["rs3", "rs2", "rs1"]
+        assert [r["reservation_id"] for r in s.call("GET", f"reservations?unit_id={uid}&status=active")["items"]] == [
+            "rs1",
+            "rs2",
+            "rs3",
+        ]
+        assert s.call("GET", f"reservations?unit_id={uid}&status=consumed")["items"] == []
 
         assert [t["fill_id"] for t in s.call("GET", "account/external-trades")["items"]] == ["ex2", "ex1"]
         assert [t["fill_id"] for t in s.call("GET", "account/external-trades?order=asc")["items"]] == ["ex1", "ex2"]

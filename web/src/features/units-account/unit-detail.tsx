@@ -1,11 +1,15 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
   ArrowDownToLine,
   ArrowUpFromLine,
   Check,
+  ChevronDown,
+  ChevronRight,
+  Clock,
   Edit3,
   Gauge,
+  History,
   MoreHorizontal,
   PackageOpen,
   RefreshCw,
@@ -14,7 +18,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 
 import {
   ACCOUNT_TOPICS,
@@ -25,9 +29,9 @@ import {
 import {
   api,
   type FeeRule,
-  type LotSortKey,
   type ReservationSortKey,
   type ReservationStatus,
+  type Security,
   type Unit,
   type UnitConfig,
   type UnitConfigInput,
@@ -62,8 +66,11 @@ import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { PaginationBar, usePagination } from "@/shared/ui/pagination";
+import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
 import { RadioGroup, RadioGroupIndicator, RadioGroupItem } from "@/shared/ui/radio-group";
 import { RefreshButton } from "@/shared/ui/refresh-button";
+import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/shared/ui/sheet";
+import { Skeleton } from "@/shared/ui/skeleton";
 import {
   DataTable,
   DataTableBody,
@@ -84,11 +91,13 @@ import {
   DEC,
   DEFAULT_SIMULATION_FEE,
   compareDecimal,
+  isNonZeroDecimal,
   isPositiveDecimal,
+  signedYuan,
   subtractDecimal,
   sumDecimal,
 } from "@/shared/lib/decimal";
-import { decimal, shares, yuan } from "@/shared/lib/format";
+import { beijingDateTime, decimal, roundDecimal, shares, yuan } from "@/shared/lib/format";
 import type { Tone } from "@/shared/lib/labels";
 import { refetchAll, workbenchQueryOptions } from "@/shared/lib/query";
 import { cn } from "@/shared/lib/utils";
@@ -98,7 +107,6 @@ import {
   FEE_FIELDS,
   parseFeeRule,
   Field,
-  Figure,
   TableSkeleton,
   formatPositionLimitPct,
   formatSinglePositionPct,
@@ -373,32 +381,26 @@ export function UnitDetail({
   onOpenAllocate: () => void;
 }) {
   const id = unit.unit_id;
+  const queryClient = useQueryClient();
   const positionsView = useVisibleOnce<HTMLElement>();
-  const lotsView = useVisibleOnce<HTMLElement>();
   const reservationsView = useVisibleOnce<HTMLElement>();
+  const [expandedSecurities, setExpandedSecurities] = useState<Set<string>>(() => new Set());
   const [posSort, setPosSort] = useState<{ sort: UnitPositionSortKey; order: SortOrder }>({
     sort: "default",
     order: "asc",
   });
-  const [lotSort, setLotSort] = useState<{ sort: LotSortKey; order: SortOrder }>({
-    sort: "trading_date",
-    order: "asc",
-  });
   const [resSort, setResSort] = useState<{ sort: ReservationSortKey; order: SortOrder }>({
     sort: "default",
-    order: "asc",
+    order: "desc",
   });
+  const [onlyActiveRes, setOnlyActiveRes] = useState(true);
   const posPaging = usePagination({
     initialPageSize: 50,
     scopeKey: `${id}:${posSort.sort}:${posSort.order}`,
   });
-  const lotPaging = usePagination({
-    initialPageSize: 50,
-    scopeKey: `${id}:${lotSort.sort}:${lotSort.order}`,
-  });
   const resPaging = usePagination({
     initialPageSize: 50,
-    scopeKey: `${id}:${resSort.sort}:${resSort.order}`,
+    scopeKey: `${id}:${onlyActiveRes ? "active" : "all"}:${resSort.sort}:${resSort.order}`,
   });
   const positions = useQuery({
     ...workbenchQueryOptions({
@@ -424,35 +426,12 @@ export function UnitDetail({
     }),
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === id ? prev : undefined),
   });
-  const lots = useQuery({
-    ...workbenchQueryOptions({
-      queryKey: queryKeys.units.lots(id, {
-        offset: lotPaging.offset,
-        limit: lotPaging.pageSize,
-        sort: lotSort.sort,
-        order: lotSort.order,
-      }),
-      queryFn: (s) =>
-        api.lots(
-          {
-            unit_id: id,
-            offset: lotPaging.offset,
-            limit: lotPaging.pageSize,
-            sort: lotSort.sort,
-            order: lotSort.order,
-          },
-          s,
-        ),
-      topics: ACCOUNT_TOPICS,
-      enabled: lotsView.visible,
-    }),
-    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === id ? prev : undefined),
-  });
   const reservations = useQuery({
     ...workbenchQueryOptions({
       queryKey: queryKeys.units.reservations(id, {
         offset: resPaging.offset,
         limit: resPaging.pageSize,
+        status: onlyActiveRes ? "active" : undefined,
         sort: resSort.sort,
         order: resSort.order,
       }),
@@ -462,6 +441,7 @@ export function UnitDetail({
             unit_id: id,
             offset: resPaging.offset,
             limit: resPaging.pageSize,
+            status: onlyActiveRes ? "active" : undefined,
             sort: resSort.sort,
             order: resSort.order,
           },
@@ -473,15 +453,25 @@ export function UnitDetail({
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === id ? prev : undefined),
   });
   const archive = useAction(api.archiveUnit);
+  const resumeSim = useAction(api.resumeSimulation);
   const setDailyLimit = useAction((pct: string) => api.setDailyPositionLimit(id, pct));
   const clearDailyLimit = useAction(() => api.clearDailyPositionLimit(id));
   const todayAdvice = useQuery(todayAdviceQueryOptions({ enabled: !unit.archived }));
+  const cycleSummary = useQuery({
+    ...workbenchQueryOptions({
+      queryKey: queryKeys.units.cycles(id, 0, 1, "desc"),
+      queryFn: (signal) => api.cycles(id, { offset: 0, limit: 1, order: "desc" }, signal),
+      topics: ACCOUNT_TOPICS,
+      enabled: Boolean(unit.cycle_id),
+    }),
+  });
+  const currentCycle = cycleSummary.data?.items.find((c) => c.cycle_id === unit.cycle_id);
 
   const [editOpen, setEditOpen] = useState(false);
   const [returnOpen, setReturnOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [simOpen, setSimOpen] = useState(false);
   const [posSearch, setPosSearch] = useState("");
-  const [onlyActiveRes, setOnlyActiveRes] = useState(false);
   const [customLimitText, setCustomLimitText] = useState("");
 
   const limitInfo = resolveUnitPositionLimit(unit);
@@ -539,269 +529,418 @@ export function UnitDetail({
     );
   }, [posItems, posSearch]);
 
-  const lotItems = lots.data?.items ?? [];
-  const lotTotal = lots.data?.total ?? 0;
-  const totalLotAmount = useMemo(() => sumDecimal(lotItems.map((l) => l.remaining_amount)), [lotItems]);
-
   const resItems = reservations.data?.items ?? [];
   const resTotal = reservations.data?.total ?? 0;
-  const activeResCount = resItems.filter((r) => r.status === "active").length;
   const shownRes = onlyActiveRes ? resItems.filter((r) => r.status === "active") : resItems;
+  const activeResBadgeCount = onlyActiveRes
+    ? resItems.length > 0 && shownRes.length === 0
+      ? 0
+      : resTotal
+    : resTotal;
 
-  const refreshUnitTables = () =>
-    refetchAll(
+  const toggleSecurityLots = (key: string) => {
+    setExpandedSecurities((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const refreshUnitTables = async () => {
+    await refetchAll(
       positionsView.visible && positions,
-      lotsView.visible && lots,
       reservationsView.visible && reservations,
     );
+    if (expandedSecurities.size > 0) {
+      await queryClient.refetchQueries({ queryKey: ["units", id, "lots"], type: "active" });
+    }
+  };
 
   return (
-    <div className="flex min-w-0 flex-none flex-col gap-4">
-      <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-start gap-3 px-[18px] pt-4 pb-3.5">
-          <div className="min-w-[180px] flex-1">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
+      <Card className="flex-none overflow-hidden">
+        <div className="flex flex-col gap-2 px-[18px] pt-3.5 pb-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="truncate text-lg font-semibold">{unit.config.name}</h2>
               <EnvironmentPill environment={unit.environment} full />
               <CopyableId value={id} prefix="U-" label="单元编号" />
               {unit.archived && <Badge>已归档</Badge>}
+              {unit.submission_paused && <Badge tone="warn">已暂停提交</Badge>}
               {!!unit.blockers.length && <Badge tone="warn">受阻</Badge>}
             </div>
-            <p className="mt-1 flex flex-wrap items-center gap-1.5 text-2xs text-faint">
+
+            <div className="flex flex-none flex-wrap items-center gap-1.5">
+              {!unit.archived ? (
+                <Popover>
+                  <PopoverTrigger
+                    render={
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        aria-label={`总仓位上限：${formatPositionLimitPct(limitInfo.effectivePct)}${limitInfo.isDailyOverride ? "（单日临时）" : "（持久基准）"}`}
+                        className={cn(
+                          "gap-1.5 font-mono tabular-nums",
+                          limitInfo.isZero && "border-warn-border bg-warn-surface text-warn-fg hover:bg-warn-surface/80",
+                        )}
+                      >
+                        <Gauge aria-hidden className="size-3.5 opacity-75" />
+                        <span className="font-sans">总仓位</span>
+                        <span>{formatPositionLimitPct(limitInfo.effectivePct)}</span>
+                        {limitInfo.isZero ? (
+                          <span className="font-sans text-[10.5px]">仅卖</span>
+                        ) : limitInfo.isDailyOverride ? (
+                          <span aria-hidden className="size-1.5 rounded-full bg-info" />
+                        ) : hasCompleteAdvice ? (
+                          <Sparkles aria-hidden className="size-3 text-info-fg" />
+                        ) : null}
+                        <ChevronDown aria-hidden className="size-3 opacity-60" />
+                      </Button>
+                    }
+                  />
+                  <PopoverContent align="end" className="w-[min(372px,calc(100vw-1rem))] p-3.5">
+                    <div aria-label="总仓位上限控制" className="flex flex-col gap-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-soft pb-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-semibold text-foreground">当前生效总仓位上限</span>
+                          <span
+                            className={cn(
+                              "font-mono text-sm font-semibold tabular-nums",
+                              limitInfo.isZero ? "text-warn-fg" : "text-foreground",
+                            )}
+                          >
+                            {formatPositionLimitPct(limitInfo.effectivePct)}
+                          </span>
+                          {limitInfo.isZero && <Badge tone="warn">仅允许卖出</Badge>}
+                        </div>
+                        {limitInfo.isDailyOverride && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            className="h-6 px-2 text-2xs"
+                            disabled={limitBusy}
+                            pending={clearDailyLimit.pending}
+                            pendingText="恢复中…"
+                            onClick={() => void handleClearDailyLimit()}
+                          >
+                            {!clearDailyLimit.pending && <RotateCcw className="size-3" />}
+                            恢复基准
+                          </Button>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 text-2xs">
+                        {limitInfo.isDailyOverride ? (
+                          <>
+                            <Badge tone="live">
+                              单日临时 {formatPositionLimitPct(limitInfo.effectivePct)} · 目标交易日 {limitInfo.dailyDate}
+                            </Badge>
+                            <span className="text-faint">
+                              持久基准 {formatPositionLimitPct(limitInfo.basePct)}
+                            </span>
+                          </>
+                        ) : (
+                          <Badge tone="mute">
+                            持久基准 {formatPositionLimitPct(limitInfo.basePct)}
+                          </Badge>
+                        )}
+                      </div>
+
+                      <div className="flex flex-col gap-2">
+                        <div className="grid grid-cols-5 gap-1" role="group" aria-label="单日总仓位快捷挡位">
+                          {DAILY_LIMIT_PRESETS.map((preset) => {
+                            const isCurrent =
+                              limitInfo.isDailyOverride &&
+                              Math.abs(Number(limitInfo.effectivePct) - preset.pct / 100) < 1e-6;
+                            return (
+                              <Button
+                                key={preset.ratio}
+                                type="button"
+                                size="sm"
+                                variant={isCurrent ? "primary" : "secondary"}
+                                className="h-7 px-1 font-mono text-[11px]"
+                                disabled={limitBusy}
+                                onClick={() => void applyDailyLimitRatio(preset.ratio)}
+                              >
+                                {preset.label}
+                              </Button>
+                            );
+                          })}
+                        </div>
+
+                        <form
+                          className="flex items-center gap-1.5"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!customLimitValid || limitBusy) return;
+                            const ratio = String(Number((parsedCustomLimit / 100).toFixed(4)));
+                            void applyDailyLimitRatio(ratio);
+                          }}
+                        >
+                          <div className="relative flex-1">
+                            <Input
+                              aria-label="自定义单日总仓位上限（%）"
+                              inputMode="decimal"
+                              placeholder="自定义百分比（0–100）"
+                              value={customLimitText}
+                              onChange={(e) => setCustomLimitText(e.target.value)}
+                              className="h-7 bg-card pr-6 font-mono text-2xs tabular-nums"
+                            />
+                            <span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 font-mono text-2xs text-faint">
+                              %
+                            </span>
+                          </div>
+                          <Button
+                            type="submit"
+                            size="sm"
+                            variant="secondary"
+                            className="h-7 flex-none px-2.5 text-2xs"
+                            disabled={!customLimitValid || limitBusy}
+                            pending={setDailyLimit.pending}
+                          >
+                            设为单日临时
+                          </Button>
+                        </form>
+                      </div>
+
+                      {hasCompleteAdvice && advice && (
+                        <div className="flex flex-col gap-2 rounded-lg border border-border-soft bg-inset/50 px-3 py-2 text-2xs">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Sparkles aria-hidden className="size-3.5 text-info-fg" />
+                            <span className="font-medium text-foreground">
+                              外部仓位建议：{formatPositionLimitPct(advice.position_pct)}
+                            </span>
+                            {advice.status.plugin_name && (
+                              <span className="text-muted-foreground">
+                                （{advice.status.plugin_name} · {advice.trading_date}）
+                              </span>
+                            )}
+                          </div>
+                          <div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              className="h-6 px-2 text-2xs"
+                              disabled={limitBusy}
+                              onClick={() => void applyDailyLimitRatio(advice.position_pct!, "外部仓位建议")}
+                            >
+                              套用为单日临时仓位
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+
+                      {(setDailyLimit.error || clearDailyLimit.error) && (
+                        <ErrorBanner error={setDailyLimit.error ?? clearDailyLimit.error} />
+                      )}
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              ) : (
+                <Badge tone="mute" className="font-mono">
+                  总仓位 {formatPositionLimitPct(limitInfo.effectivePct)}
+                </Badge>
+              )}
+
+              {unit.cycle_id && (
+                <Button size="sm" variant="secondary" onClick={() => setSimOpen(true)}>
+                  <History />
+                  周期与费率
+                </Button>
+              )}
+
+              {onCopy && <Button size="sm" variant="secondary" onClick={onCopy}>复制单元</Button>}
+
+              {!unit.archived && (
+                <>
+                  {unit.environment === "live" && (
+                    <>
+                      <Button size="sm" variant="secondary" onClick={onOpenAllocate}>
+                        <ArrowDownToLine />
+                        归属未分配资产
+                        {hasUnassigned && <span aria-hidden className="ml-0.5 size-1.5 rounded-full bg-info" />}
+                      </Button>
+                      <Button size="sm" variant="secondary" disabled={!hasUnreservedCash} onClick={() => setReturnOpen(true)}>
+                        <ArrowUpFromLine />
+                        转回未分配
+                      </Button>
+                    </>
+                  )}
+                  <Button size="sm" variant="secondary" onClick={() => setEditOpen(true)}>
+                    <Edit3 />
+                    修改配置
+                  </Button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button size="icon" variant="ghost" aria-label="更多单元操作">
+                          <MoreHorizontal className="size-4" />
+                        </Button>
+                      }
+                    />
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onClick={() => void refreshUnitTables()}>
+                        <RefreshCw />
+                        刷新持仓与预占
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem danger disabled={archive.pending} onClick={() => setArchiveOpen(true)}>
+                        <Archive />
+                        归档交易单元
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+            <h2 className="truncate text-lg font-semibold text-foreground">{unit.config.name}</h2>
+            <p className="flex flex-wrap items-center gap-1.5 text-2xs text-faint">
               <Tip content="单股最大仓位上限仅约束主动买入或加仓；资金分配在交易节点设置。">
                 <span className="cursor-default rounded bg-overlay/[.04] px-1.5 py-0.5 font-medium text-muted-foreground">
                   {formatSinglePositionPct(unit.config.max_single_position_pct)}
                 </span>
               </Tip>
-              <span>· 最多持有 {max} 只</span>
-              <span>· 剩余 {freeSlots} 个名额</span>
+              <span className="whitespace-nowrap">· 最多持有 {max} 只</span>
             </p>
-          </div>
-
-          {onCopy && <Button size="sm" variant="secondary" onClick={onCopy}>复制单元</Button>}
-          {!unit.archived && (
-            <div className="flex flex-none flex-wrap items-center gap-2">
-              {unit.environment === "live" && (
-                <>
-                  <Button size="sm" variant="secondary" onClick={onOpenAllocate}>
-                    <ArrowDownToLine />
-                    归属未分配资产
-                    {hasUnassigned && <span aria-hidden className="ml-0.5 size-1.5 rounded-full bg-info" />}
-                  </Button>
-                  <Button size="sm" variant="secondary" disabled={!hasUnreservedCash} onClick={() => setReturnOpen(true)}>
-                    <ArrowUpFromLine />
-                    转回未分配
-                  </Button>
-                </>
-              )}
-              <Button size="sm" variant="secondary" onClick={() => setEditOpen(true)}>
-                <Edit3 />
-                修改配置
-              </Button>
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <Button size="icon" variant="ghost" aria-label="更多单元操作">
-                      <MoreHorizontal className="size-4" />
-                    </Button>
-                  }
-                />
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem onClick={() => void refreshUnitTables()}>
-                    <RefreshCw />
-                    刷新持仓与批次
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem danger disabled={archive.pending} onClick={() => setArchiveOpen(true)}>
-                    <Archive />
-                    归档交易单元
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          )}
-        </div>
-
-        <div className="grid grid-cols-2 border-t border-border-soft sm:grid-cols-4 [&>div]:px-[18px] [&>div]:py-3 [&>div:nth-child(even)]:border-l [&>div:nth-child(even)]:border-border-soft [&>div:nth-child(n+3)]:border-t [&>div:nth-child(n+3)]:border-border-soft sm:[&>div:nth-child(n+3)]:border-t-0 sm:[&>div+div]:border-l sm:[&>div+div]:border-border-soft">
-          <Figure label="单元现金" value={yuan(unit.cash)} unit="元" />
-          <Figure
-            label="预占现金"
-            value={yuan(unit.reserved_cash)}
-            unit="元"
-            emphasis={hasReservedCash ? "info" : undefined}
-          />
-          <Figure label="已用名额" value={`${unit.occupied_holding_quota}/${max}`} unit={`剩余 ${freeSlots}`} />
-          <div className="min-w-0">
-            <div className="flex items-center justify-between text-2xs text-faint">
-              <span>名额占用</span>
-              <span className="font-mono text-muted-foreground">{slotPct}%</span>
-            </div>
-            {max <= 20 ? (
-              <div
-                className="mt-2.5 grid gap-[3px]"
-                style={{ gridTemplateColumns: `repeat(${Math.max(max, 1)}, 1fr)` }}
-              >
-                {Array.from({ length: max }, (_, i) => (
-                  <i
-                    key={i}
-                    className={cn(
-                      "h-[6px] rounded-[2px] bg-slot transition-colors",
-                      i < unit.occupied_holding_quota && (unit.blockers.length ? "bg-warn" : "bg-primary"),
-                    )}
-                  />
-                ))}
-              </div>
-            ) : (
-              <Progress
-                value={slotPct}
-                aria-label="持股名额占用"
-                className="mt-2.5 h-[6px] bg-slot"
-                indicatorClassName={unit.blockers.length ? "bg-warn" : "bg-primary"}
-              />
-            )}
           </div>
         </div>
 
         <div
-          aria-label="总仓位上限控制"
-          className="flex flex-col gap-2.5 border-t border-border-soft bg-inset/25 px-[18px] py-3"
+          className={cn(
+            "grid grid-cols-1 divide-y divide-border-soft border-t border-border-soft sm:divide-x sm:divide-y-0 [&>div]:px-[18px] [&>div]:py-3.5",
+            unit.cycle_id ? "sm:grid-cols-2 @[760px]:grid-cols-4" : "sm:grid-cols-3",
+          )}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
-                <Gauge aria-hidden className="size-3.5 text-faint" />
-                当前生效总仓位上限
-              </span>
-              <span
-                className={cn(
-                  "font-mono text-sm font-semibold tabular-nums",
-                  limitInfo.isZero ? "text-warn-fg" : "text-foreground",
-                )}
-              >
-                {formatPositionLimitPct(limitInfo.effectivePct)}
-              </span>
-              {limitInfo.isZero && <Badge tone="warn">仅允许卖出</Badge>}
-              {limitInfo.isDailyOverride ? (
-                <>
-                  <Badge tone="live">
-                    单日临时 {formatPositionLimitPct(limitInfo.effectivePct)} · 目标交易日 {limitInfo.dailyDate}
-                  </Badge>
-                  <span className="text-2xs text-faint">
-                    持久基准 {formatPositionLimitPct(limitInfo.basePct)}
-                  </span>
-                </>
-              ) : (
-                <Badge tone="mute">
-                  持久基准 {formatPositionLimitPct(limitInfo.basePct)}
-                </Badge>
-              )}
-            </div>
-
-            {!unit.archived && limitInfo.isDailyOverride && (
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={limitBusy}
-                pending={clearDailyLimit.pending}
-                pendingText="恢复中…"
-                onClick={() => void handleClearDailyLimit()}
-              >
-                {!clearDailyLimit.pending && <RotateCcw />}
-                恢复基准
-              </Button>
-            )}
+          <div className="min-w-0">
+            <span className="block text-2xs text-faint">单元现金</span>
+            <b className="mt-0.5 block truncate font-mono text-[16px] font-semibold tabular-nums">
+              {yuan(unit.cash)}
+              <em className="ml-1 font-sans text-2xs font-normal text-faint not-italic">元</em>
+            </b>
+            <p className="mt-1.5 font-mono text-[11px] text-faint tabular-nums">
+              可动用（未预占）{yuan(unreservedCash)} 元
+            </p>
           </div>
 
-          {!unit.archived && (
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="单日总仓位快捷挡位">
-                {DAILY_LIMIT_PRESETS.map((preset) => {
-                  const isCurrent =
-                    limitInfo.isDailyOverride &&
-                    Math.abs(Number(limitInfo.effectivePct) - preset.pct / 100) < 1e-6;
-                  return (
-                    <Button
-                      key={preset.ratio}
-                      type="button"
-                      size="sm"
-                      variant={isCurrent ? "primary" : "secondary"}
-                      className="h-7 px-2 font-mono text-2xs"
-                      disabled={limitBusy}
-                      onClick={() => void applyDailyLimitRatio(preset.ratio)}
-                    >
-                      {preset.label}
-                    </Button>
-                  );
-                })}
-              </div>
+          <div className="min-w-0">
+            <span className="block text-2xs text-faint">预占现金</span>
+            <b
+              className={cn(
+                "mt-0.5 block truncate font-mono text-[16px] font-semibold tabular-nums",
+                hasReservedCash ? "text-foreground" : "text-muted-foreground",
+              )}
+            >
+              {yuan(unit.reserved_cash)}
+              <em className="ml-1 font-sans text-2xs font-normal text-faint not-italic">元</em>
+            </b>
+            <p className="mt-1.5 text-[11px] text-faint">
+              {hasReservedCash ? "在途原单冻结资金" : "当前无在途资金预占"}
+            </p>
+          </div>
 
-              <form
-                className="flex items-center gap-1.5"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!customLimitValid || limitBusy) return;
-                  const ratio = String(Number((parsedCustomLimit / 100).toFixed(4)));
-                  void applyDailyLimitRatio(ratio);
-                }}
-              >
-                <div className="relative w-24">
-                  <Input
-                    aria-label="自定义单日总仓位上限（%）"
-                    inputMode="decimal"
-                    placeholder="自定义"
-                    value={customLimitText}
-                    onChange={(e) => setCustomLimitText(e.target.value)}
-                    className="h-7 bg-card pr-6 font-mono text-2xs tabular-nums"
-                  />
-                  <span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 font-mono text-2xs text-faint">
-                    %
-                  </span>
-                </div>
-                <Button
-                  type="submit"
-                  size="sm"
-                  variant="secondary"
-                  className="h-7 px-2.5 text-2xs"
-                  disabled={!customLimitValid || limitBusy}
-                  pending={setDailyLimit.pending}
+          <div className="min-w-0">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-2xs text-faint">已用名额</span>
+              <span className="font-mono text-2xs font-medium text-muted-foreground tabular-nums">{slotPct}%</span>
+            </div>
+            <b className="mt-0.5 block truncate font-mono text-[16px] font-semibold tabular-nums">
+              {unit.occupied_holding_quota}/{max}
+              <em className="ml-1 font-sans text-2xs font-normal text-faint not-italic">只</em>
+            </b>
+            <div className="mt-2">
+              {max <= 20 ? (
+                <div
+                  className="grid gap-[3px]"
+                  style={{ gridTemplateColumns: `repeat(${Math.max(max, 1)}, 1fr)` }}
                 >
-                  设为单日临时
-                </Button>
-              </form>
+                  {Array.from({ length: max }, (_, i) => (
+                    <i
+                      key={i}
+                      className={cn(
+                        "h-[6px] rounded-[2px] bg-slot transition-colors",
+                        i < unit.occupied_holding_quota && (unit.blockers.length ? "bg-warn" : "bg-primary"),
+                      )}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <Progress
+                  value={slotPct}
+                  aria-label="持股名额占用"
+                  className="h-[6px] bg-slot"
+                  indicatorClassName={unit.blockers.length ? "bg-warn" : "bg-primary"}
+                />
+              )}
+              <p className="mt-1 font-mono text-[11px] text-faint tabular-nums">
+                剩余 {freeSlots} 个名额
+              </p>
             </div>
-          )}
+          </div>
 
-          {!unit.archived && hasCompleteAdvice && advice && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-soft bg-card/85 px-3 py-2 text-2xs">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Sparkles aria-hidden className="size-3.5 text-info-fg" />
-                <span className="font-medium text-foreground">
-                  外部仓位建议：{formatPositionLimitPct(advice.position_pct)}
-                </span>
-                {advice.status.plugin_name && (
-                  <span className="text-muted-foreground">
-                    （{advice.status.plugin_name} · {advice.trading_date}）
-                  </span>
-                )}
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                className="h-6 px-2 text-2xs"
-                disabled={limitBusy}
-                onClick={() => void applyDailyLimitRatio(advice.position_pct!, "外部仓位建议")}
-              >
-                套用为单日临时仓位
-              </Button>
+          {unit.cycle_id && (
+            <div className="min-w-0">
+              <span className="block text-2xs text-faint">本周期已实现盈亏</span>
+              {cycleSummary.isPending && !currentCycle ? (
+                <Skeleton className="mt-1 h-5 w-28" />
+              ) : currentCycle ? (
+                <>
+                  <b
+                    className={cn(
+                      "mt-0.5 block truncate font-mono text-[16px] font-semibold tabular-nums",
+                      isPositiveDecimal(currentCycle.realized_pnl)
+                        ? "text-gain-fg"
+                        : isNonZeroDecimal(currentCycle.realized_pnl)
+                          ? "text-loss-fg"
+                          : "text-foreground",
+                    )}
+                  >
+                    {signedYuan(currentCycle.realized_pnl)}
+                    <em className="ml-1 font-sans text-2xs font-normal text-faint not-italic">元</em>
+                  </b>
+                  <p className="mt-1.5 truncate font-mono text-[11px] text-faint tabular-nums">
+                    {beijingDateTime(currentCycle.started_at).slice(0, 5)} 起 · 成交 {currentCycle.trades.length} 笔
+                  </p>
+                </>
+              ) : (
+                <>
+                  <b className="mt-0.5 block font-mono text-[16px] font-semibold text-muted-foreground">—</b>
+                  <p className="mt-1.5 text-[11px] text-faint">点击「周期与费率」查看明细</p>
+                </>
+              )}
             </div>
-          )}
-
-          {(setDailyLimit.error || clearDailyLimit.error) && (
-            <ErrorBanner error={setDailyLimit.error ?? clearDailyLimit.error} />
           )}
         </div>
+
+        {unit.cycle_id && unit.submission_paused && !unit.archived && (
+          <Banner
+            tone="warn"
+            variant="strip"
+            className="border-t border-b-0 border-border-soft px-[18px] py-2"
+            action={
+              <Button
+                size="sm"
+                variant="primary"
+                pending={resumeSim.pending}
+                onClick={async () => {
+                  if (await resumeSim.run(id, { cycle_id: unit.cycle_id! })) {
+                    toast.success("已恢复模拟提交", unit.config.name);
+                    onChanged();
+                  }
+                }}
+              >
+                恢复模拟提交
+              </Button>
+            }
+          >
+            <span className="font-semibold">模拟提交已暂停：</span>
+            <span className="text-body">重置周期后默认暂停新委托，准备就绪后点击「恢复模拟提交」。</span>
+          </Banner>
+        )}
 
         {!!unit.blockers.length && (
           <Banner tone="warn" variant="strip" className="border-t border-b-0 border-border-soft px-[18px] py-2">
@@ -810,32 +949,26 @@ export function UnitDetail({
           </Banner>
         )}
 
-        {archive.error && <ErrorBanner error={archive.error} className="mx-[18px] mb-3" />}
+        {(archive.error || resumeSim.error) && (
+          <ErrorBanner error={archive.error ?? resumeSim.error} className="mx-[18px] mb-3" />
+        )}
       </Card>
 
-      {unit.cycle_id && (
-        <SimulationPanel unit={unit} cycleId={unit.cycle_id} available={unreservedCash} onChanged={onChanged} />
-      )}
-
-      <Card ref={positionsView.ref} className="overflow-hidden">
-        <CardHeader
-          title={
-            <>
-              持仓
-              {positions.data && <CountBadge value={posTotal} />}
-            </>
-          }
-          hint={
-            <span className="inline-flex items-center gap-1.5">
-              <EnvironmentPill environment={unit.environment} />
-              <span>{unit.config.name} · 持仓数量、T+1 可卖股数、在途预占与含费单位成本</span>
-            </span>
-          }
+      <div className="grid min-h-[300px] flex-1 grid-cols-1 gap-4 @[860px]:grid-cols-[minmax(0,1.22fr)_minmax(0,1fr)]">
+        <Card ref={positionsView.ref} className="flex min-w-0 flex-col overflow-hidden">
+          <CardHeader
+            title={
+              <>
+                持仓
+                {positions.data && <CountBadge value={posTotal} />}
+              </>
+            }
+            hint="点击行左侧箭头展开买入明细（FIFO 批次）"
           aside={
             <RefreshButton
-              tip="刷新持仓、批次与预占"
+              tip="刷新持仓与预占"
               aria-label="刷新单元持仓"
-              refreshing={positions.isRefetching || lots.isRefetching || reservations.isRefetching}
+              refreshing={positions.isRefetching || reservations.isRefetching}
               onRefresh={refreshUnitTables}
             />
           }
@@ -876,27 +1009,29 @@ export function UnitDetail({
         {positions.isPending && !positions.data ? (
           <TableSkeleton rows={3} />
         ) : positions.error && !positions.data ? (
-          <EmptyState
-            compact
-            tone="warn"
-            title="持仓读取失败"
-            description={positions.error.problem.message}
-            action={
-              <Button size="sm" variant="secondary" onClick={() => void positions.refetch()}>
-                <RefreshCw />
-                重试
-              </Button>
-            }
-          />
+          <div className="flex flex-1 items-center justify-center">
+            <EmptyState
+              compact
+              tone="warn"
+              title="持仓读取失败"
+              description={positions.error.problem.message}
+              action={
+                <Button size="sm" variant="secondary" onClick={() => void positions.refetch()}>
+                  <RefreshCw />
+                  重试
+                </Button>
+              }
+            />
+          </div>
         ) : filteredPos.length > 0 ? (
-          <DataTable containerClassName="max-h-[340px] overflow-auto">
+          <DataTable containerClassName="min-h-0 flex-1 overflow-auto">
             <DataTableHeader>
                 <tr>
                   <SortableHead
                     active={posSort.sort === "security"}
                     order={posSort.order}
                     onSort={() => setPosSort((prev) => nextSortState(prev, "security", "asc"))}
-                    className="px-4 first:pl-4 last:pr-4"
+                    className="px-2.5 first:pl-3.5 last:pr-3.5"
                   >
                     证券
                   </SortableHead>
@@ -905,7 +1040,7 @@ export function UnitDetail({
                     active={posSort.sort === "shares"}
                     order={posSort.order}
                     onSort={() => setPosSort((prev) => nextSortState(prev, "shares", "desc"))}
-                    className="px-4 first:pl-4 last:pr-4"
+                    className="px-2.5 first:pl-3.5 last:pr-3.5"
                   >
                     持仓（股）
                   </SortableHead>
@@ -914,7 +1049,7 @@ export function UnitDetail({
                     active={posSort.sort === "sellable_shares"}
                     order={posSort.order}
                     onSort={() => setPosSort((prev) => nextSortState(prev, "sellable_shares", "desc"))}
-                    className="px-4 first:pl-4 last:pr-4"
+                    className="px-2.5 first:pl-3.5 last:pr-3.5"
                   >
                     可卖（股）
                   </SortableHead>
@@ -923,7 +1058,7 @@ export function UnitDetail({
                     active={posSort.sort === "reserved_shares"}
                     order={posSort.order}
                     onSort={() => setPosSort((prev) => nextSortState(prev, "reserved_shares", "desc"))}
-                    className="px-4 first:pl-4 last:pr-4"
+                    className="px-2.5 first:pl-3.5 last:pr-3.5"
                   >
                     预占（股）
                   </SortableHead>
@@ -932,7 +1067,7 @@ export function UnitDetail({
                     active={posSort.sort === "cost_price"}
                     order={posSort.order}
                     onSort={() => setPosSort((prev) => nextSortState(prev, "cost_price", "desc"))}
-                    className="px-4 first:pl-4 last:pr-4"
+                    className="px-2.5 first:pl-3.5 last:pr-3.5"
                   >
                     成本价（元）
                   </SortableHead>
@@ -940,88 +1075,123 @@ export function UnitDetail({
               </DataTableHeader>
               <DataTableBody>
                 {filteredPos.map((p) => {
+                  const secKey = `${p.position.security.market}.${p.position.security.code}`;
+                  const secLabel = securityText(p.position.security);
+                  const expanded = expandedSecurities.has(secKey);
                   const locked = Math.max(0, p.shares - p.sellable_shares);
+                  const roundedCost = roundDecimal(p.cost_price, 3);
+                  const exactCost = decimal(p.cost_price, 3);
+                  const hasExtraPrecision = exactCost !== roundedCost;
                   return (
-                    <DataTableRow
-                      key={`${p.position.security.market}.${p.position.security.code}`}
-                      className="[&>td]:h-9 [&>td]:px-4 [&>td]:text-right [&>td]:whitespace-nowrap [&>td:first-child]:text-left"
-                    >
-                      <td>
-                        <SecurityLabel security={p.position.security} />
-                      </td>
-                      <td>
-                        <span className="font-mono font-medium text-foreground">
-                          {shares(p.shares)}
-                        </span>
-                      </td>
-                      <td>
-                        {locked > 0 ? (
-                          <Tip content={`含 ${shares(locked)} 股 T+1 冻结不可卖`}>
-                            <span className="inline-flex cursor-default items-center gap-1 font-mono text-body">
-                              {shares(p.sellable_shares)}
-                              <span className="rounded bg-overlay/[.05] px-1 text-2xs text-faint">T+1</span>
-                            </span>
-                          </Tip>
-                        ) : (
-                          <span className="font-mono text-body">
-                            {shares(p.sellable_shares)}
+                    <Fragment key={secKey}>
+                      <DataTableRow
+                        className="[&>td]:h-9 [&>td]:px-2.5 [&>td]:text-right [&>td]:whitespace-nowrap [&>td:first-child]:pl-3.5 [&>td:first-child]:text-left [&>td:last-child]:pr-3.5"
+                      >
+                        <td>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              aria-expanded={expanded}
+                              aria-label={`${expanded ? "收起" : "展开"} ${secLabel} 买入明细`}
+                              onClick={() => toggleSecurityLots(secKey)}
+                              className="-ml-1 grid size-5 flex-none cursor-pointer place-items-center rounded text-faint transition-colors hover:bg-overlay/[.06] hover:text-foreground"
+                            >
+                              <ChevronRight
+                                aria-hidden
+                                className={cn("size-3.5 transition-transform duration-150", expanded && "rotate-90")}
+                              />
+                            </button>
+                            <SecurityLabel security={p.position.security} />
+                          </div>
+                        </td>
+                        <td>
+                          <span className="font-mono font-medium text-foreground">
+                            {shares(p.shares)}
                           </span>
-                        )}
-                      </td>
-                      <td>
-                        <span
-                          className={cn(
-                            "font-mono",
-                            p.reserved_shares > 0 ? "font-semibold text-foreground" : "text-faint",
+                        </td>
+                        <td>
+                          {locked > 0 ? (
+                            <Tip content={`含 ${shares(locked)} 股 T+1 冻结不可卖`}>
+                              <span className="inline-flex cursor-default items-center gap-1 font-mono text-body">
+                                {shares(p.sellable_shares)}
+                                <span className="rounded bg-overlay/[.05] px-1 text-2xs text-faint">T+1</span>
+                              </span>
+                            </Tip>
+                          ) : (
+                            <span className="font-mono text-body">
+                              {shares(p.sellable_shares)}
+                            </span>
                           )}
-                        >
-                          {shares(p.reserved_shares)}
-                        </span>
-                      </td>
-                      <td>
-                        <span className="font-mono text-body">
-                          {decimal(p.cost_price, 3)}
-                        </span>
-                      </td>
-                    </DataTableRow>
+                        </td>
+                        <td>
+                          <span
+                            className={cn(
+                              "font-mono",
+                              p.reserved_shares > 0 ? "font-semibold text-foreground" : "text-faint",
+                            )}
+                          >
+                            {shares(p.reserved_shares)}
+                          </span>
+                        </td>
+                        <td>
+                          {hasExtraPrecision ? (
+                            <Tip content={`含费精确成本价：${exactCost} 元`}>
+                              <span className="cursor-default font-mono text-body tabular-nums">
+                                {roundedCost}
+                              </span>
+                            </Tip>
+                          ) : (
+                            <span className="font-mono text-body tabular-nums">
+                              {roundedCost}
+                            </span>
+                          )}
+                        </td>
+                      </DataTableRow>
+                      {expanded && <PositionLotsRow unitId={id} security={p.position.security} />}
+                    </Fragment>
                   );
                 })}
               </DataTableBody>
             </DataTable>
         ) : posSearch ? (
-          <EmptyState
-            compact
-            icon={Search}
-            title="未找到匹配的持仓证券"
-            action={
-              <Button size="sm" variant="secondary" onClick={() => setPosSearch("")}>
-                清空筛选
-              </Button>
-            }
-          />
-        ) : (
-          <EmptyState
-            compact
-            icon={PackageOpen}
-            title="该单元暂无持仓"
-            description={
-              unit.archived
-                ? "该单元已归档，当前无剩余证券持仓"
-                : "可通过工作流买入"
-            }
-            action={
-              !unit.archived && unit.environment === "live" ? (
-                <Button size="sm" variant="secondary" onClick={onOpenAllocate}>
-                  <ArrowDownToLine />
-                  归属未分配资产
+          <div className="flex flex-1 items-center justify-center">
+            <EmptyState
+              compact
+              icon={Search}
+              title="未找到匹配的持仓证券"
+              action={
+                <Button size="sm" variant="secondary" onClick={() => setPosSearch("")}>
+                  清空筛选
                 </Button>
-              ) : undefined
-            }
-          />
+              }
+            />
+          </div>
+        ) : (
+          <div className="flex flex-1 items-center justify-center">
+            <EmptyState
+              compact
+              icon={PackageOpen}
+              title="该单元暂无持仓"
+              description={
+                unit.archived
+                  ? "该单元已归档，当前无剩余证券持仓"
+                  : "可通过工作流买入"
+              }
+              action={
+                !unit.archived && unit.environment === "live" ? (
+                  <Button size="sm" variant="secondary" onClick={onOpenAllocate}>
+                    <ArrowDownToLine />
+                    归属未分配资产
+                  </Button>
+                ) : undefined
+              }
+            />
+          </div>
         )}
         {positions.data && (
           <PaginationBar
             density="compact"
+            className="mt-auto flex-none"
             page={posPaging.page}
             pageSize={posPaging.pageSize}
             total={posTotal}
@@ -1033,149 +1203,34 @@ export function UnitDetail({
         )}
       </Card>
 
-      <div className="space-y-4">
-        <Card ref={lotsView.ref} className="overflow-hidden">
-          <CardHeader
-            title={
-              <>
-                持仓批次
-                {lots.data && <CountBadge value={lotTotal} />}
-              </>
-            }
-            hint="按买入成交日分批，决定可卖与成本"
-            aside={
-              lotItems.length > 0 && (
-                <span>
-                  {lotTotal > lotItems.length ? "本页剩余合计" : "剩余合计"}{" "}
-                  <b className="font-mono font-medium text-body">{yuan(totalLotAmount)}</b> 元
-                </span>
-              )
-            }
-          />
-          {lots.isPending && !lots.data ? (
-            <TableSkeleton rows={3} />
-          ) : lots.error && !lots.data ? (
-            <EmptyState
-              compact
-              tone="warn"
-              title="持仓批次读取失败"
-              description={lots.error.problem.message}
-              action={
-                <Button size="sm" variant="secondary" onClick={() => void lots.refetch()}>
-                  重试
-                </Button>
-              }
-            />
-          ) : lotItems.length > 0 ? (
-            <DataTable containerClassName="max-h-[300px] overflow-auto">
-              <DataTableHeader>
-                  <tr>
-                    <SortableHead
-                      active={lotSort.sort === "security"}
-                      order={lotSort.order}
-                      onSort={() => setLotSort((prev) => nextSortState(prev, "security", "asc"))}
-                      className="px-4 first:pl-4 last:pr-4"
-                    >
-                      证券
-                    </SortableHead>
-                    <SortableHead
-                      numeric
-                      active={lotSort.sort === "trading_date"}
-                      order={lotSort.order}
-                      onSort={() => setLotSort((prev) => nextSortState(prev, "trading_date", "asc"))}
-                      className="px-4 first:pl-4 last:pr-4"
-                    >
-                      买入日
-                    </SortableHead>
-                    <SortableHead
-                      numeric
-                      active={lotSort.sort === "remaining_shares"}
-                      order={lotSort.order}
-                      onSort={() => setLotSort((prev) => nextSortState(prev, "remaining_shares", "desc"))}
-                      className="px-4 first:pl-4 last:pr-4"
-                    >
-                      剩余（股）
-                    </SortableHead>
-                    <SortableHead
-                      numeric
-                      active={lotSort.sort === "remaining_amount"}
-                      order={lotSort.order}
-                      onSort={() => setLotSort((prev) => nextSortState(prev, "remaining_amount", "desc"))}
-                      className="px-4 first:pl-4 last:pr-4"
-                    >
-                      剩余金额
-                    </SortableHead>
-                  </tr>
-                </DataTableHeader>
-                <DataTableBody>
-                  {lotItems.map((l) => (
-                    <DataTableRow
-                      key={l.lot_id}
-                      className="[&>td]:h-9 [&>td]:px-4 [&>td]:text-right [&>td]:whitespace-nowrap [&>td:first-child]:text-left"
-                    >
-                      <td>
-                        <SecurityLabel security={l.position.security} />
-                      </td>
-                      <td>
-                        <span className="font-mono text-muted-foreground">
-                          {l.trading_date}
-                        </span>
-                      </td>
-                      <td>
-                        <span className="font-mono text-body">
-                          {shares(l.remaining_shares)}
-                        </span>
-                      </td>
-                      <td>
-                        <span className="font-mono font-medium text-foreground">
-                          {yuan(l.remaining_amount)}
-                        </span>
-                      </td>
-                    </DataTableRow>
-                  ))}
-                </DataTableBody>
-              </DataTable>
-          ) : (
-            <EmptyState compact title="暂无持仓批次" description="买入成交入账或归属持仓后按买入日逐批展示" />
-          )}
-          {lots.data && (
-            <PaginationBar
-              density="compact"
-              page={lotPaging.page}
-              pageSize={lotPaging.pageSize}
-              total={lotTotal}
-              itemCount={lotItems.length}
-              onPageChange={lotPaging.setPage}
-              onPageSizeChange={lotPaging.setPageSize}
-              pageSizeOptions={[20, 50, 100]}
-            />
-          )}
-        </Card>
-
-        <Card ref={reservationsView.ref} className="overflow-hidden">
-          <CardHeader
-            title={
-              <>
-                在途预占
-                {reservations.data && <CountBadge value={activeResCount} tone={activeResCount > 0 ? "live" : undefined} />}
-              </>
-            }
-            hint="在途原单占用的现金与股份"
-            aside={
-              resItems.length > activeResCount && (
-                <Toggle
-                  pressed={onlyActiveRes}
-                  onPressedChange={setOnlyActiveRes}
-                  className="inline-flex h-6 cursor-pointer items-center rounded-md border border-border bg-card px-2 text-2xs font-medium text-muted-foreground transition-colors hover:border-input hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring data-pressed:border-primary data-pressed:bg-primary data-pressed:text-primary-foreground"
-                >
-                  {onlyActiveRes ? `仅看占用中（${activeResCount}）` : `全部（${resItems.length}）`}
-                </Toggle>
-              )
-            }
-          />
-          {reservations.isPending && !reservations.data ? (
-            <TableSkeleton rows={3} />
-          ) : reservations.error && !reservations.data ? (
+      <Card ref={reservationsView.ref} className="flex min-w-0 flex-col overflow-hidden">
+        <CardHeader
+          title={
+            <>
+              在途预占
+              {reservations.data && (
+                <CountBadge
+                  value={activeResBadgeCount}
+                  tone={onlyActiveRes && activeResBadgeCount > 0 ? "live" : undefined}
+                />
+              )}
+            </>
+          }
+          hint="在途原单占用的现金与股份"
+          aside={
+            <Toggle
+              pressed={!onlyActiveRes}
+              onPressedChange={(pressed) => setOnlyActiveRes(!pressed)}
+              className="inline-flex h-6 cursor-pointer items-center rounded-md border border-border bg-card px-2 text-2xs font-medium text-muted-foreground transition-colors hover:border-input hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring data-pressed:border-primary data-pressed:bg-primary data-pressed:text-primary-foreground"
+            >
+              {onlyActiveRes ? "含历史预占" : "仅看占用中"}
+            </Toggle>
+          }
+        />
+        {reservations.isPending && !reservations.data ? (
+          <TableSkeleton rows={3} />
+        ) : reservations.error && !reservations.data ? (
+          <div className="flex flex-1 items-center justify-center">
             <EmptyState
               compact
               tone="warn"
@@ -1187,109 +1242,139 @@ export function UnitDetail({
                 </Button>
               }
             />
-          ) : shownRes.length > 0 ? (
-            <DataTable containerClassName="max-h-[300px] overflow-auto">
+          </div>
+        ) : shownRes.length > 0 ? (
+          <>
+            <DataTable containerClassName="min-h-0 flex-1 overflow-auto">
               <DataTableHeader>
-                  <tr>
-                    <DataTableHead className="px-4 first:pl-4 last:pr-4">原单</DataTableHead>
-                    <SortableHead
-                      numeric
-                      active={resSort.sort === "security"}
-                      order={resSort.order}
-                      onSort={() => setResSort((prev) => nextSortState(prev, "security", "asc"))}
-                      className="px-4 first:pl-4 last:pr-4"
+                <tr>
+                  <DataTableHead className="px-3 first:pl-4 last:pr-4">原单</DataTableHead>
+                  <SortableHead
+                    numeric
+                    active={resSort.sort === "security"}
+                    order={resSort.order}
+                    onSort={() => setResSort((prev) => nextSortState(prev, "security", "asc"))}
+                    className="px-3 first:pl-4 last:pr-4"
+                  >
+                    证券
+                  </SortableHead>
+                  <SortableHead
+                    numeric
+                    active={resSort.sort === "cash"}
+                    order={resSort.order}
+                    onSort={() => setResSort((prev) => nextSortState(prev, "cash", "desc"))}
+                    className="px-3 first:pl-4 last:pr-4"
+                  >
+                    现金
+                  </SortableHead>
+                  <SortableHead
+                    numeric
+                    active={resSort.sort === "shares"}
+                    order={resSort.order}
+                    onSort={() => setResSort((prev) => nextSortState(prev, "shares", "desc"))}
+                    className="px-3 first:pl-4 last:pr-4"
+                  >
+                    股份
+                  </SortableHead>
+                  <DataTableHead numeric className="px-3 first:pl-4 last:pr-4">
+                    状态
+                  </DataTableHead>
+                </tr>
+              </DataTableHeader>
+              <DataTableBody>
+                {shownRes.map((r) => {
+                  const [label, tone] = RESERVATION[r.status];
+                  return (
+                    <DataTableRow
+                      key={r.reservation_id}
+                      className="[&>td]:h-9 [&>td]:px-3 [&>td]:text-right [&>td]:whitespace-nowrap [&>td:first-child]:pl-4 [&>td:first-child]:text-left [&>td:last-child]:pr-4"
                     >
-                      证券
-                    </SortableHead>
-                    <SortableHead
-                      numeric
-                      active={resSort.sort === "cash"}
-                      order={resSort.order}
-                      onSort={() => setResSort((prev) => nextSortState(prev, "cash", "desc"))}
-                      className="px-4 first:pl-4 last:pr-4"
-                    >
-                      现金
-                    </SortableHead>
-                    <SortableHead
-                      numeric
-                      active={resSort.sort === "shares"}
-                      order={resSort.order}
-                      onSort={() => setResSort((prev) => nextSortState(prev, "shares", "desc"))}
-                      className="px-4 first:pl-4 last:pr-4"
-                    >
-                      股份
-                    </SortableHead>
-                    <DataTableHead numeric className="px-4 first:pl-4 last:pr-4">
-                      状态
-                    </DataTableHead>
-                  </tr>
-                </DataTableHeader>
-                <DataTableBody>
-                  {shownRes.map((r) => {
-                    const [label, tone] = RESERVATION[r.status];
-                    return (
-                      <DataTableRow
-                        key={r.reservation_id}
-                        className="[&>td]:h-9 [&>td]:px-4 [&>td]:text-right [&>td]:whitespace-nowrap [&>td:first-child]:text-left"
-                      >
-                        <td>
-                          <CopyableId value={r.order_id} prefix="O-" label="原单编号" />
-                        </td>
-                        <td>
-                          <SecurityLabel security={r.position.security} />
-                        </td>
-                        <td>
-                          <span className="font-mono text-body">
-                            {yuan(r.cash)}
-                          </span>
-                        </td>
-                        <td>
-                          <span className="font-mono text-body">
-                            {shares(r.shares)}
-                          </span>
-                        </td>
-                        <td>
-                          <Badge tone={tone} dot={tone === "live"}>
-                            {label}
-                          </Badge>
-                        </td>
-                      </DataTableRow>
-                    );
-                  })}
-                </DataTableBody>
-              </DataTable>
-          ) : (
+                      <td>
+                        <CopyableId value={r.order_id} prefix="O-" label="原单编号" />
+                      </td>
+                      <td>
+                        <SecurityLabel security={r.position.security} />
+                      </td>
+                      <td>
+                        <span className="font-mono text-body">
+                          {yuan(r.cash)}
+                        </span>
+                      </td>
+                      <td>
+                        <span className="font-mono text-body">
+                          {shares(r.shares)}
+                        </span>
+                      </td>
+                      <td>
+                        <Badge tone={tone} dot={tone === "live"}>
+                          {label}
+                        </Badge>
+                      </td>
+                    </DataTableRow>
+                  );
+                })}
+              </DataTableBody>
+            </DataTable>
+            {reservations.data && (
+              <PaginationBar
+                density="compact"
+                className="mt-auto flex-none"
+                page={resPaging.page}
+                pageSize={resPaging.pageSize}
+                total={resTotal}
+                itemCount={resItems.length}
+                onPageChange={resPaging.setPage}
+                onPageSizeChange={resPaging.setPageSize}
+                pageSizeOptions={[20, 50, 100]}
+              />
+            )}
+          </>
+        ) : onlyActiveRes ? (
+          <div className="flex flex-1 items-center justify-center">
             <EmptyState
               compact
-              title={onlyActiveRes ? "当前没有占用中的预占" : "暂无预占记录"}
-              description={
-                onlyActiveRes
-                  ? "可切换为「全部」查看已释放或已消耗的历史预占"
-                  : "提交交易计划后，原单在途资金与股份会在此登记"
-              }
+              icon={Clock}
+              title="当前无在途资金或股份预占"
+              description="有未终结原单时，其冻结资金或可卖股数会在此实时登记"
               action={
-                onlyActiveRes ? (
-                  <Button size="sm" variant="secondary" onClick={() => setOnlyActiveRes(false)}>
-                    查看全部（{resItems.length}）
-                  </Button>
-                ) : undefined
+                <Button size="sm" variant="secondary" onClick={() => setOnlyActiveRes(false)}>
+                  查看历史预占记录
+                </Button>
               }
             />
-          )}
-          {reservations.data && (
-            <PaginationBar
-              density="compact"
-              page={resPaging.page}
-              pageSize={resPaging.pageSize}
-              total={resTotal}
-              itemCount={resItems.length}
-              onPageChange={resPaging.setPage}
-              onPageSizeChange={resPaging.setPageSize}
-              pageSizeOptions={[20, 50, 100]}
+          </div>
+        ) : (
+          <div className="flex flex-1 items-center justify-center">
+            <EmptyState
+              compact
+              title="暂无预占记录"
+              description="提交交易计划后，原单在途资金与股份会在此登记"
             />
-          )}
-        </Card>
+          </div>
+        )}
+      </Card>
       </div>
+
+      {unit.cycle_id && (
+        <Sheet open={simOpen} onOpenChange={setSimOpen}>
+          <SheetContent className="w-[min(720px,94vw)] bg-background p-0">
+            <SheetHeader className="bg-card px-4 py-3">
+              <SheetTitle>模拟周期与费率 · {unit.config.name}</SheetTitle>
+              <SheetDescription>管理模拟周期资金增减、周期重置、历史流水与本单元费用规则</SheetDescription>
+            </SheetHeader>
+            <SheetBody className="bg-inset/40 p-4 dark:bg-background">
+              {simOpen && (
+                <SimulationPanel
+                  unit={unit}
+                  cycleId={unit.cycle_id}
+                  available={unreservedCash}
+                  onChanged={onChanged}
+                />
+              )}
+            </SheetBody>
+          </SheetContent>
+        </Sheet>
+      )}
 
       <UnitConfigDialog
         open={editOpen}
@@ -1470,5 +1555,115 @@ function ReturnCashDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function PositionLotsRow({
+  unitId,
+  security,
+}: {
+  unitId: string;
+  security: Security;
+}) {
+  const lots = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.units.lots(unitId, {
+        market: security.market,
+        code: security.code,
+        offset: 0,
+        limit: 100,
+        sort: "trading_date",
+        order: "asc",
+      }),
+      queryFn: (signal) =>
+        api.lots(
+          {
+            unit_id: unitId,
+            market: security.market,
+            code: security.code,
+            offset: 0,
+            limit: 100,
+            sort: "trading_date",
+            order: "asc",
+          },
+          signal,
+        ),
+      topics: ACCOUNT_TOPICS,
+    }),
+  );
+
+  const items = lots.data?.items ?? [];
+  const total = lots.data?.total ?? 0;
+  const totalAmount = useMemo(() => sumDecimal(items.map((l) => l.remaining_amount)), [items]);
+
+  return (
+    <tr className="bg-inset/50 hover:bg-inset/50">
+      <td colSpan={5} className="p-0">
+        <div className="border-t border-border-soft/70 px-4 py-2.5 pl-10 text-2xs">
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-faint">
+            <span>
+              买入明细（按买入日 FIFO 核算）
+              {lots.data && <span className="ml-1.5 font-mono text-muted-foreground">共 {total} 批</span>}
+            </span>
+            {items.length > 0 && (
+              <span>
+                剩余合计 <b className="font-mono font-medium text-body tabular-nums">{yuan(totalAmount)}</b> 元
+              </span>
+            )}
+          </div>
+
+          {lots.isPending && !lots.data ? (
+            <div className="flex flex-col gap-1.5 py-1">
+              <Skeleton className="h-5 w-full" />
+              <Skeleton className="h-5 w-3/4" />
+            </div>
+          ) : lots.error && !lots.data ? (
+            <div className="flex items-center justify-between gap-2 py-1 text-body">
+              <span>买入明细读取失败：{lots.error.problem.message}</span>
+              <Button size="sm" variant="secondary" onClick={() => void lots.refetch()}>
+                重试
+              </Button>
+            </div>
+          ) : items.length > 0 ? (
+            <>
+              <table className="w-full text-right">
+                <thead>
+                  <tr className="border-b border-border-soft/70 text-[11px] text-faint">
+                    <th className="py-1 pr-3 text-left font-medium">买入日</th>
+                    <th className="px-3 py-1 font-medium">剩余（股）</th>
+                    <th className="py-1 pl-3 font-medium">剩余金额（元）</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-soft/50">
+                  {items.map((l) => (
+                    <tr key={l.lot_id}>
+                      <td className="py-1.5 pr-3 text-left font-mono text-muted-foreground">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span>{l.trading_date}</span>
+                          {l.same_day_sellable && (
+                            <span className="rounded bg-overlay/[.05] px-1 text-[10px] text-faint">当日可卖</span>
+                          )}
+                        </span>
+                      </td>
+                      <td className="px-3 py-1.5 font-mono text-body tabular-nums">{shares(l.remaining_shares)}</td>
+                      <td className="py-1.5 pl-3 font-mono font-medium text-foreground tabular-nums">
+                        {yuan(l.remaining_amount)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {total > items.length && (
+                <p className="mt-1.5 text-[11px] text-faint">
+                  已展示前 {items.length} / {total} 批买入明细
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="py-1 text-faint">暂无剩余买入明细</p>
+          )}
+        </div>
+      </td>
+    </tr>
   );
 }

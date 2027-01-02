@@ -146,10 +146,14 @@ export const queryKeys = {
       ["units", "page", params] as const,
     positions: (unitId: string, params: { offset: number; limit: number; sort?: string; order?: SortOrder }) =>
       ["units", unitId, "positions", params] as const,
-    lots: (unitId: string, params: { offset: number; limit: number; sort?: string; order?: SortOrder }) =>
-      ["units", unitId, "lots", params] as const,
-    reservations: (unitId: string, params: { offset: number; limit: number; sort?: string; order?: SortOrder }) =>
-      ["units", unitId, "reservations", params] as const,
+    lots: (
+      unitId: string,
+      params: { offset: number; limit: number; market?: string; code?: string; sort?: string; order?: SortOrder },
+    ) => ["units", unitId, "lots", params] as const,
+    reservations: (
+      unitId: string,
+      params: { offset: number; limit: number; status?: string; sort?: string; order?: SortOrder },
+    ) => ["units", unitId, "reservations", params] as const,
     cycles: (unitId: string, offset: number, limit: number, order?: SortOrder) =>
       ["units", unitId, "cycles", order !== undefined ? { offset, limit, order } : { offset, limit }] as const,
   },

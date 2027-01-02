@@ -114,11 +114,13 @@ it("虚拟单元独立设置费用、限制冻结资金并按周期查询流水�
     return Response.json({ items: [], total: 0, refreshed_at: NOW });
   }));
   render(<UnitsPage embedded />);
-  expect(await screen.findByText(/佣金 0\.025%（最低 5\.00 元）/)).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "周期与费率" }));
+  const simDrawer = within(await screen.findByRole("dialog"));
+  expect(await simDrawer.findByText(/佣金 0\.025%（最低 5\.00 元）/)).toBeInTheDocument();
   expect(screen.queryByLabelText("调整金额（元）")).toBeNull();
   expect(screen.queryByRole("link", { name: "查看本周期委托" })).toBeNull();
 
-  fireEvent.click(screen.getByRole("button", { name: "调整资金" }));
+  fireEvent.click(simDrawer.getByRole("button", { name: "调整资金" }));
   fireEvent.click(await screen.findByRole("button", { name: "减少资金" }));
   const amount = screen.getByLabelText("调整金额（元）");
   fireEvent.change(amount, { target: { value: "300.01" } });
@@ -128,20 +130,20 @@ it("虚拟单元独立设置费用、限制冻结资金并按周期查询流水�
   fireEvent.click(screen.getByRole("button", { name: "确认减少" }));
 
   await waitFor(() => expect(screen.queryByLabelText("调整金额（元）")).toBeNull());
-  const currentCycleTrigger = await screen.findByRole("button", { name: /当前.*已实现盈亏/ });
+  const currentCycleTrigger = await simDrawer.findByRole("button", { name: /当前.*已实现盈亏/ });
   fireEvent.click(currentCycleTrigger);
-  expect(await screen.findByText(/减少 300\.00 元/)).toBeInTheDocument();
+  expect(await simDrawer.findByText(/减少 300\.00 元/)).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "修改费率" }));
+  fireEvent.click(simDrawer.getByRole("button", { name: "修改费率" }));
   fireEvent.change(await screen.findByLabelText(/^最低佣金（元）/), { target: { value: "8" } });
   fireEvent.change(screen.getByLabelText(/^ETF 佣金费率/), { target: { value: "0.0001" } });
   fireEvent.change(screen.getByLabelText(/^ETF 最低佣金（元）/), { target: { value: "0.5" } });
   fireEvent.click(screen.getByRole("button", { name: "保存 A 股交易费用" }));
   await waitFor(() => expect(writes).toHaveLength(2));
-  expect(await screen.findByText(/最低 8\.00 元/)).toBeInTheDocument();
-  expect(await screen.findByText(/ETF 佣金 0\.01%（最低 0\.50 元/)).toBeInTheDocument();
+  expect(await simDrawer.findByText(/最低 8\.00 元/)).toBeInTheDocument();
+  expect(await simDrawer.findByText(/ETF 佣金 0\.01%（最低 0\.50 元/)).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "重置周期" }));
+  fireEvent.click(simDrawer.getByRole("button", { name: "重置周期" }));
   fireEvent.change(await screen.findByLabelText("新周期初始资金（元）"), { target: { value: "700" } });
   fireEvent.click(screen.getByRole("button", { name: "确认重置" }));
   fireEvent.click(await screen.findByRole("button", { name: "恢复模拟提交" }));
@@ -240,8 +242,7 @@ it("单元明细可见后独立读取，刷新不触发未查看明细，切换�
   expect(lots).not.toHaveBeenCalled();
   expect(reservations).not.toHaveBeenCalled();
   expect(screen.queryByText("该单元暂无持仓")).not.toBeInTheDocument();
-  expect(screen.queryByText("暂无持仓批次")).not.toBeInTheDocument();
-  expect(screen.queryByText("暂无预占记录")).not.toBeInTheDocument();
+  expect(screen.queryByText("当前无在途资金或股份预占")).not.toBeInTheDocument();
 
   reveal(screen.getByRole("heading", { name: "持仓" }));
   expect(await screen.findByText("该单元暂无持仓")).toBeInTheDocument();
@@ -254,54 +255,66 @@ it("单元明细可见后独立读取，刷新不触发未查看明细，切换�
   expect(lots).not.toHaveBeenCalled();
   expect(reservations).not.toHaveBeenCalled();
 
-  reveal(screen.getByRole("heading", { name: "持仓批次" }));
-  expect(await screen.findByText("暂无持仓批次")).toBeInTheDocument();
-  expect(lots).toHaveBeenCalledTimes(1);
-  expect(reservations).not.toHaveBeenCalled();
   reveal(screen.getByRole("heading", { name: "在途预占" }));
-  expect(await screen.findByText("暂无预占记录")).toBeInTheDocument();
+  expect(await screen.findByText("当前无在途资金或股份预占")).toBeInTheDocument();
   expect(reservations).toHaveBeenCalledTimes(1);
+  expect(reservations).toHaveBeenLastCalledWith(
+    { unit_id: UNIT_A.unit_id, offset: 0, limit: 50, status: "active", sort: "default", order: "desc" },
+    expect.any(AbortSignal),
+  );
+  expect(lots).not.toHaveBeenCalled();
 
   const next = { ...UNIT_A, unit_id: "unit-beta" };
   view.rerender(detail(next));
   expect(positions).toHaveBeenCalledTimes(2);
-  expect(lots).toHaveBeenCalledTimes(1);
+  expect(lots).not.toHaveBeenCalled();
   expect(reservations).toHaveBeenCalledTimes(1);
-  expect(screen.queryByText("暂无预占记录")).not.toBeInTheDocument();
+  expect(screen.queryByText("当前无在途资金或股份预占")).not.toBeInTheDocument();
   reveal(screen.getByRole("heading", { name: "在途预占" }));
-  expect(await screen.findByText("暂无预占记录")).toBeInTheDocument();
+  expect(await screen.findByText("当前无在途资金或股份预占")).toBeInTheDocument();
   expect(reservations).toHaveBeenLastCalledWith(
-    { unit_id: next.unit_id, offset: 0, limit: 50, sort: "default", order: "asc" },
+    { unit_id: next.unit_id, offset: 0, limit: 50, status: "active", sort: "default", order: "desc" },
     expect.any(AbortSignal),
   );
 });
 
-it("在途预占筛选可切换仅看占用中与全部记录", async () => {
+it("在途预占默认仅看占用中，可按需切换查看历史预占", async () => {
   const reveal = mockIntersectionObserver();
   const reservation = {
     position: { unit_id: UNIT_A.unit_id, security: { market: "SH" as const, code: "600519" } },
     cash: "1000", shares: 0,
   };
-  vi.spyOn(api, "reservations").mockResolvedValue({
-    items: [
-      { ...reservation, reservation_id: "res1", order_id: "order1", status: "active" },
-      { ...reservation, reservation_id: "res2", order_id: "order2", status: "released" },
-    ],
-    total: 2,
-    refreshed_at: NOW,
+  const allRows = [
+    { ...reservation, reservation_id: "res1", order_id: "order1", status: "active" as const },
+    { ...reservation, reservation_id: "res2", order_id: "order2", status: "released" as const },
+  ];
+  const reservations = vi.spyOn(api, "reservations").mockImplementation(async ({ status }) => {
+    const items = status ? allRows.filter((r) => r.status === status) : allRows;
+    return { items, total: items.length, refreshed_at: NOW };
   });
   renderWithRouter(<UnitDetail unit={UNIT_A}
     unassigned={{ data: UNASSIGNED_DATA, isPending: false, error: null, refetch: vi.fn() }}
     onChanged={vi.fn()} onOpenAllocate={vi.fn()} />);
   reveal(screen.getByRole("heading", { name: "在途预占" }));
-  const filter = await screen.findByRole("button", { name: "全部（2）", pressed: false });
-  expect(screen.getByText("已释放")).toBeInTheDocument();
-  fireEvent.click(filter);
-  expect(screen.getByRole("button", { name: "仅看占用中（1）", pressed: true })).toBeInTheDocument();
+  expect(await screen.findByText("占用中")).toBeInTheDocument();
   expect(screen.queryByText("已释放")).not.toBeInTheDocument();
+  expect(reservations).toHaveBeenLastCalledWith(
+    { unit_id: UNIT_A.unit_id, offset: 0, limit: 50, status: "active", sort: "default", order: "desc" },
+    expect.any(AbortSignal),
+  );
+
+  const toggle = screen.getByRole("button", { name: "含历史预占", pressed: false });
+  fireEvent.click(toggle);
+  expect(await screen.findByText("已释放")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "仅看占用中", pressed: true })).toBeInTheDocument();
+  expect(reservations).toHaveBeenLastCalledWith(
+    { unit_id: UNIT_A.unit_id, offset: 0, limit: 50, status: undefined, sort: "default", order: "desc" },
+    expect.any(AbortSignal),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "仅看占用中", pressed: true }));
+  await waitFor(() => expect(screen.queryByText("已释放")).not.toBeInTheDocument());
   expect(screen.getByText("占用中")).toBeInTheDocument();
-  fireEvent.click(filter);
-  expect(screen.getByText("已释放")).toBeInTheDocument();
 });
 
 it("人工成交归属进入视口后才读取，之后仍能刷新", async () => {
@@ -886,6 +899,7 @@ it("单元页筛选条件经后端接口过滤并持久化，模拟周期支持�
   await waitFor(() => expect(seenEnvParams).toContain("simulated"));
   expect(await screen.findByRole("heading", { name: "模拟策略" })).toBeInTheDocument();
 
+  fireEvent.click(screen.getByRole("button", { name: "周期与费率" }));
   const historyToggle = await screen.findByRole("button", { name: /历史周期/ });
   expect(screen.queryByRole("link", { name: "查看本周期委托" })).toBeNull();
   fireEvent.click(historyToggle);
@@ -1037,7 +1051,7 @@ it("模拟周期分页支持每页期数切换、页码直跳并在收起历史�
   );
 });
 
-it("单元明细持仓、批次、预占各自独立分页并展示服务端总数", async () => {
+it("单元明细持仓支持行内展开买入明细、舍入成本价展示，持仓与预占独立分页排序", async () => {
   const user = userEvent.setup();
   const reveal = mockIntersectionObserver();
   const positions = vi.spyOn(api, "positions").mockImplementation(async ({ offset = 0, limit = 50 }) => ({
@@ -1046,7 +1060,7 @@ it("单元明细持仓、批次、预占各自独立分页并展示服务端总�
       shares: 100,
       sellable_shares: 100,
       reserved_shares: 0,
-      cost_price: "10.00",
+      cost_price: idx === 0 && offset === 0 ? "27.39712179487179487179487179" : "10.00",
     })),
     total: 62,
     refreshed_at: NOW,
@@ -1055,7 +1069,7 @@ it("单元明细持仓、批次、预占各自独立分页并展示服务端总�
     items: [
       {
         lot_id: "lot-1",
-        position: { unit_id: UNIT_A.unit_id, security: { market: "SH", code: "600519" } },
+        position: { unit_id: UNIT_A.unit_id, security: { market: "SH", code: "600000" } },
         trading_date: "2026-12-01",
         remaining_shares: 100,
         remaining_amount: "10000.00",
@@ -1064,7 +1078,7 @@ it("单元明细持仓、批次、预占各自独立分页并展示服务端总�
         same_day_sellable: false,
       },
     ],
-    total: 55,
+    total: 1,
     refreshed_at: NOW,
   });
   const reservations = vi.spyOn(api, "reservations").mockResolvedValue({
@@ -1091,15 +1105,33 @@ it("单元明细持仓、批次、预占各自独立分页并展示服务端总�
     />,
   );
   const posCard = screen.getByRole("heading", { name: "持仓" }).closest("section")!;
-  const lotCard = screen.getByRole("heading", { name: "持仓批次" }).closest("section")!;
   const resCard = screen.getByRole("heading", { name: "在途预占" }).closest("section")!;
+  expect(screen.queryByRole("heading", { name: "持仓批次" })).not.toBeInTheDocument();
+
   reveal(screen.getByRole("heading", { name: "持仓" }));
-  reveal(screen.getByRole("heading", { name: "持仓批次" }));
   reveal(screen.getByRole("heading", { name: "在途预占" }));
 
   expect(await within(posCard).findByRole("heading", { name: /持仓\s*62/ })).toBeInTheDocument();
-  expect(await within(lotCard).findByRole("heading", { name: /持仓批次\s*55/ })).toBeInTheDocument();
-  expect(await within(resCard).findByText("25")).toBeInTheDocument();
+  expect(within(posCard).getByText("27.397")).toBeInTheDocument();
+  expect(within(posCard).queryByText("27.39712179487179487179487179")).not.toBeInTheDocument();
+  expect(await within(resCard).findByRole("heading", { name: /在途预占\s*25/ })).toBeInTheDocument();
+  expect(lots).not.toHaveBeenCalled();
+
+  await user.click(within(posCard).getByRole("button", { name: "展开 SH600000 买入明细" }));
+  expect(await within(posCard).findByText("2026-12-01")).toBeInTheDocument();
+  expect(within(posCard).getByRole("cell", { name: "10,000.00" })).toBeInTheDocument();
+  expect(lots).toHaveBeenCalledWith(
+    {
+      unit_id: UNIT_A.unit_id,
+      market: "SH",
+      code: "600000",
+      offset: 0,
+      limit: 100,
+      sort: "trading_date",
+      order: "asc",
+    },
+    expect.any(AbortSignal),
+  );
 
   await user.click(within(posCard).getByRole("combobox", { name: "每页条数" }));
   await user.click(await screen.findByRole("option", { name: "20 条/页" }));
@@ -1118,14 +1150,9 @@ it("单元明细持仓、批次、预占各自独立分页并展示服务端总�
       expect.any(AbortSignal),
     ),
   );
-  expect(lots).toHaveBeenCalledTimes(1);
-  expect(lots).toHaveBeenCalledWith(
-    { unit_id: UNIT_A.unit_id, offset: 0, limit: 50, sort: "trading_date", order: "asc" },
-    expect.any(AbortSignal),
-  );
   expect(reservations).toHaveBeenCalledTimes(1);
   expect(reservations).toHaveBeenCalledWith(
-    { unit_id: UNIT_A.unit_id, offset: 0, limit: 50, sort: "default", order: "asc" },
+    { unit_id: UNIT_A.unit_id, offset: 0, limit: 50, status: "active", sort: "default", order: "desc" },
     expect.any(AbortSignal),
   );
 
@@ -1147,21 +1174,11 @@ it("单元明细持仓、批次、预占各自独立分页并展示服务端总�
   );
   expect(posSharesHeader).toHaveAttribute("aria-sort", "ascending");
 
-  const lotAmountHeader = within(lotCard).getByRole("columnheader", { name: "剩余金额" });
-  await user.click(within(lotAmountHeader).getByRole("button", { name: "剩余金额" }));
-  await waitFor(() =>
-    expect(lots).toHaveBeenLastCalledWith(
-      { unit_id: UNIT_A.unit_id, offset: 0, limit: 50, sort: "remaining_amount", order: "desc" },
-      expect.any(AbortSignal),
-    ),
-  );
-  expect(lotAmountHeader).toHaveAttribute("aria-sort", "descending");
-
   const resCashHeader = within(resCard).getByRole("columnheader", { name: "现金" });
   await user.click(within(resCashHeader).getByRole("button", { name: "现金" }));
   await waitFor(() =>
     expect(reservations).toHaveBeenLastCalledWith(
-      { unit_id: UNIT_A.unit_id, offset: 0, limit: 50, sort: "cash", order: "desc" },
+      { unit_id: UNIT_A.unit_id, offset: 0, limit: 50, status: "active", sort: "cash", order: "desc" },
       expect.any(AbortSignal),
     ),
   );
@@ -1231,6 +1248,7 @@ it("交易单元支持配置基准总仓位上限、快捷/自定义单日临时
   );
 
   render(<UnitsPage embedded />);
+  fireEvent.click(await screen.findByRole("button", { name: /总仓位上限：80%（持久基准）/ }));
   expect(await screen.findByText("持久基准 80%")).toBeInTheDocument();
   expect(await screen.findByText("外部仓位建议：60%")).toBeInTheDocument();
 
@@ -1262,7 +1280,7 @@ it("交易单元支持配置基准总仓位上限、快捷/自定义单日临时
   expect(baseLimitInput).toHaveValue("80");
   fireEvent.change(baseLimitInput, { target: { value: "70" } });
   fireEvent.click(editDialog.getByRole("button", { name: "保存配置" }));
-  expect(await screen.findByText("持久基准 70%")).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /总仓位上限：70%（持久基准）/ })).toBeInTheDocument();
 });
 
 it("窄窗 <900px 下点击交易单元打开右侧详情抽屉", async () => {

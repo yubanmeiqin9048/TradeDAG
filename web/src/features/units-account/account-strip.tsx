@@ -102,10 +102,10 @@ export function AccountStrip({
 
   return (
     <Card className="@container flex-none overflow-hidden">
-      <div className="grid grid-cols-1 divide-y divide-border-soft @[900px]:grid-cols-[1.15fr_1.35fr] @[900px]:divide-x @[900px]:divide-y-0">
+      <div className="grid grid-cols-1 divide-y divide-border-soft @[780px]:grid-cols-[1.12fr_1.32fr] @[780px]:divide-x @[780px]:divide-y-0">
         <div className="flex flex-col">
-          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-b border-border-soft bg-inset px-3.5 py-1.5 text-2xs">
-            <span className="font-semibold text-body">{PROJECTION_GROUP_LABEL}</span>
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-b border-border-soft bg-inset/75 px-3 py-1 text-[11px]">
+            <span className="font-medium text-body">{PROJECTION_GROUP_LABEL}</span>
             {projectionBasis ? (
               <span className="inline-flex items-center gap-1 text-faint">
                 <span>覆盖至 {projectionBasis.covered_through}</span>
@@ -115,8 +115,9 @@ export function AccountStrip({
               <span className="text-faint">等待首次完整核对基准</span>
             )}
           </div>
-          <div className="grid flex-1 grid-cols-2 sm:grid-cols-4 [&>*]:px-3.5 [&>*]:py-2.5 [&>*:nth-child(even)]:border-l [&>*:nth-child(even)]:border-border-soft [&>*:nth-child(n+3)]:border-t [&>*:nth-child(n+3)]:border-border-soft sm:[&>*:nth-child(n+3)]:border-t-0 sm:[&>*+*]:border-l sm:[&>*+*]:border-border-soft">
+          <div className="grid flex-1 grid-cols-2 sm:grid-cols-4 [&>*]:px-3 [&>*]:py-2 [&>*:nth-child(even)]:border-l [&>*:nth-child(even)]:border-border-soft [&>*:nth-child(n+3)]:border-t [&>*:nth-child(n+3)]:border-border-soft sm:[&>*:nth-child(n+3)]:border-t-0 sm:[&>*+*]:border-l sm:[&>*+*]:border-border-soft">
             <Figure
+              size="compact"
               label="推算可用现金"
               value={yuan(projectedResources?.available_cash)}
               unit={projectedResources?.available_cash != null ? "元" : undefined}
@@ -129,6 +130,7 @@ export function AccountStrip({
                 className="group flex min-w-0 cursor-pointer flex-col justify-start text-left transition-colors hover:bg-overlay/[.025] disabled:cursor-default disabled:hover:bg-transparent"
               >
                 <Figure
+                  size="compact"
                   label="推算持仓"
                   labelAside={
                     projectedResources && (
@@ -199,6 +201,7 @@ export function AccountStrip({
               )}
             >
               <Figure
+                size="compact"
                 label="未分配现金"
                 value={unassignedAssets ? yuan(unassignedAssets.cash) : "—"}
                 unit={unassignedAssets ? "元" : undefined}
@@ -215,6 +218,7 @@ export function AccountStrip({
               )}
             >
               <Figure
+                size="compact"
                 label="未分配持仓"
                 value={unassignedAssets ? String(unassignedAssets.holdings.length) : "—"}
                 unit={unassignedAssets ? "只" : undefined}
@@ -226,8 +230,8 @@ export function AccountStrip({
         </div>
 
         <div className="flex flex-col">
-          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-b border-border-soft bg-inset px-3.5 py-1.5 text-2xs">
-            <span className="font-semibold text-body">{TERMINAL_SNAPSHOT_GROUP_LABEL}</span>
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-b border-border-soft bg-inset/75 px-3 py-1 text-[11px]">
+            <span className="font-medium text-body">{TERMINAL_SNAPSHOT_GROUP_LABEL}</span>
             <span className="inline-flex items-center gap-1 text-faint">
               {accountSnapshot ? (
                 <>
@@ -242,20 +246,23 @@ export function AccountStrip({
             </span>
           </div>
           <div className="flex flex-1 flex-col sm:flex-row">
-            <div className="grid min-w-0 flex-1 grid-cols-2 min-[420px]:grid-cols-3 [&>*]:px-3 [&>*]:py-2.5 sm:[&>*]:px-3.5 [&>*:nth-child(2)]:border-l [&>*:nth-child(2)]:border-border-soft [&>*:nth-child(3)]:col-span-2 [&>*:nth-child(3)]:border-t [&>*:nth-child(3)]:border-border-soft min-[420px]:[&>*:nth-child(3)]:col-span-1 min-[420px]:[&>*:nth-child(3)]:border-t-0 min-[420px]:[&>*:nth-child(3)]:border-l">
+            <div className="grid min-w-0 flex-1 grid-cols-2 min-[420px]:grid-cols-3 [&>*]:px-3 [&>*]:py-2 [&>*:nth-child(2)]:border-l [&>*:nth-child(2)]:border-border-soft [&>*:nth-child(3)]:col-span-2 [&>*:nth-child(3)]:border-t [&>*:nth-child(3)]:border-border-soft min-[420px]:[&>*:nth-child(3)]:col-span-1 min-[420px]:[&>*:nth-child(3)]:border-t-0 min-[420px]:[&>*:nth-child(3)]:border-l">
               <Figure
+                size="compact"
                 label="实测可用现金"
                 value={accountSnapshot ? yuan(accountSnapshot.available_cash) : "—"}
                 unit={accountSnapshot ? "元" : undefined}
                 loading={account.isPending && !accountSnapshot}
               />
               <Figure
+                size="compact"
                 label="实测冻结现金"
                 value={accountSnapshot ? yuan(accountSnapshot.frozen_cash) : "—"}
                 unit={accountSnapshot ? "元" : undefined}
                 loading={account.isPending && !accountSnapshot}
               />
               <Figure
+                size="compact"
                 label="实测持仓"
                 value={accountSnapshot ? String(accountSnapshot.holdings.length) : "—"}
                 unit={accountSnapshot ? "只" : undefined}
@@ -263,7 +270,7 @@ export function AccountStrip({
               />
             </div>
 
-            <div className="flex flex-none items-center justify-end border-t border-border-soft bg-inset/30 px-3.5 py-2 sm:border-t-0 sm:border-l sm:py-2.5">
+            <div className="flex flex-none items-center justify-end border-t border-border-soft bg-inset/30 px-3 py-1.5 sm:border-t-0 sm:border-l sm:py-2">
               <Tip content="补采委托和成交，核对交易归属、现金、持仓与冻结">
                 <Button
                   size="sm"
@@ -281,29 +288,29 @@ export function AccountStrip({
         </div>
       </div>
 
-      {refresh.error && <ErrorBanner error={refresh.error} className="mx-3.5 my-2.5" />}
+      {refresh.error && <ErrorBanner error={refresh.error} className="mx-3 my-2" />}
 
       {!!projectedResources?.issues.length && (
-        <Banner tone="warn" variant="strip" className="border-t border-b-0 px-4 py-2">
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="font-medium text-foreground">本地推算受限</span>
+        <Banner tone="warn" variant="strip" className="border-t border-b-0 px-3.5 py-1.5 text-2xs leading-relaxed">
+          <p>
+            <span className="mr-2 font-medium text-foreground">本地推算受限</span>
             <span className="text-body">{projectedResources.issues.map(formatResourceIssue).join("；")}</span>
-          </div>
+          </p>
         </Banner>
       )}
 
       {latestCheck && !latestCheck.complete && (
-        <Banner tone="warn" variant="strip" className="border-t border-b-0 px-4 py-2">
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="font-medium text-foreground">账户核对未完成</span>
+        <Banner tone="warn" variant="strip" className="border-t border-b-0 px-3.5 py-1.5 text-2xs leading-relaxed">
+          <p>
+            <span className="mr-2 font-medium text-foreground">账户核对未完成</span>
             <span className="text-body">{reconciliationIssues(latestCheck).join("；")}</span>
-            <span className="font-mono text-muted-foreground">
+            <span className="ml-2 font-mono whitespace-nowrap text-muted-foreground">
               ·{" "}
               {latestCheck.snapshot
                 ? `本轮实测于 ${beijingDateTime(latestCheck.snapshot.received_at)}`
                 : `本轮核对于 ${beijingDateTime(latestCheck.checked_at)}`}
             </span>
-          </div>
+          </p>
         </Banner>
       )}
 
@@ -311,10 +318,10 @@ export function AccountStrip({
         <Banner
           tone={largeCashSyncDelta ? "warn" : "info"}
           variant="strip"
-          className="border-t border-b-0 px-4 py-2"
+          className="border-t border-b-0 px-3.5 py-1.5 text-2xs leading-relaxed"
         >
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="font-medium text-foreground">
+          <p>
+            <span className="mr-2 font-medium text-foreground">
               {largeCashSyncDelta ? "大额现金同步差额提示" : "已按实测现金同步未分配余额"}
             </span>
             <span className="text-body">
@@ -322,10 +329,10 @@ export function AccountStrip({
               （同步前未分配 {yuan(cashSync.previous_unassigned_cash)} 元 → 实测总现金{" "}
               {yuan(cashSync.measured_total_cash)} 元，同步后未分配 {yuan(cashSync.unassigned_cash)} 元）
             </span>
-            <span className="font-mono text-muted-foreground">
+            <span className="ml-2 font-mono whitespace-nowrap text-muted-foreground">
               · 快照 {shortId(cashSync.account_snapshot_id, "A-")} · 同步于 {beijingDateTime(cashSync.synced_at)}
             </span>
-          </div>
+          </p>
         </Banner>
       )}
 
@@ -333,7 +340,7 @@ export function AccountStrip({
         <Banner
           tone="warn"
           variant="strip"
-          className="border-t border-b-0 px-4 py-2"
+          className="border-t border-b-0 px-3.5 py-1.5 text-2xs"
           action={
             <div className="flex items-center gap-1.5">
               {!viewingUnassigned && (

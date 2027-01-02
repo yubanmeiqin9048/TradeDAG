@@ -228,6 +228,7 @@ export function Figure({
   unit,
   loading,
   emphasis,
+  size = "default",
 }: {
   label: string;
   labelAside?: ReactNode;
@@ -235,6 +236,7 @@ export function Figure({
   unit?: string;
   loading?: boolean;
   emphasis?: "info";
+  size?: "default" | "compact";
 }) {
   return (
     <div className="min-w-0">
@@ -243,11 +245,12 @@ export function Figure({
         {labelAside}
       </div>
       {loading ? (
-        <Skeleton className="mt-1 h-5 w-24" />
+        <Skeleton className={cn("mt-1 w-24", size === "compact" ? "h-4" : "h-5")} />
       ) : (
         <b
           className={cn(
-            "mt-0.5 block truncate font-mono text-[15px] font-semibold",
+            "mt-0.5 block truncate font-mono font-semibold tabular-nums",
+            size === "compact" ? "text-[13.5px]" : "text-[15px]",
             emphasis === "info" && "text-foreground",
           )}
         >

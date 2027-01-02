@@ -42,6 +42,7 @@ type UnitPositionSortKey = Literal[
 ]
 type LotSortKey = Literal["trading_date", "security", "remaining_shares", "remaining_amount"]
 type ReservationSortKey = Literal["default", "security", "cash", "shares"]
+type ReservationStatusFilter = Literal["active", "released", "consumed"]
 
 
 class PortfolioCoordinator(Protocol):
@@ -318,6 +319,7 @@ def list_reservations(
     unit_id: str | None = None,
     environment: TradingEnvironment | None = None,
     order_id: str | None = None,
+    status: ReservationStatusFilter | None = None,
     sort: ReservationSortKey = "default",
     order: SortOrder = "asc",
     offset: Offset = 0,
@@ -330,7 +332,11 @@ def list_reservations(
         unit_ids = _scoped_unit_ids(ledger, tx, unit_id, environment)
         if unit_ids is None:
             return _page(ledger, (), offset, limit)
-        rs = tuple(r for r in ledger.reservations(tx, unit_ids) if order_id is None or r.order_id == order_id)
+        rs = tuple(
+            r
+            for r in ledger.reservations(tx, unit_ids)
+            if (order_id is None or r.order_id == order_id) and (status is None or r.status == status)
+        )
         if sort == "default":
             ordered = rs[::-1] if order == "desc" else rs
         else:
