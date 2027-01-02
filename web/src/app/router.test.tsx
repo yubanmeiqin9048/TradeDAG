@@ -1,10 +1,10 @@
-import { createMemoryHistory, Link, useLocation, type HistoryState, type RegisteredRouter } from "@tanstack/react-router";
+import { createMemoryHistory, Link, useLocation, type RegisteredRouter } from "@tanstack/react-router";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, expectTypeOf, it } from "vitest";
 
 import { createWorkbenchRouter } from "./App";
 import { ReturnBar } from "@/shared/components/return-bar";
-import { returnTarget, useOrigin } from "@/shared/lib/return-link";
+import { backtestReportReturnTarget, returnTarget, useOrigin } from "@/shared/lib/return-link";
 import type { FilterKey } from "@/features/trading-desk/execution/helpers";
 import { renderWithRouter } from "@/test/router";
 
@@ -15,7 +15,6 @@ it("按路由推导必填路径参数和可选筛选类型", () => {
   type Order = Routes["/execution/orders/$orderId"]["types"];
   expectTypeOf<Order["allParams"]["orderId"]>().toEqualTypeOf<string>();
   expectTypeOf<Order["fullSearchSchema"]["filter"]>().toEqualTypeOf<FilterKey | undefined>();
-  expectTypeOf<HistoryState["compareIds"]>().toEqualTypeOf<string[] | undefined>();
 });
 
 it.each([
@@ -53,14 +52,18 @@ it("旧工作流编辑深链保留参数重定向到规范路由且返回目标�
   });
 });
 
-it("历史回测对比勾选状态通过强类型 HistoryState 往返", async () => {
-  const router = createWorkbenchRouter(createMemoryHistory({ initialEntries: ["/backtests"] }));
-  await router.load();
-  await router.navigate({
-    to: "/backtests",
-    state: (prev) => ({ ...prev, compareIds: ["r1", "r2:u1"] }),
+it("回测对比仅把单份回测报告来源识别为报告返回目标", () => {
+  const router = createWorkbenchRouter(createMemoryHistory());
+  expect(backtestReportReturnTarget(router, "/backtests/a%2Fb?unit=u-live&benchmark=SZ399006")).toEqual({
+    label: "历史回测 · BT-A/B",
+    to: "/backtests/a%2Fb",
+    search: { unit: "u-live", benchmark: "SZ399006" },
+    reportId: "a/b",
   });
-  expect(router.state.location.state.compareIds).toEqual(["r1", "r2:u1"]);
+  expect(backtestReportReturnTarget(router, "/backtests")).toBeUndefined();
+  expect(backtestReportReturnTarget(router, "/backtests/compare?ids=r1,r2")).toBeUndefined();
+  expect(backtestReportReturnTarget(router, "/overview")).toBeUndefined();
+  expect(backtestReportReturnTarget(router, "/backtests/rep-1?from=%2Fbacktests")).toBeUndefined();
 });
 
 it("只解析当前页面的有效参数，数字和布尔形式的 ID 保持字符串", async () => {

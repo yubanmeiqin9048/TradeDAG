@@ -919,7 +919,7 @@ function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReport
   };
 }
 
-it("从详情比较同报告单元，联动净值与回撤，返回列表后可展开并加入其他报告的单元", async () => {
+it("从详情比较同报告单元，联动净值与回撤，返回直达原报告且回到列表不带回勾选", async () => {
   const user = userEvent.setup();
   mockBaseShell();
   const detail = makeReportDetailFixture();
@@ -1033,9 +1033,20 @@ it("从详情比较同报告单元，联动净值与回撤，返回列表后可�
   expect(within(quality).getByText("27.27%")).toBeInTheDocument();
   expect(within(quality).getByText("14")).toBeInTheDocument();
 
-  await user.click(screen.getByRole("button", { name: "返回报告列表" }));
-  expect(await screen.findByRole("checkbox", { name: /勾选对比单元 双图精调正式报告 · 主攻实盘单元/ })).toBeChecked();
+  expect(screen.queryByRole("navigation", { name: "返回来源" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "返回报告" }));
+  expect(await screen.findByRole("heading", { name: first.name })).toBeInTheDocument();
+  expect(window.location.hash).toBe("#/backtests/bt-detail-1?benchmark=SZ399006");
+
+  await user.click(screen.getByRole("link", { name: /列表/ }));
+  expect(await screen.findByText(other.name)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "并排对比" })).toBeDisabled();
+  expect(screen.queryByRole("checkbox", { name: /勾选对比单元/ })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: `展开单元绩效 ${first.name}` }));
   expect(await screen.findByText("+24.10%")).toBeInTheDocument();
+  await user.click(screen.getByRole("checkbox", { name: `勾选对比单元 ${first.name} · ${live.name}` }));
+  await user.click(screen.getByRole("checkbox", { name: `勾选对比单元 ${first.name} · ${sim.name}` }));
   await user.click(screen.getByRole("button", { name: "展开单元绩效 另一份报告" }));
   await user.click(screen.getByRole("checkbox", { name: "勾选对比单元 另一份报告 · 主攻实盘单元" }));
   await user.click(screen.getByRole("button", { name: "收起单元绩效 另一份报告" }));

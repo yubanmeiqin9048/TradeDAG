@@ -1,5 +1,7 @@
-import { useLocation, useMatch, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useMatch, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+
+import { backtestReportReturnTarget } from "@/shared/lib/return-link";
+import { backtestReportSearch, commonSearch } from "@/shared/lib/search";
 
 import { BacktestCompareView } from "./compare-view";
 import { MAX_COMPARE } from "./helpers";
@@ -22,32 +24,36 @@ function parseCompareIds(raw: string | undefined): string[] {
 
 export function BacktestsPage() {
   const navigate = useNavigate();
+  const router = useRouter();
+  const { from } = useSearch({ from: "__root__" });
   const reportMatch = useMatch({ from: "/backtests/$reportId", shouldThrow: false });
   const compareMatch = useMatch({ from: "/backtests/compare", shouldThrow: false });
-  const restoredIds = useLocation({
-    select: (l) => {
-      const raw = l.state.compareIds;
-      return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : [];
-    },
-  });
   const reportId = reportMatch?.params.reportId;
-
-  const [selectedIds, setSelectedIds] = useState<string[]>(restoredIds);
 
   if (compareMatch) {
     const compareIds = parseCompareIds(compareMatch.search.ids);
+    const reportReturn = backtestReportReturnTarget(router, from);
     return (
       <BacktestCompareView
         key={compareIds.join(",")}
         comparisonIds={compareIds}
         initialBenchmark={compareMatch.search.benchmark}
         activeTab={compareMatch.search.tab ?? "performance"}
+        backLabel={reportReturn ? "返回报告" : "返回报告列表"}
         onBack={() => {
-          setSelectedIds(compareIds);
-          void navigate({
-            to: "/backtests",
-            state: (prev) => ({ ...prev, compareIds }),
-          });
+          if (reportReturn) {
+            void navigate({
+              to: "/backtests/$reportId",
+              params: { reportId: reportReturn.reportId },
+              search: {
+                ...commonSearch(reportReturn.search),
+                ...backtestReportSearch(reportReturn.search),
+                from: undefined,
+              },
+            });
+            return;
+          }
+          void navigate({ to: "/backtests" });
         }}
       />
     );
@@ -59,8 +65,6 @@ export function BacktestsPage() {
 
   return (
     <BacktestReportListView
-      selectedIds={selectedIds}
-      onSelectedIdsChange={setSelectedIds}
       onCompare={(ids) =>
         void navigate({
           to: "/backtests/compare",

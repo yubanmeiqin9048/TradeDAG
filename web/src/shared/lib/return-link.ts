@@ -30,3 +30,12 @@ export function returnTarget(router: RegisteredRouter, from: string) {
     search: parseSearch(url.search),
   };
 }
+
+export function backtestReportReturnTarget(router: RegisteredRouter, from: string | undefined) {
+  if (!from) return undefined;
+  const target = returnTarget(router, from);
+  if (!target) return undefined;
+  const [, params, route] = router.getMatchedRoutes(target.to);
+  if (route?.id !== "/backtests/$reportId" || !params.reportId) return undefined;
+  return { ...target, reportId: params.reportId };
+}

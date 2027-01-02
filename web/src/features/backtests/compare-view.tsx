@@ -746,6 +746,7 @@ export interface BacktestCompareViewProps {
   comparisonIds: readonly string[];
   initialBenchmark?: string;
   activeTab?: BacktestCompareTab;
+  backLabel?: string;
   onBack: () => void;
 }
 
@@ -753,6 +754,7 @@ export function BacktestCompareView({
   comparisonIds,
   initialBenchmark,
   activeTab = "performance",
+  backLabel = "返回报告列表",
   onBack,
 }: BacktestCompareViewProps) {
   const navigate = useNavigate({ from: "/backtests/compare" });
@@ -860,7 +862,7 @@ export function BacktestCompareView({
             className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="size-3.5" />
-            返回报告列表
+            {backLabel}
           </Button>
         </header>
         <div className="p-4">
@@ -871,7 +873,7 @@ export function BacktestCompareView({
               description="在历史回测列表勾选已完成的报告，或展开报告勾选单元。"
               action={
                 <Button type="button" size="sm" variant="secondary" onClick={onBack}>
-                  返回回测列表
+                  {backLabel}
                 </Button>
               }
             />
@@ -902,7 +904,7 @@ export function BacktestCompareView({
         <header className="flex h-11 flex-none items-center gap-2 border-b border-border-soft px-4">
           <Button type="button" size="sm" variant="ghost" onClick={onBack}>
             <ArrowLeft className="size-3.5" />
-            返回报告列表
+            {backLabel}
           </Button>
         </header>
         <div className="p-4">
@@ -1002,7 +1004,7 @@ export function BacktestCompareView({
               className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
             >
               <ArrowLeft className="size-3.5" />
-              返回报告列表
+              {backLabel}
             </Button>
             <span aria-hidden className="h-4 w-px flex-none bg-border-soft" />
             <h1 className="truncate text-[14px] font-semibold tracking-[-0.015em] text-foreground">

@@ -2257,7 +2257,9 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(within(kpiSectionAfter).getByText("+7.45%")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /返回报告列表/ }));
-    expect(await screen.findByRole("button", { name: /并排对比 3/ })).toBeEnabled();
+    expect(await screen.findByText("标准撮合基线报告")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "并排对比" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "勾选报告 标准撮合基线报告" })).not.toBeChecked();
   }, 15_000);
 
   it("运行轮次追溯左栏轮次列表与右栏节点成员明细支持独立紧凑分页、每页条数切换与页码直跳", async () => {

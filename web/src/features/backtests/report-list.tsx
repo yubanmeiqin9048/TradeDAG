@@ -107,8 +107,6 @@ function serverStatuses(filter: StatusFilterKey): BacktestTaskStatus[] | undefin
 }
 
 export interface BacktestReportListViewProps {
-  selectedIds?: string[];
-  onSelectedIdsChange?: (updater: string[] | ((prev: string[]) => string[])) => void;
   onCompare?: (ids: string[]) => void;
 }
 
@@ -145,14 +143,12 @@ function PerformanceCells({
 
 function UnitRows({
   report,
-  hasSelection,
   selectedSet,
   onToggleUnit,
 }: {
   report: BacktestReportSummary;
-  hasSelection: boolean;
   selectedSet: ReadonlySet<string>;
-  onToggleUnit?: (report: BacktestReportSummary, unitId: string, checked: boolean) => void;
+  onToggleUnit: (report: BacktestReportSummary, unitId: string, checked: boolean) => void;
 }) {
   const detail = useQuery(backtestReportQueryOptions(report.report_id));
   const scopes = new Map(detail.data?.units.map((scope) => [scope.scope_id, scope]));
@@ -160,7 +156,7 @@ function UnitRows({
     <>
       {detail.error && (
         <DataTableRow>
-          <td colSpan={hasSelection ? 10 : 9} className="p-2 whitespace-normal">
+          <td colSpan={10} className="p-2 whitespace-normal">
             <ErrorBanner error={detail.error} />
             <Button size="sm" variant="ghost" onClick={() => void detail.refetch()}>重新加载单元绩效</Button>
           </td>
@@ -171,22 +167,17 @@ function UnitRows({
         const id = comparisonId(report.report_id, unit.unit_id);
         return (
           <DataTableRow key={unit.unit_id} className="bg-inset/40">
-            {hasSelection && (
-              <td className="py-2 pr-1 pl-3 align-middle">
-                <div className="flex items-center">
-                  <Checkbox
-                    aria-label={`勾选对比单元 ${report.name} · ${unit.name}`}
-                    checked={selectedSet.has(id)}
-                    onCheckedChange={(checked) => onToggleUnit?.(report, unit.unit_id, Boolean(checked))}
-                  />
-                </div>
-              </td>
-            )}
+            <td className="py-2 pr-1 pl-3 align-middle">
+              <div className="flex items-center">
+                <Checkbox
+                  aria-label={`勾选对比单元 ${report.name} · ${unit.name}`}
+                  checked={selectedSet.has(id)}
+                  onCheckedChange={(checked) => onToggleUnit(report, unit.unit_id, Boolean(checked))}
+                />
+              </div>
+            </td>
             <td
-              className={cn(
-                "sticky left-0 z-10 min-w-0 bg-inset py-2 pr-2 align-middle",
-                hasSelection ? "pl-6" : "pl-7",
-              )}
+              className="sticky left-0 z-10 min-w-0 bg-inset py-2 pr-2 pl-6 align-middle"
               colSpan={2}
             >
               <div className="flex min-w-0 items-center gap-1.5">
@@ -223,13 +214,10 @@ function UnitRows({
 }
 
 export function BacktestReportListView({
-  selectedIds = [],
-  onSelectedIdsChange,
   onCompare,
 }: BacktestReportListViewProps = {}) {
-  const [expanded, setExpanded] = useState<string[]>(() =>
-    selectedIds.filter(isUnitSelectionId).map((id) => comparisonTarget(id).report_id),
-  );
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState<string[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilterKey>("all");
   const [searchInput, setSearchInput] = useState("");
@@ -308,7 +296,6 @@ export function BacktestReportListView({
     [displayedItems],
   );
 
-  const hasSelection = Boolean(onSelectedIdsChange);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectableReports = useMemo(
     () => displayedItems.filter((item) => isBacktestReportSelectable(item.status)),
@@ -382,46 +369,43 @@ export function BacktestReportListView({
   });
 
   const handleToggleReport = (report: BacktestReportSummary, checked: boolean) => {
-    if (!onSelectedIdsChange) return;
     if (checked) {
       rememberReports([report]);
     } else {
       setSelectedAllScope(null);
     }
-    onSelectedIdsChange((prev) => toggleSelection(prev, report.report_id, checked));
+    setSelectedIds((prev) => toggleSelection(prev, report.report_id, checked));
   };
 
   const handleToggleUnit = (report: BacktestReportSummary, unitId: string, checked: boolean) => {
-    if (!onSelectedIdsChange) return;
     if (checked) {
       rememberReports([report]);
     }
-    onSelectedIdsChange((prev) =>
+    setSelectedIds((prev) =>
       toggleSelection(prev, comparisonId(report.report_id, unitId), checked),
     );
   };
 
   const handleTogglePageSelectAll = (checked: boolean) => {
-    if (!onSelectedIdsChange || selectableReports.length === 0) return;
+    if (selectableReports.length === 0) return;
     if (checked) {
       rememberReports(selectableReports);
       const pageIds = selectableReports.map((item) => item.report_id);
-      onSelectedIdsChange((prev) => mergeSelection(prev, pageIds));
+      setSelectedIds((prev) => mergeSelection(prev, pageIds));
       return;
     }
     const pageIdSet = new Set(selectableReports.map((item) => item.report_id));
     setSelectedAllScope(null);
-    onSelectedIdsChange((prev) => prev.filter((id) => !pageIdSet.has(id)));
+    setSelectedIds((prev) => prev.filter((id) => !pageIdSet.has(id)));
   };
 
   const handleSelectAllMatching = async () => {
-    if (!onSelectedIdsChange) return;
     const allItems = await selectAllMatchingAction.run();
     if (!allItems) return;
     const selectable = allItems.filter((item) => isBacktestReportSelectable(item.status));
     const skippedRunning = allItems.length - selectable.length;
     rememberReports(selectable);
-    onSelectedIdsChange((prev) =>
+    setSelectedIds((prev) =>
       mergeSelection(
         prev,
         selectable.map((item) => item.report_id),
@@ -439,7 +423,7 @@ export function BacktestReportListView({
   const handleClearSelection = () => {
     setSelectedAllScope(null);
     setSelectedMeta({});
-    onSelectedIdsChange?.([]);
+    setSelectedIds([]);
   };
 
   const handleCancel = async (task: BacktestReportSummary) => {
@@ -461,7 +445,7 @@ export function BacktestReportListView({
     const res = await deleteAction.run(targetId);
     if (res) {
       const removed = new Set([targetId]);
-      onSelectedIdsChange?.((prev) => removeReportsFromSelection(prev, removed));
+      setSelectedIds((prev) => removeReportsFromSelection(prev, removed));
       setSelectedMeta((prev) => {
         if (!(targetId in prev)) return prev;
         const next = { ...prev };
@@ -480,7 +464,7 @@ export function BacktestReportListView({
     const res = await batchDeleteAction.run(targetIds);
     if (res) {
       const removed = new Set([...res.deleted_ids, ...res.missing_ids]);
-      onSelectedIdsChange?.((prev) => removeReportsFromSelection(prev, removed));
+      setSelectedIds((prev) => removeReportsFromSelection(prev, removed));
       setSelectedMeta((prev) => {
         const next = { ...prev };
         for (const id of removed) delete next[id];
@@ -543,7 +527,7 @@ export function BacktestReportListView({
   );
 
   const selectionFooterExtra =
-    hasSelection && selectedIds.length > 0 ? (
+    selectedIds.length > 0 ? (
       <div
         role="status"
         aria-live="polite"
@@ -575,7 +559,6 @@ export function BacktestReportListView({
     ) : undefined;
 
   const hasFilters = statusFilter !== "all" || Boolean(searchQuery);
-  const hasSelectionColumn = hasSelection;
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col gap-3 overflow-hidden px-3 py-3 sm:px-4 sm:py-3.5">
@@ -651,28 +634,26 @@ export function BacktestReportListView({
               </span>
             </Tip>
           )}
-          {hasSelection && (
-            <Tip content={batchDeleteTip}>
-              <span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={canBatchDelete ? "danger" : "secondary"}
-                  disabled={!canBatchDelete}
-                  onClick={() => setBatchDeleteOpen(true)}
-                  className="h-7 gap-1.5 px-2.5 text-xs"
-                >
-                  <Trash2 className="size-3.5" />
-                  <span>删除所选</span>
-                  {canBatchDelete && (
-                    <span className="inline-grid h-4 min-w-4 place-items-center rounded bg-destructive-foreground/20 px-1 font-mono text-2xs leading-none font-semibold tabular-nums">
-                      {selectedReportIds.length}
-                    </span>
-                  )}
-                </Button>
-              </span>
-            </Tip>
-          )}
+          <Tip content={batchDeleteTip}>
+            <span>
+              <Button
+                type="button"
+                size="sm"
+                variant={canBatchDelete ? "danger" : "secondary"}
+                disabled={!canBatchDelete}
+                onClick={() => setBatchDeleteOpen(true)}
+                className="h-7 gap-1.5 px-2.5 text-xs"
+              >
+                <Trash2 className="size-3.5" />
+                <span>删除所选</span>
+                {canBatchDelete && (
+                  <span className="inline-grid h-4 min-w-4 place-items-center rounded bg-destructive-foreground/20 px-1 font-mono text-2xs leading-none font-semibold tabular-nums">
+                    {selectedReportIds.length}
+                  </span>
+                )}
+              </Button>
+            </span>
+          </Tip>
           <RefreshButton
             tip="刷新回测任务与报告列表"
             aria-label="刷新回测任务与报告列表"
@@ -831,13 +812,10 @@ export function BacktestReportListView({
         <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <DataTable
             containerClassName="min-h-0 flex-1 overflow-auto"
-            className={cn(
-              "table-fixed",
-              hasSelectionColumn ? "min-w-[1008px]" : "min-w-[970px]",
-            )}
+            className="min-w-[1008px] table-fixed"
           >
             <colgroup>
-              {hasSelectionColumn && <col className="w-[38px] 2xl:w-[42px]" />}
+              <col className="w-[38px] 2xl:w-[42px]" />
               <col />
               <col className="w-[78px] 2xl:w-[84px]" />
               <col className="w-[208px] 2xl:w-[244px]" />
@@ -850,38 +828,36 @@ export function BacktestReportListView({
             </colgroup>
             <DataTableHeader className="z-20">
               <tr>
-                {hasSelectionColumn && (
-                  <DataTableHead className="pr-1 pl-3 first:pl-3">
-                    <div className="flex items-center">
-                      <Tip
-                        content={
-                          selectableReports.length === 0
-                            ? "当前页无可勾选的已终结回测报告"
-                            : allPageSelected
-                              ? "取消全选当前页"
-                              : "全选当前页可操作报告"
-                        }
-                      >
-                        <span className="inline-flex">
-                          <Checkbox
-                            aria-label="全选当前页回测报告"
-                            checked={allPageSelected}
-                            indeterminate={somePageSelected}
-                            disabled={selectableReports.length === 0}
-                            onCheckedChange={(checked) =>
-                              handleTogglePageSelectAll(Boolean(checked))
-                            }
-                          />
-                        </span>
-                      </Tip>
-                    </div>
-                  </DataTableHead>
-                )}
+                <DataTableHead className="pr-1 pl-3 first:pl-3">
+                  <div className="flex items-center">
+                    <Tip
+                      content={
+                        selectableReports.length === 0
+                          ? "当前页无可勾选的已终结回测报告"
+                          : allPageSelected
+                            ? "取消全选当前页"
+                            : "全选当前页可操作报告"
+                      }
+                    >
+                      <span className="inline-flex">
+                        <Checkbox
+                          aria-label="全选当前页回测报告"
+                          checked={allPageSelected}
+                          indeterminate={somePageSelected}
+                          disabled={selectableReports.length === 0}
+                          onCheckedChange={(checked) =>
+                            handleTogglePageSelectAll(Boolean(checked))
+                          }
+                        />
+                      </span>
+                    </Tip>
+                  </div>
+                </DataTableHead>
                 <SortableHead
                   active={sortState.sort === "created_at"}
                   order={sortState.order}
                   onSort={() => handleSort("created_at")}
-                  className={cn("sticky left-0 z-20 bg-table-head px-2.5 2xl:px-3.5", !hasSelectionColumn && "first:pl-3")}
+                  className="sticky left-0 z-20 bg-table-head px-2.5 2xl:px-3.5"
                 >
                   报告 / 工作流
                 </SortableHead>
@@ -962,36 +938,31 @@ export function BacktestReportListView({
                 return (
                   <Fragment key={report.report_id}>
                     <DataTableRow>
-                      {hasSelectionColumn && (
-                        <td className="py-2 pr-1 pl-3 align-middle">
-                          <div className="flex items-center">
-                            {isRunning ? (
-                              <Tip content="运行中的回测任务不可对比或删除，请先取消">
-                                <span className="inline-flex">
-                                  <Checkbox
-                                    aria-label={`勾选报告 ${report.name}`}
-                                    checked={false}
-                                    disabled
-                                  />
-                                </span>
-                              </Tip>
-                            ) : (
-                              <Checkbox
-                                aria-label={`勾选报告 ${report.name}`}
-                                checked={selectedSet.has(report.report_id)}
-                                onCheckedChange={(checked) =>
-                                  handleToggleReport(report, Boolean(checked))
-                                }
-                              />
-                            )}
-                          </div>
-                        </td>
-                      )}
+                      <td className="py-2 pr-1 pl-3 align-middle">
+                        <div className="flex items-center">
+                          {isRunning ? (
+                            <Tip content="运行中的回测任务不可对比或删除，请先取消">
+                              <span className="inline-flex">
+                                <Checkbox
+                                  aria-label={`勾选报告 ${report.name}`}
+                                  checked={false}
+                                  disabled
+                                />
+                              </span>
+                            </Tip>
+                          ) : (
+                            <Checkbox
+                              aria-label={`勾选报告 ${report.name}`}
+                              checked={selectedSet.has(report.report_id)}
+                              onCheckedChange={(checked) =>
+                                handleToggleReport(report, Boolean(checked))
+                              }
+                            />
+                          )}
+                        </div>
+                      </td>
                       <td
-                        className={cn(
-                          "sticky left-0 z-10 min-w-0 bg-card px-2.5 py-2 align-middle transition-colors group-hover/row:bg-table-row-hover 2xl:px-3.5",
-                          !hasSelectionColumn && "pl-3",
-                        )}
+                        className="sticky left-0 z-10 min-w-0 bg-card px-2.5 py-2 align-middle transition-colors group-hover/row:bg-table-row-hover 2xl:px-3.5"
                       >
                         <div className="flex min-w-0 flex-col gap-0.5">
                           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -1149,7 +1120,6 @@ export function BacktestReportListView({
                     {hasUnits && isExpanded && (
                       <UnitRows
                         report={report}
-                        hasSelection={hasSelectionColumn}
                         selectedSet={selectedSet}
                         onToggleUnit={handleToggleUnit}
                       />

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, useMatch, useMatches, type RouterHistory } from "@tanstack/react-router";
+import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, useMatch, useMatches, useRouter, type RouterHistory } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
 
 import { QuickPeekProvider } from "@/shared/components/quick-peek";
@@ -10,6 +10,7 @@ import { LiveProvider } from "@/shared/hooks/use-live";
 import { UnsavedGuardProvider } from "@/shared/hooks/use-unsaved-guard";
 import { syncFieldCatalogQueryOptions } from "@/shared/lib/field-catalog";
 import { createWorkbenchHistory } from "@/shared/lib/hash-history";
+import { backtestReportReturnTarget } from "@/shared/lib/return-link";
 import {
   backtestCompareSearch,
   backtestReportSearch,
@@ -111,7 +112,6 @@ export function createWorkbenchRouter(history: RouterHistory = createWorkbenchHi
 declare module "@tanstack/react-router" {
   interface Register { router: ReturnType<typeof createWorkbenchRouter> }
   interface StaticDataRouteOption { page?: Route; tab?: UnitsTab | PluginsTab }
-  interface HistoryState { compareIds?: string[] }
 }
 
 function Workbench() {
@@ -119,11 +119,13 @@ function Workbench() {
   const page = useMatches({ select: matches => matches[1]?.staticData.page ?? "overview" });
   const active = useMatches({ select: matches => matches.at(-1)?.staticData.tab }) ?? page;
   const workspace = workspaces[page];
+  const router = useRouter();
   const isWorkflowStudio = Boolean(useMatch({ from: "/workflows/$workflowId", shouldThrow: false }));
   const backtestReportMatch = useMatch({ from: "/backtests/$reportId", shouldThrow: false });
   const backtestCompareMatch = useMatch({ from: "/backtests/compare", shouldThrow: false });
   const isBacktestWorkspace = Boolean(backtestReportMatch || backtestCompareMatch);
   const { from } = root.useSearch();
+  const shellFrom = backtestCompareMatch && backtestReportReturnTarget(router, from) ? undefined : from;
   const workspaceTabs = workspace === "ledger" || workspace === "orders" || workspace === "settings"
     ? tabs[workspace].map(tab => ({ ...tab, active: tab.id === active })) : undefined;
 
@@ -132,7 +134,7 @@ function Workbench() {
       <LiveProvider>
         <UnsavedGuardProvider>
           <QuickPeekProvider>
-            <Shell route={page} tabs={workspaceTabs} from={from} immersive={isWorkflowStudio || isBacktestWorkspace}>
+            <Shell route={page} tabs={workspaceTabs} from={shellFrom} immersive={isWorkflowStudio || isBacktestWorkspace}>
               {catalogQuery.isPending ? (
                 <div role="status" className="p-6">正在加载工作台目录…</div>
               ) : (

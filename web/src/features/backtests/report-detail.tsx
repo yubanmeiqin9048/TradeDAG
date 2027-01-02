@@ -18,6 +18,7 @@ import { toast } from "@/shared/ui/toast";
 import { Tip } from "@/shared/ui/tooltip";
 import { useAction } from "@/shared/hooks/use-command";
 import { refetchAll } from "@/shared/lib/query";
+import { useOrigin } from "@/shared/lib/return-link";
 import type { BacktestReportSearch, BacktestReportTab } from "@/shared/lib/search";
 import { cn } from "@/shared/lib/utils";
 
@@ -74,6 +75,7 @@ export interface BacktestReportDetailViewProps {
 export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewProps) {
   const navigate = useNavigate({ from: "/backtests/$reportId" });
   const match = useMatch({ from: "/backtests/$reportId", shouldThrow: false });
+  const origin = useOrigin();
   const search: BacktestReportSearch = match?.search ?? {};
 
   const activeTab: BacktestReportTab = search.tab ?? "overview";
@@ -430,7 +432,7 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
             .map((id) => comparisonId(reportId, id))}
           onCompare={(ids) => void navigate({
             to: "/backtests/compare",
-            search: { ids: ids.join(","), benchmark: search.benchmark },
+            search: { ids: ids.join(","), benchmark: search.benchmark, from: origin },
           })}
         />
       )}
