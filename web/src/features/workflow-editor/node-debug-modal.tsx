@@ -18,6 +18,7 @@ import type {
   NodeType,
 } from "@/shared/api/resources";
 import { EnvironmentPill } from "@/shared/components/environment-pill";
+import { useMediaQuery } from "@/shared/hooks/use-media-query";
 import { Badge } from "@/shared/ui/badge";
 import { Banner } from "@/shared/ui/banner";
 import { Button } from "@/shared/ui/button";
@@ -247,6 +248,8 @@ export function NodeDebugModal({
   hasTradePath,
   headerExtra,
 }: NodeDebugModalProps) {
+  const compactDebug = useMediaQuery("(max-width: 1023px)");
+  const [debugPane, setDebugPane] = useState<"input" | "config" | "output">("config");
   const [inputSearch, setInputSearch] = useState("");
   const [outputSearch, setOutputSearch] = useState("");
   const [activeOutPort, setActiveOutPort] = useState<string>("");
@@ -395,13 +398,13 @@ export function NodeDebugModal({
         </DialogDescription>
 
         <header className="flex flex-none flex-col border-b border-border bg-card">
-          <div className="flex h-12 items-center gap-3 px-4">
+          <div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5 sm:px-4">
             <KindIcon
               kind={node.config.kind}
               action={node.config.kind === "trade" ? node.config.action : undefined}
               className="size-7 rounded-lg"
             />
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               {node.config.kind === "trigger" ? (
                 <input
                   type="text"
@@ -412,7 +415,7 @@ export function NodeDebugModal({
                       config: { ...node.config, name: e.target.value } as NodeConfig,
                     })
                   }
-                  className="min-w-[160px] rounded-md bg-transparent px-1.5 py-0.5 text-sm font-semibold text-foreground hover:bg-inset focus:bg-card focus:ring-1 focus:ring-ring focus:outline-none"
+                  className="min-w-[112px] max-w-[240px] flex-1 rounded-md bg-transparent px-1.5 py-0.5 text-sm font-semibold text-foreground hover:bg-inset focus:bg-card focus:ring-1 focus:ring-ring focus:outline-none"
                 />
               ) : (
                 <input
@@ -425,7 +428,7 @@ export function NodeDebugModal({
                   }
                   value={node.name ?? ""}
                   onChange={(e) => onChangeNode({ name: e.target.value })}
-                  className="min-w-[160px] rounded-md bg-transparent px-1.5 py-0.5 text-sm font-semibold text-foreground hover:bg-inset focus:bg-card focus:ring-1 focus:ring-ring focus:outline-none"
+                  className="min-w-[112px] max-w-[240px] flex-1 rounded-md bg-transparent px-1.5 py-0.5 text-sm font-semibold text-foreground hover:bg-inset focus:bg-card focus:ring-1 focus:ring-ring focus:outline-none"
                 />
               )}
               <span className="hidden font-mono text-2xs text-faint sm:inline">
@@ -439,7 +442,7 @@ export function NodeDebugModal({
 
             {headerExtra}
 
-            <div className="ml-auto flex items-center gap-2">
+            <div className="ml-auto flex flex-none items-center gap-2">
               {node.config.kind !== "trigger" && (
                 <label className="inline-flex items-center gap-1.5 text-2xs text-muted-foreground">
                   <Switch
@@ -475,7 +478,7 @@ export function NodeDebugModal({
           {onSelectNode && (upstreamNeighbors.length > 0 || downstreamNeighbors.length > 0) && (
             <nav
               aria-label="相邻节点切换"
-              className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border-soft bg-inset/55 px-4 py-1.5 text-2xs"
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border-soft bg-inset/55 px-3 py-1.5 text-2xs sm:px-4"
             >
               <div className="flex min-w-0 items-center gap-1">
                 <span className="shrink-0 text-faint">上游</span>
@@ -524,10 +527,102 @@ export function NodeDebugModal({
               </div>
             </nav>
           )}
+          {compactDebug && (
+            <div className="flex flex-none items-center border-t border-border-soft bg-inset/45 px-3 py-1.5 sm:px-4">
+              <div
+                role="tablist"
+                aria-label="调试分栏切换"
+                onKeyDown={(e) => {
+                  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                  e.preventDefault();
+                  const order: Array<"input" | "config" | "output"> = ["input", "config", "output"];
+                  const idx = order.indexOf(debugPane);
+                  const nextIdx =
+                    e.key === "ArrowRight"
+                      ? (idx + 1) % order.length
+                      : (idx - 1 + order.length) % order.length;
+                  setDebugPane(order[nextIdx]!);
+                  const tabs = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+                  tabs[nextIdx]?.focus();
+                }}
+                className="grid w-full grid-cols-3 gap-0.5 rounded-lg bg-muted p-0.5"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={debugPane === "input"}
+                  onClick={() => setDebugPane("input")}
+                  className={cn(
+                    "inline-flex h-7 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    debugPane === "input"
+                      ? "bg-card text-foreground shadow-control"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <span>输入</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={debugPane === "config"}
+                  onClick={() => setDebugPane("config")}
+                  className={cn(
+                    "inline-flex h-7 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    debugPane === "config"
+                      ? "bg-card text-foreground shadow-control"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <span>参数配置</span>
+                  {nodeIssues.length > 0 && (
+                    <Badge tone="fail" className="h-4 px-1 text-[10px]">
+                      {nodeIssues.length}
+                    </Badge>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={debugPane === "output"}
+                  onClick={() => setDebugPane("output")}
+                  className={cn(
+                    "inline-flex h-7 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    debugPane === "output"
+                      ? "bg-card text-foreground shadow-control"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <span>本节点输出</span>
+                  {currentResult && (() => {
+                    const [statusLabel, statusTone] = RESULT_STATUS[currentResult.status] ?? [
+                      currentResult.status,
+                      "mute" as Tone,
+                    ];
+                    return (
+                      <Badge tone={statusTone} className="h-4 px-1 text-[10px]">
+                        {statusLabel}
+                      </Badge>
+                    );
+                  })()}
+                </button>
+              </div>
+            </div>
+          )}
         </header>
 
-        <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-border-soft lg:grid-cols-[248px_minmax(0,1fr)_268px] lg:divide-x lg:divide-y-0 xl:grid-cols-[296px_minmax(0,1fr)_328px] 2xl:grid-cols-[348px_minmax(420px,1fr)_396px]">
-          <section aria-label="上游输入" className="flex min-h-0 flex-col bg-inset/40">
+        <div
+          className={cn(
+            "grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[248px_minmax(0,1fr)_268px] lg:divide-x lg:divide-y-0 xl:grid-cols-[296px_minmax(0,1fr)_328px] 2xl:grid-cols-[348px_minmax(420px,1fr)_396px]",
+            !compactDebug && "divide-y divide-border-soft",
+          )}
+        >
+          <section
+            aria-label="上游输入"
+            className={cn(
+              "flex min-h-0 flex-col bg-inset/40",
+              compactDebug && debugPane !== "input" && "hidden",
+            )}
+          >
             <div className="flex h-10 flex-none items-center justify-between border-b border-border-soft px-3.5">
               <div className="flex items-center gap-1.5">
                 <Database aria-hidden className="size-3.5 text-muted-foreground" />
@@ -675,7 +770,13 @@ export function NodeDebugModal({
             )}
           </section>
 
-          <section aria-label="节点配置" className="flex min-h-0 flex-col bg-card">
+          <section
+            aria-label="节点配置"
+            className={cn(
+              "flex min-h-0 flex-col bg-card",
+              compactDebug && debugPane !== "config" && "hidden",
+            )}
+          >
             <div className="flex h-10 flex-none items-center justify-between border-b border-border-soft px-4">
               <span className="text-xs font-semibold text-foreground">参数配置</span>
               {nodeIssues.length > 0 && (
@@ -760,7 +861,13 @@ export function NodeDebugModal({
             </div>
           </section>
 
-          <section aria-label="试算输出" className="flex min-h-0 flex-col bg-inset/40">
+          <section
+            aria-label="试算输出"
+            className={cn(
+              "flex min-h-0 flex-col bg-inset/40",
+              compactDebug && debugPane !== "output" && "hidden",
+            )}
+          >
             <div className="flex h-10 flex-none items-center justify-between border-b border-border-soft px-3.5">
               <div className="flex items-center gap-1.5">
                 <ArrowRightFromLine aria-hidden className="size-3.5 text-muted-foreground" />

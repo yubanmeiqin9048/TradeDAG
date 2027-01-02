@@ -300,10 +300,86 @@ it("带多子视图切页时顶栏支持窄屏折行展示且不隐藏滚动裁�
   const nav = await screen.findByRole("navigation", { name: "账户账本子视图" });
   expect(nav.className).toContain("flex-wrap");
   expect(nav.className).not.toContain("overflow-x-auto");
+  expect(nav.parentElement?.className).toContain("w-[calc(100%+1.5rem)]");
+  expect(nav.parentElement?.className).toContain("sm:w-[calc(100%+2.5rem)]");
   expect(nav.closest("header")?.className).toContain("flex-wrap");
   expect(within(nav).getByRole("link", { name: "交易单元" })).toHaveAttribute("href", "/#/units");
   expect(within(nav).getByRole("link", { name: "未分配资产" })).toHaveAttribute("aria-current", "page");
   expect(within(nav).getByRole("link", { name: "交易费率" })).toHaveAttribute("href", "/#/units/fee-rule");
+});
+
+it("localStorage 为 0 时在 max-width: 1080px 下侧栏仍自动收折，窄屏临时切换不覆写宽屏偏好并在离开重入后重置", async () => {
+  mockShellApis();
+  localStorage.setItem("workbench.sidebar.collapsed", "0");
+
+  const listeners = new Map<string, Set<(event: MediaQueryListEvent) => void>>();
+  let isNarrow = true;
+  const originalMatchMedia = window.matchMedia;
+  window.matchMedia = vi.fn().mockImplementation((query: string) => {
+    const queryListeners = listeners.get(query) ?? new Set();
+    listeners.set(query, queryListeners);
+    return {
+      get matches() {
+        return query.includes("1080px") ? isNarrow : false;
+      },
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: (_type: string, cb: (event: MediaQueryListEvent) => void) => {
+        queryListeners.add(cb);
+      },
+      removeEventListener: (_type: string, cb: (event: MediaQueryListEvent) => void) => {
+        queryListeners.delete(cb);
+      },
+      dispatchEvent: vi.fn(),
+    };
+  });
+
+  const emitNarrow = (next: boolean) => {
+    isNarrow = next;
+    for (const [query, set] of listeners) {
+      if (query.includes("1080px")) {
+        for (const cb of set) {
+          cb({ matches: next, media: query } as MediaQueryListEvent);
+        }
+      }
+    }
+  };
+
+  try {
+    render(
+      <TooltipProvider>
+        <LiveProvider source={fakeEventSource}>
+          <Shell route="overview">
+            <div>窄屏测试</div>
+          </Shell>
+        </LiveProvider>
+      </TooltipProvider>,
+    );
+
+    const sidebar = await screen.findByRole("complementary", { name: "主导航侧栏" });
+    expect(sidebar).toHaveAttribute("data-collapsed", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "展开导航侧栏" }));
+    expect(sidebar).not.toHaveAttribute("data-collapsed");
+    expect(localStorage.getItem("workbench.sidebar.collapsed")).toBe("0");
+
+    fireEvent.click(screen.getByRole("button", { name: "收起导航侧栏" }));
+    expect(sidebar).toHaveAttribute("data-collapsed", "true");
+    expect(localStorage.getItem("workbench.sidebar.collapsed")).toBe("0");
+
+    fireEvent.click(screen.getByRole("button", { name: "展开导航侧栏" }));
+    expect(sidebar).not.toHaveAttribute("data-collapsed");
+
+    emitNarrow(false);
+    await waitFor(() => expect(sidebar).not.toHaveAttribute("data-collapsed"));
+
+    emitNarrow(true);
+    await waitFor(() => expect(sidebar).toHaveAttribute("data-collapsed", "true"));
+  } finally {
+    window.matchMedia = originalMatchMedia;
+  }
 });
 
 it("桌面与移动端侧栏主导航均可独立纵向滚动，矮窗口下底部设置与主题切换始终固定可见", async () => {

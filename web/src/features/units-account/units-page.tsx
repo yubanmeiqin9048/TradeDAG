@@ -16,10 +16,12 @@ import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { Progress } from "@/shared/ui/progress";
+import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/shared/ui/sheet";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { toast } from "@/shared/ui/toast";
 import { Tip } from "@/shared/ui/tooltip";
 import { useEnvironmentFilter } from "@/shared/hooks/use-environment-filter";
+import { useMediaQuery } from "@/shared/hooks/use-media-query";
 import type { UnitsTab } from "@/shared/lib/workspaces";
 import { isPositiveDecimal, sumDecimal } from "@/shared/lib/decimal";
 import { shortId, yuan } from "@/shared/lib/format";
@@ -93,6 +95,24 @@ export function UnitsPage({
   const [search, setSearch] = useState("");
   const [allocationSheet, setAllocationSheet] = useState<AllocationPreset | null>(null);
   const [allocationEpoch, setAllocationEpoch] = useState(0);
+  const compact = useMediaQuery("(max-width: 899px)");
+  const [detailOpen, setDetailOpen] = useState(Boolean(unitId));
+  const prevCompact = useRef(compact);
+  const prevUnitId = useRef(unitId);
+
+  useEffect(() => {
+    const enteredCompact = !prevCompact.current && compact;
+    const unitIdChanged = prevUnitId.current !== unitId;
+    prevCompact.current = compact;
+    prevUnitId.current = unitId;
+    if (!unitId) {
+      setDetailOpen(false);
+      return;
+    }
+    if (compact && (unitIdChanged || enteredCompact)) {
+      setDetailOpen(true);
+    }
+  }, [compact, unitId]);
 
   const all = units.data?.items ?? [];
   const live = all.filter((u) => u.environment === "live");
@@ -128,9 +148,9 @@ export function UnitsPage({
     void navigate({ to: next === "units" ? "/units" : `/units/${next}`, search: query });
   };
 
-  // 选中单元用 replace 写入 URL 并保留环境范围，不占后退步数。
   const selectUnit = (id: string, env = query.env) => {
     void navigate({ to: "/units/$unitId", params: { unitId: id }, search: { ...query, env }, replace: true });
+    if (compact) setDetailOpen(true);
   };
 
   const listRef = useRef<HTMLUListElement>(null);
@@ -164,7 +184,7 @@ export function UnitsPage({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3.5 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4 lg:overflow-hidden">
+    <div className="flex h-full min-h-0 flex-col gap-3.5 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4 [@media(min-height:860px)]:min-[900px]:overflow-hidden">
       <AccountStrip
         account={account}
         unassigned={unassigned}
@@ -174,7 +194,7 @@ export function UnitsPage({
       />
 
       {viewingUnassigned ? (
-        <section className="flex-none lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-0.5">
+        <section className="flex-none [@media(min-height:860px)]:min-[900px]:min-h-0 [@media(min-height:860px)]:min-[900px]:flex-1 [@media(min-height:860px)]:min-[900px]:overflow-y-auto [@media(min-height:860px)]:min-[900px]:pr-0.5">
           <div className="flex flex-col gap-4">
             <UnassignedDetail
               account={account}
@@ -199,7 +219,7 @@ export function UnitsPage({
           </div>
         </section>
       ) : viewingFee ? (
-        <section className="flex-none lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-0.5">
+        <section className="flex-none [@media(min-height:860px)]:min-[900px]:min-h-0 [@media(min-height:860px)]:min-[900px]:flex-1 [@media(min-height:860px)]:min-[900px]:overflow-y-auto [@media(min-height:860px)]:min-[900px]:pr-0.5">
           {fee.data || feeMissing ? (
             <FeeCard key={JSON.stringify(fee.data ?? null)} rule={fee.data} onSaved={() => void fee.refetch()} />
           ) : fee.isPending ? (
@@ -231,8 +251,14 @@ export function UnitsPage({
           )}
         </section>
       ) : (
-        <div className="flex flex-none flex-col gap-4 lg:grid lg:min-h-0 lg:flex-1 lg:grid-cols-[316px_minmax(0,1fr)] lg:overflow-hidden">
-          <Card className="flex flex-col overflow-hidden lg:h-full lg:min-h-0">
+        <div
+          className={
+            compact
+              ? "flex min-h-[360px] flex-1 flex-col overflow-hidden"
+              : "grid min-h-[460px] flex-1 grid-cols-[288px_minmax(0,1fr)] gap-4 overflow-hidden xl:grid-cols-[316px_minmax(0,1fr)]"
+          }
+        >
+          <Card className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
             <CardHeader
               title={
                 <>
@@ -279,7 +305,7 @@ export function UnitsPage({
               </div>
             )}
 
-            <div className="lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+            <div className="min-h-0 flex-1 overflow-y-auto">
               {units.isPending && !units.data ? (
                 <div className="flex flex-col gap-2.5 p-3">
                   <Skeleton className="h-[68px] w-full rounded-lg" />
@@ -447,47 +473,75 @@ export function UnitsPage({
             )}
           </Card>
 
-          <section className="flex min-h-0 min-w-0 flex-col gap-4 lg:overflow-y-auto lg:pr-0.5">
-            {current ? (
-              <UnitDetail
-                key={`${current.unit_id}-${current.cycle_id}-${allocationEpoch}`}
-                unit={current}
-                onCopy={() => setCopyFrom(current)}
-                unassigned={unassigned}
-                onChanged={() => {
-                  void units.refetch();
-                  void unassigned.refetch();
-                }}
-                onOpenAllocate={() => openAllocate({ unitId: current.unit_id })}
-              />
-            ) : units.isPending && !units.data ? (
-              <Card className="flex flex-none flex-col gap-4 p-5">
-                <Skeleton className="h-8 w-52" />
-                <div className="grid grid-cols-4 gap-3">
-                  <Skeleton className="h-16 w-full rounded-lg" />
-                  <Skeleton className="h-16 w-full rounded-lg" />
-                  <Skeleton className="h-16 w-full rounded-lg" />
-                  <Skeleton className="h-16 w-full rounded-lg" />
-                </div>
-                <Skeleton className="h-44 w-full rounded-lg" />
-              </Card>
-            ) : (
-              <Card className="flex flex-1 items-center justify-center">
-                <EmptyState
-                  icon={Layers}
-                  tone="primary"
-                  title={all.length ? "当前筛选下没有单元" : "创建第一个交易单元"}
-                  description="实盘使用账户分配的资产，虚拟单元可直接指定初始资金。"
-                  action={
-                    <Button variant="primary" onClick={() => setCreateOpen(true)}>
-                      <Plus />
-                      新建交易单元
-                    </Button>
-                  }
+          {!compact && (
+            <section className="flex h-full min-h-0 min-w-0 flex-col gap-4 overflow-y-auto pr-0.5">
+              {current ? (
+                <UnitDetail
+                  key={`${current.unit_id}-${current.cycle_id}-${allocationEpoch}`}
+                  unit={current}
+                  onCopy={() => setCopyFrom(current)}
+                  unassigned={unassigned}
+                  onChanged={() => {
+                    void units.refetch();
+                    void unassigned.refetch();
+                  }}
+                  onOpenAllocate={() => openAllocate({ unitId: current.unit_id })}
                 />
-              </Card>
-            )}
-          </section>
+              ) : units.isPending && !units.data ? (
+                <Card className="flex flex-none flex-col gap-4 p-5">
+                  <Skeleton className="h-8 w-52" />
+                  <div className="grid grid-cols-4 gap-3">
+                    <Skeleton className="h-16 w-full rounded-lg" />
+                    <Skeleton className="h-16 w-full rounded-lg" />
+                    <Skeleton className="h-16 w-full rounded-lg" />
+                    <Skeleton className="h-16 w-full rounded-lg" />
+                  </div>
+                  <Skeleton className="h-44 w-full rounded-lg" />
+                </Card>
+              ) : (
+                <Card className="flex flex-1 items-center justify-center">
+                  <EmptyState
+                    icon={Layers}
+                    tone="primary"
+                    title={all.length ? "当前筛选下没有单元" : "创建第一个交易单元"}
+                    description="实盘使用账户分配的资产，虚拟单元可直接指定初始资金。"
+                    action={
+                      <Button variant="primary" onClick={() => setCreateOpen(true)}>
+                        <Plus />
+                        新建交易单元
+                      </Button>
+                    }
+                  />
+                </Card>
+              )}
+            </section>
+          )}
+
+          {compact && (
+            <Sheet open={detailOpen && Boolean(current)} onOpenChange={setDetailOpen}>
+              <SheetContent className="w-[min(720px,94vw)] bg-background p-0">
+                <SheetHeader className="bg-card px-4 py-3">
+                  <SheetTitle>交易单元详情</SheetTitle>
+                  <SheetDescription className="sr-only">查看交易单元持仓、资金配置与运行状态</SheetDescription>
+                </SheetHeader>
+                <SheetBody className="p-4">
+                  {current && (
+                    <UnitDetail
+                      key={`${current.unit_id}-${current.cycle_id}-${allocationEpoch}`}
+                      unit={current}
+                      onCopy={() => setCopyFrom(current)}
+                      unassigned={unassigned}
+                      onChanged={() => {
+                        void units.refetch();
+                        void unassigned.refetch();
+                      }}
+                      onOpenAllocate={() => openAllocate({ unitId: current.unit_id })}
+                    />
+                  )}
+                </SheetBody>
+              </SheetContent>
+            </Sheet>
+          )}
         </div>
       )}
 

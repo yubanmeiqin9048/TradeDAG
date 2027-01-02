@@ -1389,16 +1389,64 @@ it("支持折叠与展开收益曲线及风险剖析面板，并为明细表启�
   expect(tableHead?.className).toContain("sticky");
   const tableScrollContainer = detailSection.querySelector("table")?.parentElement;
   expect(tableScrollContainer?.className).toContain("overflow-auto");
+  expect(tableScrollContainer?.className).toContain("min-h-[280px]");
+  expect(tableScrollContainer?.className).toContain("[@media(min-height:980px)]:@[1020px]:max-h-none");
+  expect(detailSection.className).toContain("[@media(min-height:980px)]:@[1020px]:min-h-0");
+
+  const firstBuyTh = detailSection.querySelector("thead th");
+  const firstBuyTd = detailSection.querySelector("tbody td");
+  expect(firstBuyTh?.className).toContain("sticky");
+  expect(firstBuyTh?.className).toContain("left-0");
+  expect(firstBuyTh?.className).toContain("z-20");
+  expect(firstBuyTh?.className).toContain("bg-card");
+  expect(firstBuyTd?.className).toContain("sticky");
+  expect(firstBuyTd?.className).toContain("left-0");
+  expect(firstBuyTd?.className).toContain("z-10");
+  expect(firstBuyTd?.className).toContain("bg-card");
 
   fireEvent.click(within(chartSection).getByRole("button", { name: "收起收益曲线与风险剖析" }));
   await waitFor(() =>
     expect(within(chartSection).queryByRole("img", { name: "累计已实现收益曲线" })).not.toBeInTheDocument(),
   );
   expect(localStorage.getItem("workbench.overview.analytics.collapsed")).toBe("1");
+  expect(detailSection.className).toContain("[@media(min-height:760px)]:@[820px]:min-h-0");
   expect(within(chartSection).getByText("-250.00 元")).toBeInTheDocument();
   expect(within(chartSection).getByText("36.80 元")).toBeInTheDocument();
 
   fireEvent.click(within(chartSection).getByRole("button", { name: "展开收益曲线与风险剖析" }));
   expect(await within(chartSection).findByRole("img", { name: "累计已实现收益曲线" })).toBeInTheDocument();
   expect(localStorage.getItem("workbench.overview.analytics.collapsed")).toBe("0");
+});
+
+it("总览四张明细宽表首列均启用不透明吸左表头与单元格", async () => {
+  renderAnalyticsOverview();
+  const detailSection = await screen.findByRole("region", { name: "交易收益明细分析" });
+
+  const assertStickyFirstCol = () => {
+    const th = detailSection.querySelector("thead th");
+    const td = detailSection.querySelector("tbody td");
+    expect(th?.className).toContain("sticky");
+    expect(th?.className).toContain("left-0");
+    expect(th?.className).toContain("z-20");
+    expect(th?.className).toContain("bg-card");
+    expect(td?.className).toContain("sticky");
+    expect(td?.className).toContain("left-0");
+    expect(td?.className).toContain("z-10");
+    expect(td?.className).toContain("bg-card");
+  };
+
+  expect(await within(detailSection).findByText("SZ000002")).toBeInTheDocument();
+  assertStickyFirstCol();
+
+  fireEvent.click(within(detailSection).getByRole("tab", { name: /当前持仓/ }));
+  expect(await within(detailSection).findByText("万科A")).toBeInTheDocument();
+  assertStickyFirstCol();
+
+  fireEvent.click(within(detailSection).getByRole("tab", { name: /每笔平仓收益/ }));
+  expect(await within(detailSection).findByText("SH600001")).toBeInTheDocument();
+  assertStickyFirstCol();
+
+  fireEvent.click(within(detailSection).getByRole("tab", { name: /多维归因/ }));
+  expect(await within(detailSection).findByText("+1,135.50")).toBeInTheDocument();
+  assertStickyFirstCol();
 });

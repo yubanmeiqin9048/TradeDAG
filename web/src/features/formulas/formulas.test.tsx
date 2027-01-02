@@ -936,3 +936,93 @@ it("工作流引用卡片展示服务端总数并支持切换每页条数与页�
   );
   expect(await screen.findByText(/node-45$/)).toBeInTheDocument();
 });
+
+it("窄屏（<900px）支持公式列表与编辑器单栏切换、未保存返回拦截及宽转窄保持编辑态", async () => {
+  const first = makeDef({
+    formula_id: "f-narrow-1",
+    name: "窄屏公式甲",
+    text: "甲:C;",
+    parameters: [],
+    outputs: [{ name: "甲", kind: "number" }],
+    archived: false,
+  });
+  const second = makeDef({
+    formula_id: "f-narrow-2",
+    name: "窄屏公式乙",
+    text: "乙:O;",
+    parameters: [],
+    outputs: [{ name: "乙", kind: "number" }],
+    archived: false,
+  });
+  vi.spyOn(api, "formulas").mockResolvedValue(page([first, second]));
+  vi.spyOn(api, "references").mockResolvedValue(page([]));
+  vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+  vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: KLINE_REQ });
+
+  let isCompact = true;
+  const listeners = new Set<(event: MediaQueryListEvent) => void>();
+  const originalMatchMedia = window.matchMedia;
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    get matches() {
+      return query.includes("899px") && isCompact;
+    },
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: (_type: string, cb: EventListenerOrEventListenerObject) => {
+      if (typeof cb === "function" && query.includes("899px")) {
+        listeners.add(cb as (event: MediaQueryListEvent) => void);
+      }
+    },
+    removeEventListener: (_type: string, cb: EventListenerOrEventListenerObject) => {
+      if (typeof cb === "function") listeners.delete(cb as (event: MediaQueryListEvent) => void);
+    },
+    dispatchEvent: vi.fn(),
+  }));
+
+  try {
+    window.history.replaceState(null, "", "#/formulas");
+    render(<FormulasPage />);
+
+    expect(await screen.findByRole("button", { name: /窄屏公式甲/ })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "公式名称" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /窄屏公式甲/ }));
+    expect(await screen.findByDisplayValue("窄屏公式甲")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /窄屏公式乙/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "返回公式列表" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("textbox", { name: "公式名称" }), { target: { value: "窄屏公式甲-改" } });
+    fireEvent.click(screen.getByRole("button", { name: "返回公式列表" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("放弃当前未保存的修改？")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "继续编辑" }));
+    expect(screen.getByDisplayValue("窄屏公式甲-改")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "返回公式列表" }));
+    const dialogConfirm = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialogConfirm).getByRole("button", { name: "放弃并返回" }));
+    expect(await screen.findByRole("button", { name: /窄屏公式乙/ })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "公式名称" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /新建/ }));
+    expect(await screen.findByRole("textbox", { name: "公式名称" })).toHaveValue("");
+
+    act(() => {
+      isCompact = false;
+      for (const cb of listeners) cb({ matches: false } as MediaQueryListEvent);
+    });
+    expect(await screen.findByRole("button", { name: /窄屏公式乙/ })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "公式名称" })).toBeInTheDocument();
+
+    act(() => {
+      isCompact = true;
+      for (const cb of listeners) cb({ matches: true } as MediaQueryListEvent);
+    });
+    expect(screen.getByRole("button", { name: "返回公式列表" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "公式名称" })).toBeInTheDocument();
+  } finally {
+    window.matchMedia = originalMatchMedia;
+  }
+});

@@ -399,7 +399,7 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
 
   const scopeControls = activeScope && (
     <div className="flex flex-none flex-wrap items-center gap-1.5">
-      <div className="w-44">
+      <div className="w-auto min-w-[9rem] max-w-[12rem]">
         <Select
           items={scopeSelectItems}
           value={activeScope.scope_id}
@@ -435,7 +435,7 @@ export function BacktestReportDetailView({ reportId }: BacktestReportDetailViewP
           })}
         />
       )}
-      <div className="w-48">
+      <div className="w-auto min-w-[9rem] max-w-[12rem]">
         <Select items={benchmarkSelectItems} value={effectiveSelectValue} onValueChange={handleBenchmarkSelect}>
           <SelectTrigger size="sm" aria-label="对比基准" className="h-7 text-2xs">
             <SelectValue />

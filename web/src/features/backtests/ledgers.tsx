@@ -96,7 +96,7 @@ function OrderImpediments({ record }: { record: BacktestOrderRecord }) {
         {last.reason} ×{count}
         <ChevronDown aria-hidden className="size-3" />
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 space-y-2 p-3 text-xs">
+      <PopoverContent align="end" className="w-[min(320px,calc(100vw-1rem))] space-y-2 p-3 text-xs">
         <div className="flex justify-between gap-2 font-medium">
           <span>撮合受阻 {count} 次</span>
           <span className="text-muted-foreground">未成交 {shares(remaining)} 股/份</span>

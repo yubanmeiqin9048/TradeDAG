@@ -1179,3 +1179,61 @@ it("左侧原单列表与详情子表支持独立分页、页码直跳与每页�
   );
   expect(fillsSpy).toHaveBeenLastCalledWith(order.order_id, { offset: 0, limit: 50, order: "desc" }, expect.any(AbortSignal));
 });
+
+it("窄窗 <900px 下点击原单通过右侧抽屉展示执行与核对详情", async () => {
+  const matchMediaSpy = vi.fn((query: string) => ({
+    matches: query === "(max-width: 899px)",
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }));
+  vi.stubGlobal("matchMedia", matchMediaSpy);
+
+  const order: Order = {
+    order_id: "ord-compact-01",
+    plan_id: SAMPLE_PLAN.plan_id,
+    send_state: "terminal_received",
+    acceptance: "accepted",
+    termination: "open",
+    cancel_state: "none",
+    reconciliation: "tracking",
+    external_order_id: "00612",
+    filled_shares: 100,
+    filled_amount: "10000.00",
+    calculated_fee: "5.00",
+    environment: "live",
+    remaining_shares: 200,
+  };
+  vi.spyOn(api, "orders").mockResolvedValue({ items: [order], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "orderSummary").mockResolvedValue({
+    total: 1,
+    needs_evidence: 0,
+    tracking: 1,
+    reconciled: 0,
+    possibly_sent: 0,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "order").mockResolvedValue(order);
+  vi.spyOn(api, "plan").mockResolvedValue(SAMPLE_PLAN);
+  vi.spyOn(api, "units").mockResolvedValue({ items: [SAMPLE_UNIT], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "fills").mockResolvedValue(EMPTY_PAGE);
+  vi.spyOn(api, "evidence").mockResolvedValue(EMPTY_PAGE);
+
+  window.location.hash = "#/execution";
+  render(<ExecutionPage />);
+
+  const orderBtn = await screen.findByRole("button", { name: /#00612/ });
+  expect(matchMediaSpy).toHaveBeenCalledWith("(max-width: 899px)");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.queryByText("SH600519")).not.toBeInTheDocument();
+
+  fireEvent.click(orderBtn);
+  const drawer = within(await screen.findByRole("dialog"));
+  expect(drawer.getByRole("heading", { name: "原单执行与核对" })).toBeInTheDocument();
+  expect(await drawer.findByText("SH600519")).toBeInTheDocument();
+  expect(drawer.getByText(/券商编号 00612/)).toBeInTheDocument();
+});

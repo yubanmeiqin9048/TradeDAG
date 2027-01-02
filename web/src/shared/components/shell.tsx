@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import type { ApiError } from "@/shared/api/client";
 import { PENDING_TOPICS, queryKeys, statusQueryOptions } from "@/shared/api/queries";
@@ -162,15 +162,12 @@ function serviceTargetLink(service: ServiceStatus["service"]): { route: Route; t
   return { route: "workflows", to: "/workflows", label: "前往工作流" };
 }
 
-function readStoredCollapsed(): boolean | null {
+function readStoredCollapsed(): boolean {
   try {
-    const raw = localStorage.getItem(SIDEBAR_STORAGE_KEY);
-    if (raw === "1") return true;
-    if (raw === "0") return false;
+    return localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1";
   } catch {
-    // 忽略存储受限环境
+    return false;
   }
-  return null;
 }
 
 export interface WorkspaceTab {
@@ -202,18 +199,26 @@ export function Shell({
   const status = useQuery(statusQueryOptions());
   const mobile = useMediaQuery("(max-width: 639px)");
   const narrow = useMediaQuery("(max-width: 1080px)");
-  const [manualCollapsed, setManualCollapsed] = useState<boolean | null>(readStoredCollapsed);
+  const [wideCollapsed, setWideCollapsed] = useState<boolean>(readStoredCollapsed);
+  const [narrowOverride, setNarrowOverride] = useState<boolean | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const collapsed = manualCollapsed ?? narrow;
+
+  useEffect(() => {
+    setNarrowOverride(null);
+  }, [narrow]);
+
+  const collapsed = narrow ? (narrowOverride ?? true) : wideCollapsed;
 
   const toggleSidebar = () => {
     const next = !collapsed;
-    setManualCollapsed(next);
+    if (narrow) {
+      setNarrowOverride(next);
+      return;
+    }
+    setWideCollapsed(next);
     try {
       localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? "1" : "0");
-    } catch {
-      // 忽略存储受限环境
-    }
+    } catch {}
   };
 
   const pending = useQuery(
@@ -474,7 +479,7 @@ export function Shell({
             </div>
 
             {tabs && tabs.length > 0 && (
-              <div className="order-3 -mx-3 flex basis-full items-center border-t border-border-soft/80 bg-inset/35 px-3 py-1.5 sm:-mx-5 sm:px-5 @[740px]:order-2 @[740px]:mx-0 @[740px]:basis-auto @[740px]:border-t-0 @[740px]:bg-transparent @[740px]:p-0">
+              <div className="order-3 -mx-3 flex w-[calc(100%+1.5rem)] shrink-0 items-center border-t border-border-soft/80 bg-inset/35 px-3 py-1.5 sm:-mx-5 sm:w-[calc(100%+2.5rem)] sm:px-5 @[740px]:order-2 @[740px]:mx-0 @[740px]:w-auto @[740px]:shrink @[740px]:border-t-0 @[740px]:bg-transparent @[740px]:p-0">
                 <nav
                   aria-label={`${title}子视图`}
                   className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-border-soft/75 bg-inset p-0.5"
@@ -511,16 +516,19 @@ export function Shell({
             )}
 
             <div className="order-2 ml-auto flex h-12 flex-none items-center gap-1.5 whitespace-nowrap sm:gap-2.5 @[740px]:order-3">
-              <span className="inline-flex h-7 items-center gap-1.5 px-1 text-2xs font-medium text-muted-foreground sm:px-1.5">
+              <span
+                title={sessionLabel}
+                className="inline-flex h-7 items-center gap-1.5 px-1 text-2xs font-medium text-muted-foreground sm:px-1.5"
+              >
                 <StatusDot tone={sessionTone} />
-                {sessionLabel}
+                <span className="hidden @[480px]:inline">{sessionLabel}</span>
               </span>
               <QuickSwitcher compact={narrow} />
               <ActionPulse pending={pending} pendingPlansCount={pendingPlansCount} now={now} compact={narrow} />
               <SystemPulse status={status} route={route} compact={narrow} />
               <Separator orientation="vertical" className="hidden h-3.5 @[740px]:block" />
               <span className="hidden text-2xs text-faint @[940px]:inline">{DATE.format(now)}</span>
-              <span className="hidden items-baseline gap-1.5 @[360px]:flex">
+              <span className="hidden items-baseline gap-1.5 @[520px]:flex">
                 <b className="font-mono text-[13px] font-semibold tracking-tight text-foreground sm:text-[13.5px]">
                   {beijingTime(new Date(now).toISOString())}
                 </b>

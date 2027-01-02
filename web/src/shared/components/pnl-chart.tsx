@@ -122,7 +122,7 @@ export function PnlChart({
   return (
     <div className="flex flex-col">
       <div className="flex flex-col gap-0.5 border-b border-border-soft bg-inset/45 px-4 py-1.5 text-2xs">
-        <div className="flex h-4 items-center gap-x-4 overflow-hidden whitespace-nowrap font-mono tabular-nums">
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-0.5 font-mono tabular-nums">
           <span className="font-semibold text-foreground">{active.trading_date}</span>
           <span className="text-faint">
             当日已实现{" "}
@@ -139,8 +139,8 @@ export function PnlChart({
             )}
           </span>
         </div>
-        <div className="flex h-4 items-center justify-between gap-x-4 overflow-hidden whitespace-nowrap font-mono text-faint tabular-nums">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-3.5 gap-y-0.5 font-mono text-faint tabular-nums">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
             <span>
               买 {active.buy_count} · 平 {active.sell_count}
             </span>

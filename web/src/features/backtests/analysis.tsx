@@ -449,7 +449,7 @@ export function BacktestRiskView({
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="flex flex-col gap-3 p-3.5 sm:p-4 xl:h-full xl:min-h-[560px]">
+      <div className="flex flex-col gap-3 p-3.5 sm:p-4 [@media(min-height:860px)]:xl:h-full xl:min-h-[560px]">
         <IntradayNotice detail={detail} />
         <RiskMetrics
           items={[
@@ -581,9 +581,9 @@ export function BacktestCalendarView({
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="flex flex-col gap-3 p-3.5 sm:p-4 xl:h-full xl:min-h-[560px]">
+      <div className="flex flex-col gap-3 p-3.5 sm:p-4 [@media(min-height:860px)]:xl:h-full xl:min-h-[560px]">
         <IntradayNotice detail={detail} />
-        <div className="grid grid-cols-1 gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1fr)_600px] xl:grid-rows-1 2xl:grid-cols-[minmax(0,1fr)_680px]">
+        <div className="grid grid-cols-1 gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1fr)_minmax(460px,46%)] xl:grid-rows-1 2xl:grid-cols-[minmax(0,1fr)_660px]">
           <div className="flex min-h-0 flex-col gap-3">
             <Card className="flex min-h-0 flex-col overflow-hidden xl:flex-1">
               <CardHeader
@@ -716,7 +716,7 @@ export function BacktestAttributionView({
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="flex flex-col gap-3 p-3.5 sm:p-4 xl:h-full xl:min-h-[520px]">
+      <div className="flex flex-col gap-3 p-3.5 sm:p-4 [@media(min-height:860px)]:xl:h-full xl:min-h-[520px]">
         <Card className="flex flex-none flex-wrap items-center justify-between gap-3 px-4 py-2.5">
           <dl className="flex flex-wrap gap-x-6 gap-y-1.5 text-xs">
             <div>
@@ -939,7 +939,7 @@ export function BacktestTradesView({
   const stat = "font-mono font-semibold text-foreground tabular-nums";
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="flex flex-col gap-3 p-3.5 sm:p-4 xl:h-full xl:min-h-[600px]">
+      <div className="flex flex-col gap-3 p-3.5 sm:p-4 [@media(min-height:860px)]:xl:h-full xl:min-h-[600px]">
         <Card className="flex-none overflow-hidden">
           <OrderStatsPanel stats={orders} />
         </Card>

@@ -32,13 +32,14 @@ import {
 } from "@/shared/api/resources";
 import { EnvironmentDot } from "@/shared/components/environment-pill";
 import { useAction } from "@/shared/hooks/use-command";
+import { useMediaQuery } from "@/shared/hooks/use-media-query";
 import {
   describeEntryState,
   summarizeWorkflowEntries,
 } from "@/shared/lib/entry-summary";
 import { useFieldCatalog } from "@/shared/lib/field-catalog";
-import { shortId } from "@/shared/lib/format";
-import { ENVIRONMENT_LABEL } from "@/shared/lib/labels";
+import { beijingTime, shortId } from "@/shared/lib/format";
+import { ENVIRONMENT_LABEL, RUN_STATUS } from "@/shared/lib/labels";
 import { refetchAll, workbenchQueryOptions } from "@/shared/lib/query";
 import { cn } from "@/shared/lib/utils";
 import { ConfirmDialog } from "@/shared/ui/alert-dialog";
@@ -75,6 +76,7 @@ import type { NodeCatalog } from "./run-stock-trace";
 import { MoreMenu, StudioWorkflowSwitcher, TriggerHoverPreview, WorkflowFormDialog } from "./workflow-dialogs";
 import {
   resolveDeepLinkedRun,
+  resolveEntryLabel,
   RunSkeleton,
   Studio,
   submissionState,
@@ -152,8 +154,16 @@ export function WorkflowStudio({
   const [entryFilter, setEntryFilter] = useState<string>();
   const [runStatusFilter, setRunStatusFilter] = useState<"all" | "running" | "attention">("all");
   const [runQuery, setRunQuery] = useState("");
+  const compactRuns = useMediaQuery("(max-width: 959px)");
+  const [runsSheetOpen, setRunsSheetOpen] = useState(false);
   const [entriesSheetOpen, setEntriesSheetOpen] = useState(false);
   const [skipInspectorEntryId, setSkipInspectorEntryId] = useState<string>();
+
+  useEffect(() => {
+    if (!compactRuns || tab !== "runs") {
+      setRunsSheetOpen(false);
+    }
+  }, [compactRuns, tab]);
 
   const kindName = (kind: string) =>
     nodeTypes.find((t) => t.kind === kind)?.name ??
@@ -435,7 +445,9 @@ export function WorkflowStudio({
         )}
         <span
           className={cn(
-            "hidden whitespace-nowrap @[960px]:inline",
+            tab === "runs"
+              ? "hidden whitespace-nowrap xl:inline"
+              : "hidden whitespace-nowrap 2xl:inline",
             triggerSummary.tabular && "font-mono tabular-nums",
           )}
         >
@@ -684,6 +696,202 @@ export function WorkflowStudio({
     );
   }
 
+  const runsCountLabel =
+    runs.data && (runs.data.total > runList.length ? `${runList.length}/${runs.data.total}` : runs.data.total);
+
+  const runsPanelAside = (
+    <>
+      {hasEntryFilter && (
+        <Select
+          value={entryFilter ?? null}
+          items={[
+            { value: null, label: "全部入口" },
+            ...entryList.map((e) => ({ value: e.entry_id, label: e.name })),
+            ...(orphanFilter ? [{ value: orphanFilter, label: orphanFilter }] : []),
+          ]}
+          onValueChange={(next) => setEntryFilter(next ?? undefined)}
+        >
+          <SelectTrigger
+            size="sm"
+            aria-label="按入口筛选轮次"
+            className="h-6 w-auto max-w-[120px] gap-1 border-border-soft bg-card px-2 text-2xs shadow-none"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align="end" className="min-w-[180px] max-w-[260px]">
+            <SelectItem value={null}>全部入口</SelectItem>
+            {entryList.map((e) => (
+              <SelectItem key={e.entry_id} value={e.entry_id}>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <StatusDot tone={e.paused ? "mute" : "ok"} />
+                  <span className="truncate">{e.name}</span>
+                </span>
+              </SelectItem>
+            ))}
+            {orphanFilter && (
+              <SelectItem value={orphanFilter}>
+                <span className="font-mono">{orphanFilter}</span>
+              </SelectItem>
+            )}
+          </SelectContent>
+        </Select>
+      )}
+      <RefreshButton
+        tip="刷新轮次记录"
+        aria-label="刷新轮次时间轴"
+        refreshing={runs.isRefetching}
+        onRefresh={() => refetchAll(runs)}
+      />
+    </>
+  );
+
+  const runsPanelBody =
+    runs.isPending && !runs.data ? (
+      <div className="space-y-2 p-3">
+        <Skeleton className="h-5 w-16" />
+        <Skeleton className="h-12 w-full rounded-lg" />
+        <Skeleton className="h-12 w-full rounded-lg" />
+        <Skeleton className="h-12 w-full rounded-lg" />
+      </div>
+    ) : (
+      <>
+        {(baseRuns.length > 0 || runsOrder !== "desc") && (
+          <div className="flex flex-none flex-col gap-1.5 border-b border-border-soft bg-inset/35 px-2.5 py-1.5">
+            {baseRuns.length > 0 && (
+              <div className="flex items-center justify-between gap-1.5">
+                <ToggleGroup
+                  value={[runStatusFilter]}
+                  onValueChange={(next) => {
+                    const v = next[0] as "all" | "running" | "attention" | undefined;
+                    if (v) setRunStatusFilter(v);
+                  }}
+                  aria-label="按状态筛选轮次"
+                  className="w-full"
+                >
+                  <ToggleGroupItem value="all" className="h-6 flex-1 px-2 text-[11px]">
+                    <span>全部</span>
+                    <span className="font-mono text-[10px] text-faint tabular-nums">
+                      {entryFilteredRuns.length}
+                    </span>
+                  </ToggleGroupItem>
+                  {(runningRunsCount > 0 || runStatusFilter === "running") && (
+                    <ToggleGroupItem value="running" className="h-6 flex-1 px-2 text-[11px]">
+                      <StatusDot tone="live" pulse={runningRunsCount > 0} />
+                      <span>运行中</span>
+                      <span className="font-mono text-[10px] text-faint tabular-nums">
+                        {runningRunsCount}
+                      </span>
+                    </ToggleGroupItem>
+                  )}
+                  <ToggleGroupItem value="attention" className="h-6 flex-1 px-2 text-[11px]">
+                    <span>异常</span>
+                    <span
+                      className={cn(
+                        "font-mono text-[10px] tabular-nums",
+                        attentionRunsCount > 0 ? "font-semibold text-warn-fg" : "text-faint",
+                      )}
+                    >
+                      {attentionRunsCount}
+                    </span>
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              </div>
+            )}
+            <div className="flex items-center gap-1.5">
+              {entryFilteredRuns.length >= 6 || Boolean(runQuery) ? (
+                <div className="relative min-w-0 flex-1">
+                  <Search
+                    aria-hidden
+                    className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-faint"
+                  />
+                  <Input
+                    aria-label="搜索轮次记录"
+                    placeholder="搜轮次号或入口…"
+                    value={runQuery}
+                    onChange={(e) => setRunQuery(e.target.value)}
+                    className="h-6.5 bg-card pr-6 pl-6.5 text-2xs shadow-none"
+                  />
+                  {runQuery && (
+                    <button
+                      type="button"
+                      aria-label="清空轮次搜索"
+                      onClick={() => setRunQuery("")}
+                      className="absolute top-1/2 right-1.5 grid size-4 -translate-y-1/2 place-items-center rounded text-faint hover:text-foreground"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <span className="flex-1 text-2xs text-faint">排序</span>
+              )}
+              <SortOrderToggle
+                size="xs"
+                className="shrink-0"
+                ascLabel="最早在前"
+                descLabel="最新在前"
+                order={runsOrder}
+                onChange={setRunsOrder}
+              />
+            </div>
+          </div>
+        )}
+        <RunList
+          runs={shownRuns}
+          currentId={activeRun?.run_id}
+          revisionId={wf.revision_id}
+          entryNames={entryNamesById}
+          onSelect={(targetRunId) => {
+            setFollowLatestRun(false);
+            go(id, targetRunId);
+            if (compactRuns) setRunsSheetOpen(false);
+          }}
+        />
+        <PollStatus
+          poll={{ error: runs.error, loading: runs.isPending }}
+          compact
+          empty={hasActiveRunFilters && baseRuns.length ? "无匹配轮次" : "尚无运行轮次"}
+          emptyHint={
+            hasActiveRunFilters && baseRuns.length
+              ? "当前筛选条件下暂无执行记录"
+              : "点击右上角「触发入口」立即运行第一轮"
+          }
+          emptyAction={
+            hasActiveRunFilters && baseRuns.length ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                className="h-6 px-2 text-2xs"
+                onClick={() => {
+                  setEntryFilter(undefined);
+                  setRunStatusFilter("all");
+                  setRunQuery("");
+                }}
+              >
+                重置筛选
+              </Button>
+            ) : undefined
+          }
+          count={shownRuns.length}
+        />
+        {runs.data && (
+          <PaginationBar
+            density="compact"
+            className="flex-none"
+            page={runsPage.page}
+            pageSize={runsPage.pageSize}
+            total={runs.data.total}
+            itemCount={runList.length}
+            pageSizeOptions={[20, 50, 100]}
+            unitLabel="轮"
+            disabled={runs.isPlaceholderData}
+            onPageChange={runsPage.setPage}
+            onPageSizeChange={runsPage.setPageSize}
+          />
+        )}
+      </>
+    );
+
   return (
     <>
       <Studio>
@@ -752,208 +960,64 @@ export function WorkflowStudio({
 
         {banners}
 
-        {/* 常驻双栏回放布局：左侧固定轮次列表，右侧同构 React Flow 画布 + 详情检视 */}
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          <aside
-            aria-label="轮次记录列表"
-            className="flex w-[276px] flex-none flex-col border-r border-border-soft bg-card lg:w-[296px]"
-          >
-            <PanelHeader
-              title="轮次记录"
-              count={runs.data && (runs.data.total > runList.length ? `${runList.length}/${runs.data.total}` : runList.length)}
-              aside={
-                <>
-                  {hasEntryFilter && (
-                    <Select
-                      value={entryFilter ?? null}
-                      items={[
-                        { value: null, label: "全部入口" },
-                        ...entryList.map((e) => ({ value: e.entry_id, label: e.name })),
-                        ...(orphanFilter ? [{ value: orphanFilter, label: orphanFilter }] : []),
-                      ]}
-                      onValueChange={(next) => setEntryFilter(next ?? undefined)}
-                    >
-                      <SelectTrigger
-                        size="sm"
-                        aria-label="按入口筛选轮次"
-                        className="h-6 w-auto max-w-[120px] gap-1 border-border-soft bg-card px-2 text-2xs shadow-none"
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent align="end" className="min-w-[180px] max-w-[260px]">
-                        <SelectItem value={null}>全部入口</SelectItem>
-                        {entryList.map((e) => (
-                          <SelectItem key={e.entry_id} value={e.entry_id}>
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              <StatusDot tone={e.paused ? "mute" : "ok"} />
-                              <span className="truncate">{e.name}</span>
-                            </span>
-                          </SelectItem>
-                        ))}
-                        {orphanFilter && (
-                          <SelectItem value={orphanFilter}>
-                            <span className="font-mono">{orphanFilter}</span>
-                          </SelectItem>
-                        )}
-                      </SelectContent>
-                    </Select>
-                  )}
-                  <RefreshButton
-                    tip="刷新轮次记录"
-                    aria-label="刷新轮次时间轴"
-                    refreshing={runs.isRefetching}
-                    onRefresh={() => refetchAll(runs)}
-                  />
-                </>
-              }
-            />
-            {runs.isPending && !runs.data ? (
-              <div className="space-y-2 p-3">
-                <Skeleton className="h-5 w-16" />
-                <Skeleton className="h-12 w-full rounded-lg" />
-                <Skeleton className="h-12 w-full rounded-lg" />
-                <Skeleton className="h-12 w-full rounded-lg" />
-              </div>
-            ) : (
-              <>
-                {(baseRuns.length > 0 || runsOrder !== "desc") && (
-                  <div className="flex flex-none flex-col gap-1.5 border-b border-border-soft bg-inset/35 px-2.5 py-1.5">
-                    {baseRuns.length > 0 && (
-                      <div className="flex items-center justify-between gap-1.5">
-                        <ToggleGroup
-                          value={[runStatusFilter]}
-                          onValueChange={(next) => {
-                            const v = next[0] as "all" | "running" | "attention" | undefined;
-                            if (v) setRunStatusFilter(v);
-                          }}
-                          aria-label="按状态筛选轮次"
-                          className="w-full"
-                        >
-                          <ToggleGroupItem value="all" className="h-6 flex-1 px-2 text-[11px]">
-                            <span>全部</span>
-                            <span className="font-mono text-[10px] text-faint tabular-nums">
-                              {entryFilteredRuns.length}
-                            </span>
-                          </ToggleGroupItem>
-                          {(runningRunsCount > 0 || runStatusFilter === "running") && (
-                            <ToggleGroupItem value="running" className="h-6 flex-1 px-2 text-[11px]">
-                              <StatusDot tone="live" pulse={runningRunsCount > 0} />
-                              <span>运行中</span>
-                              <span className="font-mono text-[10px] text-faint tabular-nums">
-                                {runningRunsCount}
-                              </span>
-                            </ToggleGroupItem>
-                          )}
-                          <ToggleGroupItem value="attention" className="h-6 flex-1 px-2 text-[11px]">
-                            <span>异常</span>
-                            <span
-                              className={cn(
-                                "font-mono text-[10px] tabular-nums",
-                                attentionRunsCount > 0 ? "font-semibold text-warn-fg" : "text-faint",
-                              )}
-                            >
-                              {attentionRunsCount}
-                            </span>
-                          </ToggleGroupItem>
-                        </ToggleGroup>
-                      </div>
-                    )}
-                    <div className="flex items-center gap-1.5">
-                      {entryFilteredRuns.length >= 6 || Boolean(runQuery) ? (
-                        <div className="relative min-w-0 flex-1">
-                          <Search
-                            aria-hidden
-                            className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-faint"
-                          />
-                          <Input
-                            aria-label="搜索轮次记录"
-                            placeholder="搜轮次号或入口…"
-                            value={runQuery}
-                            onChange={(e) => setRunQuery(e.target.value)}
-                            className="h-6.5 bg-card pr-6 pl-6.5 text-2xs shadow-none"
-                          />
-                          {runQuery && (
-                            <button
-                              type="button"
-                              aria-label="清空轮次搜索"
-                              onClick={() => setRunQuery("")}
-                              className="absolute top-1/2 right-1.5 grid size-4 -translate-y-1/2 place-items-center rounded text-faint hover:text-foreground"
-                            >
-                              <X className="size-3" />
-                            </button>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="flex-1 text-2xs text-faint">排序</span>
-                      )}
-                      <SortOrderToggle
-                        size="xs"
-                        className="shrink-0"
-                        ascLabel="最早在前"
-                        descLabel="最新在前"
-                        order={runsOrder}
-                        onChange={setRunsOrder}
-                      />
-                    </div>
-                  </div>
-                )}
-                <RunList
-                  runs={shownRuns}
-                  currentId={activeRun?.run_id}
-                  revisionId={wf.revision_id}
-                  entryNames={entryNamesById}
-                  onSelect={(targetRunId) => {
-                    setFollowLatestRun(false);
-                    go(id, targetRunId);
-                  }}
-                />
-                <PollStatus
-                  poll={{ error: runs.error, loading: runs.isPending }}
-                  compact
-                  empty={hasActiveRunFilters && baseRuns.length ? "无匹配轮次" : "尚无运行轮次"}
-                  emptyHint={
-                    hasActiveRunFilters && baseRuns.length
-                      ? "当前筛选条件下暂无执行记录"
-                      : "点击右上角「触发入口」立即运行第一轮"
-                  }
-                  emptyAction={
-                    hasActiveRunFilters && baseRuns.length ? (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        className="h-6 px-2 text-2xs"
-                        onClick={() => {
-                          setEntryFilter(undefined);
-                          setRunStatusFilter("all");
-                          setRunQuery("");
-                        }}
-                      >
-                        重置筛选
-                      </Button>
-                    ) : undefined
-                  }
-                  count={shownRuns.length}
-                />
-                {runs.data && (
-                  <PaginationBar
-                    density="compact"
-                    className="flex-none"
-                    page={runsPage.page}
-                    pageSize={runsPage.pageSize}
-                    total={runs.data.total}
-                    itemCount={runList.length}
-                    pageSizeOptions={[20, 50, 100]}
-                    unitLabel="轮"
-                    disabled={runs.isPlaceholderData}
-                    onPageChange={runsPage.setPage}
-                    onPageSizeChange={runsPage.setPageSize}
-                  />
-                )}
-              </>
-            )}
-          </aside>
+          {!compactRuns && (
+            <aside
+              aria-label="轮次记录列表"
+              className="flex w-[276px] flex-none flex-col border-r border-border-soft bg-card lg:w-[296px]"
+            >
+              <PanelHeader title="轮次记录" count={runsCountLabel} aside={runsPanelAside} />
+              {runsPanelBody}
+            </aside>
+          )}
 
           <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {compactRuns && (
+              <div
+                role="region"
+                aria-label="轮次切换栏"
+                className="flex h-9 flex-none items-center justify-between gap-2 border-b border-border-soft bg-inset/50 px-3"
+              >
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  aria-label="轮次记录"
+                  onClick={() => setRunsSheetOpen(true)}
+                  className="h-7 shrink-0 gap-1.5 px-2 text-xs"
+                >
+                  <History aria-hidden className="size-3.5 text-muted-foreground" />
+                  <span>轮次记录</span>
+                  {runsCountLabel !== undefined && <CountBadge value={runsCountLabel} />}
+                </Button>
+                {activeRun ? (
+                  (() => {
+                    const [, runTone] = RUN_STATUS[activeRun.status];
+                    const entryLabel = resolveEntryLabel(entryNamesById, activeRun.entry_id);
+                    return (
+                      <div className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
+                        <StatusDot tone={runTone} pulse={runTone === "live"} className="flex-none" />
+                        <span
+                          className={cn(
+                            "truncate font-medium text-foreground",
+                            !entryLabel.resolved && "font-mono",
+                          )}
+                        >
+                          {entryLabel.label}
+                        </span>
+                        <span className="flex-none font-mono tabular-nums">
+                          {beijingTime(activeRun.started_at)}
+                        </span>
+                        <span className="hidden flex-none font-mono text-faint tabular-nums sm:inline">
+                          {shortId(activeRun.run_id, "#")}
+                        </span>
+                      </div>
+                    );
+                  })()
+                ) : (
+                  <span className="truncate text-2xs text-faint">未选择轮次</span>
+                )}
+              </div>
+            )}
             {activeRun ? (
               <RunHistory
                 key={activeRun.run_id}
@@ -1016,6 +1080,27 @@ export function WorkflowStudio({
           </main>
         </div>
       </Studio>
+      {compactRuns && (
+        <Sheet open={runsSheetOpen} onOpenChange={setRunsSheetOpen} side="left">
+          <SheetContent className="flex w-[min(320px,90vw)] flex-col overflow-hidden p-0">
+            <SheetHeader className="flex-none border-b border-border-soft bg-card px-4 py-3">
+              <div className="flex items-center gap-2 pr-7">
+                <SheetTitle className="text-sm font-semibold">轮次记录</SheetTitle>
+                {runsCountLabel !== undefined && <CountBadge value={runsCountLabel} />}
+              </div>
+              <SheetDescription className="sr-only">
+                按入口、状态筛选或搜索运行轮次并切换回放画布
+              </SheetDescription>
+              <div className="mt-2 flex items-center justify-end gap-1.5">
+                {runsPanelAside}
+              </div>
+            </SheetHeader>
+            <SheetBody className="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
+              {runsPanelBody}
+            </SheetBody>
+          </SheetContent>
+        </Sheet>
+      )}
       {dialogs}
     </>
   );

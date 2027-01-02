@@ -1517,7 +1517,19 @@ describe("GraphEditor 画布回放交互", () => {
     fireEvent.click(screen.getByRole("button", { name: "画布回放" }));
     fireEvent.click(await screen.findByRole("button", { name: "开始回放" }));
 
-    const replayPanel = within(await screen.findByRole("region", { name: "画布回放追溯面板" }));
+    const replayPanelEl = await screen.findByRole("region", { name: "画布回放追溯面板" });
+    expect(replayPanelEl.className).toContain("h-[340px]");
+    expect(replayPanelEl.className).toContain("max-h-[48vh]");
+    expect(replayPanelEl.className).toContain("md:h-[268px]");
+    expect(replayPanelEl.className).toContain("md:max-h-[38vh]");
+    expect(replayPanelEl.className).toContain("xl:h-[296px]");
+    const timelineWrap = within(replayPanelEl)
+      .getByRole("region", { name: "当日触发轮次时间轴" })
+      .parentElement;
+    expect(timelineWrap?.className).toContain("max-h-[124px]");
+    expect(timelineWrap?.className).toContain("overflow-hidden");
+
+    const replayPanel = within(replayPanelEl);
     expect(await replayPanel.findByText("回放成员1")).toBeInTheDocument();
     expect(portMembersSpy).toHaveBeenCalledWith(
       "wf-replay",

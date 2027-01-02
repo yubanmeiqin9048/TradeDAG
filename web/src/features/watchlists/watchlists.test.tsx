@@ -140,6 +140,8 @@ describe("WatchlistsPage", () => {
     renderPage();
 
     expect(await screen.findByText("贵州茅台")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "证券" })).toHaveClass("sticky", "left-0", "z-20", "bg-card");
     expect(screen.getByText(/early_strength: 88.2/)).toBeInTheDocument();
     expect(screen.getByText(/有 1 只成员入池时缺少有效报价/)).toBeInTheDocument();
     expect(screen.getByText("入池时缺少有效最新价")).toBeInTheDocument();
@@ -446,5 +448,41 @@ describe("WatchlistsPage", () => {
     await user.click(within(rankHeader).getByRole("button", { name: "来源 / 名次 / 评分" }));
     expect(rankHeader).toHaveAttribute("aria-sort", "ascending");
     expect(rowNames().map((t) => t.slice(0, 4))).toEqual(["招商银行", "贵州茅台", "平安银行"]);
+  });
+
+  it("renders compact top switcher under 900px without duplicate h1 and switches watchlists via Base UI Select", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "watchlists").mockResolvedValue([WL_DAILY, WL_PERM]);
+    vi.spyOn(api, "watchlist").mockImplementation(async (id) =>
+      id === "wl-daily" ? DAILY_DETAIL : { ...WL_PERM, members: [] },
+    );
+
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes("899px"),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      renderPage();
+
+      expect(await screen.findByText("贵州茅台")).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: /全部股票池/ })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "新建股票池" })).toBeInTheDocument();
+
+      await user.click(screen.getByRole("combobox", { name: "切换股票池" }));
+      await user.click(await screen.findByRole("option", { name: /核心观察池/ }));
+      expect(await screen.findByRole("heading", { name: "核心观察池" })).toBeInTheDocument();
+      expect(screen.getByText("当前无有效成员")).toBeInTheDocument();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
   });
 });

@@ -16,12 +16,14 @@ import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
 import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { RefreshButton } from "@/shared/ui/refresh-button";
+import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/shared/ui/sheet";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { StatusDot } from "@/shared/ui/status-dot";
 import { SortOrderToggle, type SortOrder } from "@/shared/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Tip } from "@/shared/ui/tooltip";
 import { useEnvironmentFilter } from "@/shared/hooks/use-environment-filter";
+import { useMediaQuery } from "@/shared/hooks/use-media-query";
 import { shares, shortId, yuan } from "@/shared/lib/format";
 import { SEND_STATE } from "@/shared/lib/labels";
 import { refetchAll, workbenchQueryOptions } from "@/shared/lib/query";
@@ -53,8 +55,26 @@ export function ExecutionPage() {
   const query = useSearch({ from: "/execution" });
   const { filter = "all", unit_id: scopedUnitId, cycle_id: scopedCycleId } = query;
   const { filter: envFilter, environment, setFilter: setEnvFilter } = useEnvironmentFilter(query.env, "/execution");
+  const compact = useMediaQuery("(max-width: 899px)");
+  const [detailOpen, setDetailOpen] = useState(Boolean(selected));
   const [search, setSearch] = useState("");
   const [order, setOrder] = useState<SortOrder>("asc");
+  const prevCompact = useRef(compact);
+  const prevSelected = useRef(selected);
+
+  useEffect(() => {
+    const enteredCompact = !prevCompact.current && compact;
+    const selectedChanged = prevSelected.current !== selected;
+    prevCompact.current = compact;
+    prevSelected.current = selected;
+    if (!selected) {
+      setDetailOpen(false);
+      return;
+    }
+    if (compact && (selectedChanged || enteredCompact)) {
+      setDetailOpen(true);
+    }
+  }, [compact, selected]);
   const { page, pageSize, offset, setPage, setPageSize } = usePagination({
     initialPageSize: 50,
     resetDeps: [filter, environment, scopedUnitId, scopedCycleId, order],
@@ -140,6 +160,7 @@ export function ExecutionPage() {
 
   const selectOrder = (orderId: string) => {
     void navigate({ to: "/execution/orders/$orderId", params: { orderId }, search: query, replace: true });
+    if (compact) setDetailOpen(true);
   };
 
   const listRef = useRef<HTMLUListElement>(null);
@@ -170,6 +191,54 @@ export function ExecutionPage() {
 
   const initialLoading = orders.isPending && !orders.data;
   const hasScopedQuery = Boolean(scopedUnitId || scopedCycleId);
+
+  const detailContent = current ? (
+    <OrderDetail
+      key={current.order_id}
+      order={current}
+      unitMap={unitMap}
+      offList={offList}
+      onBackToList={() => selectFilter("all")}
+      onChanged={() => void refreshAll()}
+    />
+  ) : selected && detail.isPending ? (
+    <OrderDetailSkeleton />
+  ) : selected && detail.error ? (
+    <Card className="flex flex-1 items-center justify-center">
+      <EmptyState
+        tone="warn"
+        title={`无法读取原单 ${shortId(selected, "O-")}`}
+        description={detail.error.problem.message}
+        action={
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={() => void detail.refetch()}>
+              <RefreshCw />
+              重试读取
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => selectFilter("all")}>
+              浏览全部原单
+            </Button>
+          </div>
+        }
+      />
+    </Card>
+  ) : initialLoading ? (
+    <OrderDetailSkeleton />
+  ) : (
+    <Card className="flex flex-1 items-center justify-center">
+      <EmptyState
+        icon={ClipboardCheck}
+        title="选择一个原单查看执行与核对明细"
+        description="确认交易计划生成原单后，实盘可在此跟踪终端回报、按原身份查询或补录证据；模拟可查看实时撮合依据与余量状态"
+        action={
+          <ButtonLink to="/plans" variant="secondary">
+            查看交易计划
+            <ArrowUpRight className="size-3.5" />
+          </ButtonLink>
+        }
+      />
+    </Card>
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -208,8 +277,20 @@ export function ExecutionPage() {
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:grid lg:grid-cols-[324px_minmax(0,1fr)] lg:overflow-hidden">
-        <section className="flex flex-none flex-col border-b border-border-soft bg-background lg:h-full lg:min-h-0 lg:overflow-hidden lg:border-r lg:border-b-0">
+      <div
+        className={
+          compact
+            ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+            : "grid min-h-0 flex-1 grid-cols-[296px_minmax(0,1fr)] overflow-hidden xl:grid-cols-[324px_minmax(0,1fr)]"
+        }
+      >
+        <section
+          className={
+            compact
+              ? "flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
+              : "flex h-full min-h-0 flex-col overflow-hidden border-r border-border-soft bg-background"
+          }
+        >
           <CardHeader
             title={
               <>
@@ -495,56 +576,24 @@ export function ExecutionPage() {
           />
         </section>
 
-        <div className="flex min-w-0 flex-none flex-col bg-background p-4 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:bg-inset/40 dark:lg:bg-background">
-          {current ? (
-            <OrderDetail
-              key={current.order_id}
-              order={current}
-              unitMap={unitMap}
-              offList={offList}
-              onBackToList={() => selectFilter("all")}
-              onChanged={() => void refreshAll()}
-            />
-          ) : selected && detail.isPending ? (
-            <OrderDetailSkeleton />
-          ) : selected && detail.error ? (
-            <Card className="flex flex-1 items-center justify-center">
-              <EmptyState
-                tone="warn"
-                title={`无法读取原单 ${shortId(selected, "O-")}`}
-                description={detail.error.problem.message}
-                action={
-                  <div className="flex items-center gap-2">
-                    <Button size="sm" variant="secondary" onClick={() => void detail.refetch()}>
-                      <RefreshCw />
-                      重试读取
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => selectFilter("all")}>
-                      浏览全部原单
-                    </Button>
-                  </div>
-                }
-              />
-            </Card>
-          ) : initialLoading ? (
-            <OrderDetailSkeleton />
-          ) : (
-            <Card className="flex flex-1 items-center justify-center">
-              <EmptyState
-                icon={ClipboardCheck}
-                title="选择一个原单查看执行与核对明细"
-                description="确认交易计划生成原单后，实盘可在此跟踪终端回报、按原身份查询或补录证据；模拟可查看实时撮合依据与余量状态"
-                action={
-                  <ButtonLink to="/plans" variant="secondary">
-                    查看交易计划
-                    <ArrowUpRight className="size-3.5" />
-                  </ButtonLink>
-                }
-              />
-            </Card>
-          )}
-        </div>
+        {!compact && (
+          <div className="flex h-full min-h-0 min-w-0 flex-col overflow-y-auto bg-inset/40 p-4 dark:bg-background">
+            {detailContent}
+          </div>
+        )}
       </div>
+
+      {compact && (
+        <Sheet open={detailOpen && Boolean(current || selected)} onOpenChange={setDetailOpen}>
+          <SheetContent className="w-[min(720px,94vw)] bg-background p-0">
+            <SheetHeader className="bg-card px-4 py-3">
+              <SheetTitle>原单执行与核对</SheetTitle>
+              <SheetDescription className="sr-only">查看原单执行进度、成交记录与券商证据</SheetDescription>
+            </SheetHeader>
+            <SheetBody className="p-4">{detailContent}</SheetBody>
+          </SheetContent>
+        </Sheet>
+      )}
     </div>
   );
 }

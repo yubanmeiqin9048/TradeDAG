@@ -15,12 +15,14 @@ import { Banner, ErrorBanner } from "@/shared/ui/banner";
 import { Button } from "@/shared/ui/button";
 import { Card, CardHeader } from "@/shared/ui/card";
 import { Checkbox } from "@/shared/ui/checkbox";
+import { CountBadge } from "@/shared/ui/count-badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/shared/ui/dialog";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { PaginationBar, paginateItems, usePagination } from "@/shared/ui/pagination";
 import { RefreshButton } from "@/shared/ui/refresh-button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Skeleton } from "@/shared/ui/skeleton";
 import {
   DataTable,
@@ -36,6 +38,7 @@ import {
 import { toast } from "@/shared/ui/toast";
 import { SecurityLabel } from "@/shared/components/security-label";
 import { useAction } from "@/shared/hooks/use-command";
+import { useMediaQuery } from "@/shared/hooks/use-media-query";
 import { compareDecimal } from "@/shared/lib/decimal";
 import { beijingDateTime, formatPrice } from "@/shared/lib/format";
 import { marketForCode } from "@/features/workflow-editor/lib/graph";
@@ -82,6 +85,7 @@ function parseSecurityTokens(raw: string): { securities: { market: "SH" | "SZ"; 
 }
 
 export function WatchlistsPage() {
+  const compact = useMediaQuery("(max-width: 899px)");
   const list = useQuery(watchlistsQueryOptions());
   const strategies = useQuery(strategiesQueryOptions());
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -266,282 +270,349 @@ export function WatchlistsPage() {
   const pagedMembers = paginateItems(sortedMembers, membersPaging.page, membersPaging.pageSize);
   const missingQuoteCount = active?.members.filter((m) => m.entry_price == null).length ?? 0;
 
-  return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-4 p-3 sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold text-foreground">股票池</h1>
-          <p className="text-xs text-muted-foreground">
-            跨工作流与跨轮次共享的具名名单，自动冻结入池价、行情时点、来源、名次、评分及命名快照字段
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <RefreshButton
-            onRefresh={() => refetchAll(list, selectedId ? detail : undefined)}
-            refreshing={list.isRefetching || detail.isRefetching}
-          />
-          <Button size="sm" onClick={() => setCreateOpen(true)}>
-            <Plus className="size-3.5" />
-            新建股票池
-          </Button>
-        </div>
-      </div>
+  const watchlistSelectItems = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const w of items) {
+      map[w.watchlist_id] = `${w.name}（${w.member_count} 只）`;
+    }
+    return map;
+  }, [items]);
 
-      {list.error && <ErrorBanner error={list.error} />}
-      {deleteAct.error && <ErrorBanner error={deleteAct.error} />}
+  const detailPane = (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-inset/40 p-3 sm:p-4 dark:bg-background">
+      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {!active ? (
+          <div className="grid min-h-0 flex-1 place-items-center p-6">
+            <EmptyState
+              tone="mute"
+              title={selectedId ? "正在读取股票池…" : items.length === 0 ? "尚无股票池" : "选择一个股票池"}
+              description={
+                items.length === 0
+                  ? "新建长期有效或当日有效股票池，即可手工维护并供多个工作流读写"
+                  : "查看当前有效成员的冻结入池快照，或手工添加、移除成员"
+              }
+            />
+          </div>
+        ) : (
+          <>
+            <CardHeader
+              title={active.name}
+              hint={
+                active.lifetime === "trading_day"
+                  ? `当日有效（北京时间 ${active.trading_date ?? "当日"}）· ${active.member_count} 只有效成员`
+                  : `长期有效 · ${active.member_count} 只有效成员`
+              }
+              aside={
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => openAddDialog(active)}
+                  >
+                    <Plus className="size-3.5" />
+                    添加成员
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setRenameTarget(active);
+                      setRenameText(active.name);
+                      renameAct.reset();
+                    }}
+                  >
+                    <Pencil className="size-3.5" />
+                    重命名
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => setDeleteTarget(active)}>
+                    <Trash2 className="size-3.5" />
+                    删除
+                  </Button>
+                </div>
+              }
+            />
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
-        <Card className="h-fit">
-          <CardHeader title="全部股票池" hint={`共 ${items.length} 个`} />
-          <div className="divide-y divide-border-soft">
-            {!list.data && list.isPending ? (
-              <div className="space-y-2 p-3">
-                <Skeleton className="h-10 w-full" />
-                <Skeleton className="h-10 w-full" />
+            {missingQuoteCount > 0 && (
+              <div className="flex-none border-b border-border-soft px-4 py-2.5">
+                <Banner tone="warn" variant="inline">
+                  <span>
+                    <strong className="font-medium">有 {missingQuoteCount} 只成员入池时缺少有效报价：</strong>
+                    缺报价股票仍保留在池中，其入池价格标为不可计算；下游可使用 COALESCE 或显式缺失回退处理
+                  </span>
+                </Banner>
               </div>
-            ) : items.length === 0 ? (
-              <div className="p-4">
+            )}
+
+            {active.members.length === 0 ? (
+              <div className="grid min-h-0 flex-1 place-items-center p-6">
                 <EmptyState
                   tone="mute"
-                  title="尚无股票池"
-                  description="新建长期有效或当日有效股票池，即可手工维护并供多个工作流读写"
+                  title="当前无有效成员"
+                  description="可通过右上角「添加成员」手工加入股票，或在工作流中使用「写入股票池」节点自动维护"
                 />
               </div>
             ) : (
-              items.map((w) => {
-                const isSelected = w.watchlist_id === selectedId;
-                return (
-                  <button
-                    key={w.watchlist_id}
-                    type="button"
-                    onClick={() => setSelectedId(w.watchlist_id)}
-                    className={cn(
-                      "flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-inset",
-                      isSelected && "bg-inset",
-                    )}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <Bookmark className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span className="truncate text-sm font-medium text-foreground">{w.name}</span>
-                      </div>
-                      <div className="mt-0.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
-                        <Badge tone={w.lifetime === "trading_day" ? "warn" : "mute"}>
-                          {WATCHLIST_LIFETIME_LABEL[w.lifetime]}
-                        </Badge>
-                        {w.trading_date && <span className="font-mono">{w.trading_date}</span>}
-                      </div>
-                    </div>
-                    <Badge tone="mute" className="shrink-0 font-mono">
-                      {w.member_count} 只
-                    </Badge>
-                  </button>
-                );
-              })
+              <>
+                <DataTable containerClassName="min-h-0 flex-1 overflow-auto">
+                  <DataTableHeader className="z-20">
+                    <tr>
+                      <SortableHead
+                        active={memberSort.sort === "security"}
+                        order={memberSort.order}
+                        onSort={() => setMemberSort((prev) => nextSortState(prev, "security", "asc"))}
+                        className="sticky left-0 z-20 bg-card px-3 shadow-[inset_0_-1px_0_var(--border-soft)] first:pl-4 last:pr-4"
+                      >
+                        证券
+                      </SortableHead>
+                      <SortableHead
+                        active={memberSort.sort === "entered_at"}
+                        order={memberSort.order}
+                        onSort={() => setMemberSort((prev) => nextSortState(prev, "entered_at", "desc"))}
+                        className="px-3 first:pl-4 last:pr-4"
+                      >
+                        入池时间
+                      </SortableHead>
+                      <SortableHead
+                        active={memberSort.sort === "entry_price"}
+                        order={memberSort.order}
+                        onSort={() => setMemberSort((prev) => nextSortState(prev, "entry_price", "desc"))}
+                        className="px-3 first:pl-4 last:pr-4"
+                      >
+                        入池价格 / 行情时点
+                      </SortableHead>
+                      <SortableHead
+                        active={memberSort.sort === "rank"}
+                        order={memberSort.order}
+                        onSort={() => setMemberSort((prev) => nextSortState(prev, "rank", "asc"))}
+                        className="px-3 first:pl-4 last:pr-4"
+                      >
+                        来源 / 名次 / 评分
+                      </SortableHead>
+                      <DataTableHead className="px-3 first:pl-4 last:pr-4">
+                        命名快照字段
+                      </DataTableHead>
+                      <DataTableHead numeric className="px-3 first:pl-4 last:pr-4">
+                        操作
+                      </DataTableHead>
+                    </tr>
+                  </DataTableHeader>
+                  <DataTableBody>
+                    {pagedMembers.map((m) => (
+                      <DataTableRow key={`${m.security.market}.${m.security.code}`}>
+                        <td className="sticky left-0 z-10 bg-card px-3 py-2 whitespace-nowrap first:pl-4">
+                          <SecurityLabel security={m.security} />
+                        </td>
+                        <td className="px-3 py-2 font-mono text-2xs whitespace-nowrap text-muted-foreground">
+                          {beijingDateTime(m.entered_at)}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          {m.entry_price != null ? (
+                            <div className="flex flex-col">
+                              <span className="font-mono font-medium text-foreground">
+                                {formatPrice(m.entry_price, m.security)}
+                              </span>
+                              {m.entry_quote_at && (
+                                <span className="font-mono text-2xs text-muted-foreground">
+                                  {beijingDateTime(m.entry_quote_at)}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1 text-warn-fg">
+                              <AlertTriangle className="size-3.5 shrink-0" />
+                              <span>{m.entry_price_problem?.message ?? "入池缺少有效报价（不可计算）"}</span>
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-2xs text-muted-foreground">
+                          <div className="flex flex-wrap items-center gap-1">
+                            {m.source_ids.length > 0 && (
+                              <Badge tone="mute">
+                                {m.source_ids
+                                  .map((id) => (strategies.data ? formatSourceIdLabel(id, strategies.data) : id))
+                                  .join("、")}
+                              </Badge>
+                            )}
+                            {m.entry_rank != null && <Badge tone="mute">名次 #{m.entry_rank}</Badge>}
+                            {m.entry_score != null && (
+                              <Badge tone="mute" className="font-mono">
+                                评分 {m.entry_score}
+                              </Badge>
+                            )}
+                            {!m.source_ids.length && m.entry_rank == null && m.entry_score == null && "手工添加"}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-2xs">
+                          {m.snapshot_fields.length > 0 ? (
+                            <div className="flex flex-wrap gap-1">
+                              {m.snapshot_fields.map((sf) => (
+                                <Badge key={sf.name} tone={sf.problem ? "warn" : "mute"} className="font-mono">
+                                  {sf.name}: {sf.value != null ? sf.value : (sf.problem?.message ?? "不可计算")}
+                                </Badge>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-faint">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-right whitespace-nowrap last:pr-4">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`移除 ${m.security.code}`}
+                            onClick={() => void handleRemoveMember(m)}
+                            disabled={removeMembersAct.pending}
+                          >
+                            <Trash2 className="size-3.5" />
+                            移除
+                          </Button>
+                        </td>
+                      </DataTableRow>
+                    ))}
+                  </DataTableBody>
+                </DataTable>
+                <PaginationBar
+                  className="flex-none"
+                  page={membersPaging.page}
+                  pageSize={membersPaging.pageSize}
+                  total={active.members.length}
+                  itemCount={pagedMembers.length}
+                  onPageChange={membersPaging.setPage}
+                  onPageSizeChange={membersPaging.setPageSize}
+                  pageSizeOptions={[20, 50, 100]}
+                />
+              </>
             )}
-          </div>
-        </Card>
+          </>
+        )}
+      </Card>
+    </div>
+  );
 
-        <Card className="min-w-0 overflow-hidden">
-          {!active ? (
-            <div className="p-8">
-              <EmptyState
-                tone="mute"
-                title={selectedId ? "正在读取股票池…" : "选择一个股票池"}
-                description="查看当前有效成员的冻结入池快照，或手工添加、移除成员"
-              />
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
+      {(list.error || deleteAct.error) && (
+        <div className="flex-none space-y-2 border-b border-border-soft px-4 py-2.5">
+          {list.error && <ErrorBanner error={list.error} />}
+          {deleteAct.error && <ErrorBanner error={deleteAct.error} />}
+        </div>
+      )}
+
+      {compact ? (
+        <>
+          <div className="flex flex-none items-center gap-2 border-b border-border-soft bg-background px-3 py-2">
+            <div className="min-w-0 flex-1">
+              <Select
+                items={watchlistSelectItems}
+                value={selectedId ?? ""}
+                disabled={items.length === 0}
+                onValueChange={(next) => {
+                  if (next) setSelectedId(next);
+                }}
+              >
+                <SelectTrigger size="sm" aria-label="切换股票池">
+                  <SelectValue placeholder={items.length === 0 ? "尚无股票池" : "选择股票池"} />
+                </SelectTrigger>
+                <SelectContent>
+                  {items.map((w) => (
+                    <SelectItem key={w.watchlist_id} value={w.watchlist_id}>
+                      {w.name}（{w.member_count} 只）
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
-          ) : (
-            <>
-              <CardHeader
-                title={active.name}
-                hint={
-                  active.lifetime === "trading_day"
-                    ? `当日有效（北京时间 ${active.trading_date ?? "当日"}）· ${active.member_count} 只有效成员`
-                    : `长期有效 · ${active.member_count} 只有效成员`
-                }
-                aside={
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => openAddDialog(active)}
-                    >
-                      <Plus className="size-3.5" />
-                      添加成员
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => {
-                        setRenameTarget(active);
-                        setRenameText(active.name);
-                        renameAct.reset();
-                      }}
-                    >
-                      <Pencil className="size-3.5" />
-                      重命名
-                    </Button>
-                    <Button size="sm" variant="secondary" onClick={() => setDeleteTarget(active)}>
-                      <Trash2 className="size-3.5" />
-                      删除
-                    </Button>
-                  </div>
-                }
-              />
-
-              <div className="space-y-3 p-4">
-                {missingQuoteCount > 0 && (
-                  <Banner tone="warn" variant="inline">
-                    <span>
-                      <strong className="font-medium">有 {missingQuoteCount} 只成员入池时缺少有效报价：</strong>
-                      缺报价股票仍保留在池中，其入池价格标为不可计算；下游可使用 COALESCE 或显式缺失回退处理
-                    </span>
-                  </Banner>
-                )}
-
-                {active.members.length === 0 ? (
-                  <EmptyState
-                    tone="mute"
-                    title="当前无有效成员"
-                    description="可通过右上角「添加成员」手工加入股票，或在工作流中使用「写入股票池」节点自动维护"
+            <RefreshButton
+              tip="刷新股票池"
+              aria-label="刷新股票池"
+              onRefresh={() => refetchAll(list, selectedId ? detail : undefined)}
+              refreshing={list.isRefetching || detail.isRefetching}
+            />
+            <Button size="sm" variant="secondary" onClick={() => setCreateOpen(true)}>
+              <Plus className="size-3.5" />
+              新建股票池
+            </Button>
+          </div>
+          {detailPane}
+        </>
+      ) : (
+        <div className="grid min-h-0 flex-1 grid-cols-[268px_minmax(0,1fr)] overflow-hidden xl:grid-cols-[296px_minmax(0,1fr)]">
+          <section className="flex h-full min-h-0 flex-col overflow-hidden border-r border-border-soft bg-background">
+            <CardHeader
+              title={
+                <>
+                  全部股票池
+                  <CountBadge value={items.length} />
+                </>
+              }
+              aside={
+                <div className="flex items-center gap-1.5">
+                  <RefreshButton
+                    tip="刷新股票池"
+                    aria-label="刷新股票池"
+                    onRefresh={() => refetchAll(list, selectedId ? detail : undefined)}
+                    refreshing={list.isRefetching || detail.isRefetching}
                   />
-                ) : (
-                  <div className="overflow-hidden rounded-lg border border-border-soft">
-                    <DataTable>
-                      <DataTableHeader sticky={false} className="bg-inset/60">
-                        <tr>
-                          <SortableHead
-                              active={memberSort.sort === "security"}
-                              order={memberSort.order}
-                              onSort={() => setMemberSort((prev) => nextSortState(prev, "security", "asc"))}
-                              className="px-3 first:pl-3 last:pr-3"
-                            >
-                              证券
-                            </SortableHead>
-                            <SortableHead
-                              active={memberSort.sort === "entered_at"}
-                              order={memberSort.order}
-                              onSort={() => setMemberSort((prev) => nextSortState(prev, "entered_at", "desc"))}
-                              className="px-3 first:pl-3 last:pr-3"
-                            >
-                              入池时间
-                            </SortableHead>
-                            <SortableHead
-                              active={memberSort.sort === "entry_price"}
-                              order={memberSort.order}
-                              onSort={() => setMemberSort((prev) => nextSortState(prev, "entry_price", "desc"))}
-                              className="px-3 first:pl-3 last:pr-3"
-                            >
-                              入池价格 / 行情时点
-                            </SortableHead>
-                            <SortableHead
-                              active={memberSort.sort === "rank"}
-                              order={memberSort.order}
-                              onSort={() => setMemberSort((prev) => nextSortState(prev, "rank", "asc"))}
-                              className="px-3 first:pl-3 last:pr-3"
-                            >
-                              来源 / 名次 / 评分
-                            </SortableHead>
-                            <DataTableHead className="px-3 first:pl-3 last:pr-3">
-                              命名快照字段
-                            </DataTableHead>
-                            <DataTableHead numeric className="px-3 first:pl-3 last:pr-3">
-                              操作
-                            </DataTableHead>
-                          </tr>
-                        </DataTableHeader>
-                        <DataTableBody>
-                          {pagedMembers.map((m) => (
-                          <DataTableRow key={`${m.security.market}.${m.security.code}`}>
-                            <td className="px-3 py-2">
-                              <SecurityLabel security={m.security} />
-                            </td>
-                            <td className="px-3 py-2 font-mono text-2xs text-muted-foreground">
-                              {beijingDateTime(m.entered_at)}
-                            </td>
-                            <td className="px-3 py-2">
-                              {m.entry_price != null ? (
-                                <div className="flex flex-col">
-                                  <span className="font-mono font-medium text-foreground">
-                                    {formatPrice(m.entry_price, m.security)}
-                                  </span>
-                                  {m.entry_quote_at && (
-                                    <span className="font-mono text-2xs text-muted-foreground">
-                                      {beijingDateTime(m.entry_quote_at)}
-                                    </span>
-                                  )}
-                                </div>
-                              ) : (
-                                <div className="flex items-center gap-1 text-warn-fg">
-                                  <AlertTriangle className="size-3.5 shrink-0" />
-                                  <span>{m.entry_price_problem?.message ?? "入池缺少有效报价（不可计算）"}</span>
-                                </div>
-                              )}
-                            </td>
-                            <td className="px-3 py-2 text-2xs text-muted-foreground">
-                              <div className="flex flex-wrap items-center gap-1">
-                                {m.source_ids.length > 0 && (
-                                  <Badge tone="mute">
-                                    {m.source_ids
-                                      .map((id) => (strategies.data ? formatSourceIdLabel(id, strategies.data) : id))
-                                      .join("、")}
-                                  </Badge>
-                                )}
-                                {m.entry_rank != null && <Badge tone="mute">名次 #{m.entry_rank}</Badge>}
-                                {m.entry_score != null && (
-                                  <Badge tone="mute" className="font-mono">
-                                    评分 {m.entry_score}
-                                  </Badge>
-                                )}
-                                {!m.source_ids.length && m.entry_rank == null && m.entry_score == null && "手工添加"}
-                              </div>
-                            </td>
-                            <td className="px-3 py-2 text-2xs">
-                              {m.snapshot_fields.length > 0 ? (
-                                <div className="flex flex-wrap gap-1">
-                                  {m.snapshot_fields.map((sf) => (
-                                    <Badge key={sf.name} tone={sf.problem ? "warn" : "mute"} className="font-mono">
-                                      {sf.name}: {sf.value != null ? sf.value : (sf.problem?.message ?? "不可计算")}
-                                    </Badge>
-                                  ))}
-                                </div>
-                              ) : (
-                                <span className="text-faint">—</span>
-                              )}
-                            </td>
-                            <td className="px-3 py-2 text-right">
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                aria-label={`移除 ${m.security.code}`}
-                                onClick={() => void handleRemoveMember(m)}
-                                disabled={removeMembersAct.pending}
-                              >
-                                <Trash2 className="size-3.5" />
-                                移除
-                              </Button>
-                            </td>
-                          </DataTableRow>
-                          ))}
-                        </DataTableBody>
-                      </DataTable>
-                    <PaginationBar
-                      page={membersPaging.page}
-                      pageSize={membersPaging.pageSize}
-                      total={active.members.length}
-                      itemCount={pagedMembers.length}
-                      onPageChange={membersPaging.setPage}
-                      onPageSizeChange={membersPaging.setPageSize}
-                      pageSizeOptions={[20, 50, 100]}
-                    />
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-        </Card>
-      </div>
+                  <Button size="sm" variant="secondary" onClick={() => setCreateOpen(true)}>
+                    <Plus className="size-3.5" />
+                    新建股票池
+                  </Button>
+                </div>
+              }
+            />
+            <div className="min-h-0 flex-1 divide-y divide-border-soft overflow-y-auto">
+              {!list.data && list.isPending ? (
+                <div className="space-y-2 p-3">
+                  <Skeleton className="h-10 w-full" />
+                  <Skeleton className="h-10 w-full" />
+                </div>
+              ) : items.length === 0 ? (
+                <div className="p-4">
+                  <EmptyState
+                    compact
+                    tone="mute"
+                    title="尚无股票池"
+                    description="新建长期有效或当日有效股票池，即可手工维护并供多个工作流读写"
+                  />
+                </div>
+              ) : (
+                items.map((w) => {
+                  const isSelected = w.watchlist_id === selectedId;
+                  return (
+                    <button
+                      key={w.watchlist_id}
+                      type="button"
+                      aria-current={isSelected || undefined}
+                      onClick={() => setSelectedId(w.watchlist_id)}
+                      className={cn(
+                        "flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-overlay/[.025]",
+                        isSelected && "bg-muted/85",
+                      )}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <Bookmark className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="truncate text-xs font-medium text-foreground">{w.name}</span>
+                        </div>
+                        <div className="mt-1 flex items-center gap-1.5 text-2xs text-muted-foreground">
+                          <Badge tone={w.lifetime === "trading_day" ? "warn" : "mute"}>
+                            {WATCHLIST_LIFETIME_LABEL[w.lifetime]}
+                          </Badge>
+                          {w.trading_date && <span className="font-mono">{w.trading_date}</span>}
+                        </div>
+                      </div>
+                      <Badge tone="mute" className="shrink-0 font-mono">
+                        {w.member_count} 只
+                      </Badge>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </section>
+          {detailPane}
+        </div>
+      )}
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent>

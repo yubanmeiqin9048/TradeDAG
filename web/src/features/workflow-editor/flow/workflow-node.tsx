@@ -65,8 +65,8 @@ function PortQuickAddButton({
           visible
             ? "opacity-100"
             : hoverScope === "port"
-              ? "pointer-events-none opacity-0 group-hover/port:pointer-events-auto group-hover/port:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
-              : "pointer-events-none opacity-0 group-hover/node:pointer-events-auto group-hover/node:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100",
+              ? "pointer-events-none opacity-0 group-hover/port:pointer-events-auto group-hover/port:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
+              : "pointer-events-none opacity-0 group-hover/node:pointer-events-auto group-hover/node:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
         )}
       >
         <Plus className="size-3" />
@@ -320,7 +320,7 @@ export const WorkflowNode = memo(function WorkflowNode({
                     e.stopPropagation();
                     onRunToNode(n.node_id);
                   }}
-                  className="nodrag nopan pointer-events-none absolute top-1/2 -left-7 z-10 grid size-6 -translate-y-1/2 place-items-center rounded-md border border-border-soft bg-card/95 text-muted-foreground opacity-0 shadow-control transition-all hover:border-info/40 hover:bg-accent hover:text-info-fg group-hover/node:pointer-events-auto group-hover/node:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+                  className="nodrag nopan pointer-events-none absolute top-1/2 -left-7 z-10 grid size-6 -translate-y-1/2 place-items-center rounded-md border border-border-soft bg-card/95 text-muted-foreground opacity-0 shadow-control transition-all hover:border-info/40 hover:bg-accent hover:text-info-fg group-hover/node:pointer-events-auto group-hover/node:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
                 >
                   <Play className="size-3" />
                 </button>
@@ -380,7 +380,7 @@ export const WorkflowNode = memo(function WorkflowNode({
                   e.stopPropagation();
                   onRunToNode(n.node_id);
                 }}
-                className="nodrag nopan pointer-events-none absolute top-1/2 right-2 z-10 grid size-6 -translate-y-1/2 place-items-center rounded-md border border-border-soft bg-card/95 text-muted-foreground opacity-0 shadow-control transition-all hover:border-info/40 hover:bg-accent hover:text-info-fg group-hover/node:pointer-events-auto group-hover/node:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+                className="nodrag nopan pointer-events-none absolute top-1/2 right-2 z-10 grid size-6 -translate-y-1/2 place-items-center rounded-md border border-border-soft bg-card/95 text-muted-foreground opacity-0 shadow-control transition-all hover:border-info/40 hover:bg-accent hover:text-info-fg group-hover/node:pointer-events-auto group-hover/node:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
               >
                 <Play className="size-3" />
               </button>

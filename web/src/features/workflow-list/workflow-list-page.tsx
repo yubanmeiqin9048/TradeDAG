@@ -575,7 +575,7 @@ export function WorkflowListPage({
             <DataTable>
               <DataTableHeader sticky={false}>
                 <DataTableRow interactive={false} className="bg-inset/60">
-                  <DataTableHead className="w-[24%] pl-4">工作流</DataTableHead>
+                  <DataTableHead className="sticky left-0 z-20 w-[24%] bg-inset pl-4">工作流</DataTableHead>
                   <DataTableHead className="w-[40%]">触发入口与调度</DataTableHead>
                   <DataTableHead className="w-[24%]">提交许可（实盘 / 模拟）</DataTableHead>
                   <DataTableHead className="w-[12%] pr-4 text-right">操作</DataTableHead>
@@ -614,7 +614,7 @@ export function WorkflowListPage({
                         )}
                         onClick={() => openStudio(w.workflow_id, "edit")}
                       >
-                        <DataTableCell className="py-3 pl-4">
+                        <DataTableCell className="sticky left-0 z-10 bg-card py-3 pl-4 transition-colors group-hover/row:bg-inset">
                           <div className="flex items-center gap-2">
                             <Tip content={pinned ? "取消置顶" : "置顶工作流"}>
                               <button
@@ -629,7 +629,7 @@ export function WorkflowListPage({
                                   "grid size-6 flex-none place-items-center rounded-md transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
                                   pinned
                                     ? "text-primary opacity-100"
-                                    : "text-faint opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100",
+                                    : "text-faint opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100",
                                 )}
                               >
                                 <Pin className={cn("size-3.5", pinned && "fill-current")} />

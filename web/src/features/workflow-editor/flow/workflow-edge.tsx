@@ -145,7 +145,7 @@ export const WorkflowEdge = memo(function WorkflowEdge({
                         type="button"
                         data-edge-insert={edge.edge_id}
                         aria-label="在此连线插入节点"
-                        className="grid size-[18px] place-items-center rounded-full text-muted-foreground transition-colors hover:bg-primary hover:text-primary-foreground"
+                        className="grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-primary hover:text-primary-foreground"
                         onClick={(ev) => {
                           ev.stopPropagation();
                           const rect = ev.currentTarget.getBoundingClientRect();
@@ -155,7 +155,7 @@ export const WorkflowEdge = memo(function WorkflowEdge({
                           });
                         }}
                       >
-                        <Plus className="size-2.5" />
+                        <Plus className="size-3" />
                       </button>
                     </Tip>
                   )}
@@ -165,13 +165,13 @@ export const WorkflowEdge = memo(function WorkflowEdge({
                         type="button"
                         data-edge-delete={edge.edge_id}
                         aria-label="删除连线"
-                        className="grid size-[18px] place-items-center rounded-full text-muted-foreground transition-colors hover:bg-destructive hover:text-destructive-foreground"
+                        className="grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-destructive hover:text-destructive-foreground"
                         onClick={(ev) => {
                           ev.stopPropagation();
                           data.onDeleteEdge?.(edge.edge_id);
                         }}
                       >
-                        <Trash2 className="size-2.5" />
+                        <Trash2 className="size-3" />
                       </button>
                     </Tip>
                   )}

@@ -311,7 +311,10 @@ export function ReplayControl({
         />
       </Tip>
 
-      <PopoverContent align="end" className="flex max-h-[min(82dvh,680px)] w-[420px] flex-col overflow-hidden p-0">
+      <PopoverContent
+        align="end"
+        className="flex max-h-[min(680px,var(--available-height))] w-[min(420px,calc(100vw-1rem))] flex-col overflow-hidden p-0"
+      >
         <div className="flex flex-none items-center justify-between gap-2 border-b border-border-soft bg-inset/50 px-3.5 py-2.5">
           <div className="flex items-center gap-1.5">
             <i aria-hidden className="size-2 flex-none rounded-full border-[1.75px] border-sim" />

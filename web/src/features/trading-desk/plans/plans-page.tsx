@@ -98,7 +98,7 @@ export function PlansPage() {
   const filter: PlanFilter = query.filter ?? "active";
   const planId = useMatch({ from: "/plans/$planId", shouldThrow: false })?.params.planId;
   const { filter: envFilter, environment, setFilter: setEnvFilter } = useEnvironmentFilter(query.env, "/plans");
-  const compact = useMediaQuery("(max-width: 1024px)");
+  const compact = useMediaQuery("(max-width: 1023px)");
   const overview = useQuery({
     ...workbenchQueryOptions({
       queryKey: queryKeys.pending.overview(environment),
@@ -115,6 +115,22 @@ export function PlansPage() {
     : undefined;
   const [compactOpen, setCompactOpen] = useState(Boolean(planId));
   const [search, setSearch] = useState("");
+  const prevCompact = useRef(compact);
+  const prevPlanId = useRef(planId);
+
+  useEffect(() => {
+    const enteredCompact = !prevCompact.current && compact;
+    const planIdChanged = prevPlanId.current !== planId;
+    prevCompact.current = compact;
+    prevPlanId.current = planId;
+    if (!planId) {
+      setCompactOpen(false);
+      return;
+    }
+    if (compact && (planIdChanged || enteredCompact)) {
+      setCompactOpen(true);
+    }
+  }, [compact, planId]);
 
   useEffect(() => {
     if (!planId) setSnapshot(undefined);
@@ -498,9 +514,9 @@ export function PlansPage() {
                 <col className="w-[84px] @[880px]:w-[132px]" />
                 <col className={filter === "invalid" ? "w-[76px]" : "w-[112px]"} />
               </colgroup>
-              <thead className="sticky top-0 z-10 bg-inset/95 backdrop-blur-[2px]">
+              <thead className="sticky top-0 z-20 bg-inset/95 backdrop-blur-[2px]">
                 <tr className="text-left text-2xs text-faint [&>th]:h-8 [&>th]:border-b [&>th]:border-border-soft [&>th]:px-2 [&>th]:font-medium [&>th:first-child]:pl-4 [&>th:last-child]:pr-4">
-                  <th>计划号</th>
+                  <th className="sticky left-0 z-20 bg-inset">计划号</th>
                   <th>状态</th>
                   <th>交易单元</th>
                   <th>标的与委托内容</th>
@@ -691,10 +707,15 @@ function PlanRow({
       className={cn(
         "cursor-pointer outline-none transition-colors hover:bg-overlay/[.025] has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset [&>td]:h-14 [&>td]:border-b [&>td]:border-border-soft [&>td]:px-2 [&>td]:py-1 [&>td:first-child]:pl-4 [&>td:last-child]:pr-4",
         urgent && !selected && "[&>td]:bg-inset",
-        selected && "[&>td]:bg-muted/80",
+        selected && "[&>td]:bg-muted",
       )}
     >
-      <td>
+      <td
+        className={cn(
+          "sticky left-0 z-10",
+          selected ? "bg-muted" : urgent ? "bg-inset" : "bg-card",
+        )}
+      >
         <Tip content={`完整计划编号：${item.id}`}>
           <button
             type="button"

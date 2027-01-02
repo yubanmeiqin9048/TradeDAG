@@ -147,7 +147,7 @@ export function EditorToolbar({
     <header
       className={cn(
         "flex min-h-[48px] flex-none flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border bg-card px-3 py-1.5 sm:px-4",
-        studioNav && "lg:h-12 lg:flex-nowrap lg:justify-between lg:gap-x-2 lg:py-0",
+        studioNav && "xl:h-12 xl:flex-nowrap xl:justify-between xl:gap-x-2 xl:py-0",
       )}
     >
       {studioNav?.left ? (
@@ -217,13 +217,13 @@ export function EditorToolbar({
       )}
 
       {studioNav?.center && (
-        <div className="mx-auto flex shrink-0 items-center lg:mx-1">{studioNav.center}</div>
+        <div className="mx-auto flex shrink-0 items-center xl:mx-1">{studioNav.center}</div>
       )}
 
       <div
         className={cn(
-          "flex shrink-0 flex-wrap items-center gap-1 2xl:gap-1.5",
-          studioNav && "lg:flex-nowrap",
+          "flex min-w-0 max-w-full flex-wrap items-center gap-1 2xl:gap-1.5",
+          studioNav && "xl:flex-nowrap",
           !studioNav?.center && "ml-auto",
         )}
       >
@@ -305,7 +305,7 @@ export function EditorToolbar({
             <PopoverTrigger className="inline-flex cursor-pointer rounded-md focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none">
               <Badge tone="warn">{warnings.length} 项警告</Badge>
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-[340px] p-0">
+            <PopoverContent align="end" className="w-[min(340px,calc(100vw-1rem))] p-0">
               <div className="border-b border-border-soft bg-inset/60 px-3 py-2 text-xs font-semibold text-foreground">
                 规则检查警告（点击定位）
               </div>
@@ -402,7 +402,7 @@ export function EditorToolbar({
                   }
                 />
               </Tip>
-              <PopoverContent align="end" className="w-80 p-4">
+              <PopoverContent align="end" className="w-[min(320px,calc(100vw-1rem))] p-4">
                 <h3 className="text-xs font-semibold">快捷编排与调试</h3>
                 <p className="mt-1 text-xs leading-relaxed text-faint">
                   编辑自动暂存为草稿，不影响线上运行；点击「发布新修订」后才对后续正式轮次生效。

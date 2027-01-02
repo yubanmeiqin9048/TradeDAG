@@ -204,12 +204,13 @@ export function FillsPage() {
           </div>
         ) : visibleItems.length > 0 ? (
           <DataTable containerClassName="min-h-0 flex-1 overflow-auto">
-              <DataTableHeader>
+              <DataTableHeader className="z-20">
                 <tr>
                   <SortableHead
                     active={sortState.sort === "time"}
                     order={sortState.order}
                     onSort={() => toggleSort("time")}
+                    className="sticky left-0 z-20 bg-card shadow-[inset_0_-1px_0_var(--border-soft)]"
                   >
                     成交时间 / 交易日
                   </SortableHead>
@@ -328,7 +329,7 @@ function FillRow({
   const isSimulated = record.environment === "simulated";
   return (
     <tr className="transition-colors hover:bg-overlay/[.02] [&>td]:px-3.5 [&>td]:py-2.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5">
-      <td className="whitespace-nowrap">
+      <td className="sticky left-0 z-10 whitespace-nowrap bg-card">
         <div className="font-mono text-foreground">
           {record.filled_at ? beijingDateTime(record.filled_at) : record.trading_date}
         </div>

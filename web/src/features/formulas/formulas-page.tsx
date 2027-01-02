@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMatch, useNavigate } from "@tanstack/react-router";
 import {
   Archive,
+  ArrowLeft,
   CheckCircle2,
   Code2,
   Copy,
@@ -46,6 +47,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { toast } from "@/shared/ui/toast";
 import { Tip } from "@/shared/ui/tooltip";
 import { useAction } from "@/shared/hooks/use-command";
+import { useMediaQuery } from "@/shared/hooks/use-media-query";
 import { useUnsavedGuard } from "@/shared/hooks/use-unsaved-guard";
 import { shortId } from "@/shared/lib/format";
 import { tokenizeFormula } from "@/shared/lib/formula-language";
@@ -146,10 +148,12 @@ function matchesFilter(d: Definition, filter: FilterKey): boolean {
 type PendingLeaveAction =
   | { kind: "open"; def: Definition }
   | { kind: "new"; from?: Definition }
-  | { kind: "cancel-new" };
+  | { kind: "cancel-new" }
+  | { kind: "back-to-list" };
 
 export function FormulasPage() {
   const navigate = useNavigate();
+  const compact = useMediaQuery("(max-width: 899px)");
   const selected = useMatch({ from: "/formulas/$formulaId", shouldThrow: false })?.params.formulaId;
   const openFormula = (formulaId: string) => void navigate({ to: "/formulas/$formulaId", params: { formulaId }, search: true });
   const clearFormula = () => void navigate({ to: "/formulas", search: true });
@@ -161,11 +165,28 @@ export function FormulasPage() {
   const [detailDirty, setDetailDirty] = useState(false);
   const [pendingLeave, setPendingLeave] = useState<PendingLeaveAction | null>(null);
   const [detailEpoch, setDetailEpoch] = useState(0);
+  const [compactView, setCompactView] = useState<"list" | "editor">(() => (selected || draft ? "editor" : "list"));
+  const prevCompact = useRef(compact);
+  const prevSelected = useRef(selected);
   const releaseGuard = useUnsavedGuard(detailDirty, "公式库", () => {
     setDetailDirty(false);
     setDraft(undefined);
     setDetailEpoch((value) => value + 1);
   });
+
+  useEffect(() => {
+    if (compact && !prevCompact.current) {
+      setCompactView(selected || draft ? "editor" : "list");
+    }
+    prevCompact.current = compact;
+  }, [compact, selected, draft]);
+
+  useEffect(() => {
+    if (selected && selected !== prevSelected.current) {
+      setCompactView("editor");
+    }
+    prevSelected.current = selected;
+  }, [selected]);
 
 
   const all = formulas.data?.items ?? [];
@@ -217,6 +238,7 @@ export function FormulasPage() {
     if (action.kind === "open") {
       setDraft(undefined);
       openFormula(action.def.formula_id);
+      setCompactView("editor");
     } else if (action.kind === "new") {
       const from = action.from;
       setDraft(
@@ -225,13 +247,24 @@ export function FormulasPage() {
           : blank(),
       );
       if (filter === "builtin" || filter === "archived") setFilter("active");
+      setCompactView("editor");
+    } else if (action.kind === "back-to-list") {
+      setDraft(undefined);
+      setCompactView("list");
     } else {
       setDraft(undefined);
+      if (compact && !selected) setCompactView("list");
     }
   };
 
   const guardLeave = (action: PendingLeaveAction) => {
-    if (action.kind === "open" && !draft && current?.formula_id === action.def.formula_id) return;
+    if (action.kind === "open" && !draft && current?.formula_id === action.def.formula_id) {
+      if (compact && compactView === "list") {
+        if (selected !== action.def.formula_id) openFormula(action.def.formula_id);
+        setCompactView("editor");
+      }
+      return;
+    }
     if (detailDirty) {
       setPendingLeave(action);
       return;
@@ -247,6 +280,285 @@ export function FormulasPage() {
   };
 
   const initialLoading = formulas.isPending && !formulas.data;
+
+  const listSection = (
+    <section
+      className={cn(
+        "flex h-full min-h-0 flex-col overflow-hidden bg-background",
+        !compact && "border-r border-border-soft",
+        compact && "flex-1",
+      )}
+    >
+      <CardHeader
+        title={
+          <>
+            公式列表
+            <CountBadge value={list.length} />
+          </>
+        }
+        aside={
+          <div className="flex items-center gap-1.5">
+            <RefreshButton
+              tip="刷新公式列表"
+              aria-label="刷新公式列表"
+              refreshing={formulas.isRefetching}
+              onRefresh={() => refetchAll(formulas)}
+            />
+            <Button size="sm" variant="secondary" onClick={() => guardLeave({ kind: "new" })}>
+              <Plus />
+              新建
+            </Button>
+          </div>
+        }
+      />
+
+      <div className="flex-none border-b border-border-soft p-2.5">
+        <Tabs value={filter} onValueChange={(next) => selectFilter(next as FilterKey)}>
+          <TabsList
+            aria-label="公式分类筛选"
+            className="grid w-full grid-cols-4 gap-0.5"
+          >
+            {FILTERS.map((key) => {
+              const count = counts[key];
+              const meta = FILTER_META[key];
+              const tipText =
+                key === "active" ? `自定义 ${counts.custom} · 内置 ${counts.builtin}` : meta.hint;
+              return (
+                <Tip key={key} content={tipText}>
+                  <TabsTrigger
+                    value={key}
+                    className="h-7 justify-center gap-1 px-1 text-2xs"
+                  >
+                    <span className="truncate">{meta.label}</span>
+                    {initialLoading ? (
+                      <Skeleton className="h-3 w-3.5" />
+                    ) : (
+                      <span className="font-mono text-[10px] text-faint tabular-nums">
+                        {count}
+                      </span>
+                    )}
+                  </TabsTrigger>
+                </Tip>
+              );
+            })}
+          </TabsList>
+        </Tabs>
+
+        {(all.length > 0 || query !== "") && (
+          <div className="relative mt-2">
+            <Search
+              aria-hidden
+              className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
+            />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="搜索名称、输出、参数或编号"
+              aria-label="搜索公式"
+              className="h-7 pr-7 pl-8 text-2xs"
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label="清空公式搜索"
+                onClick={() => setQuery("")}
+                className="absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded text-faint hover:bg-overlay/5 hover:text-foreground"
+              >
+                <X className="size-3" />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {initialLoading ? (
+          <FormulaListSkeleton />
+        ) : (
+          <>
+            <ul>
+              {draft && (
+                <li className="border-b border-border-soft bg-muted/85 px-4 py-2.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="min-w-0 truncate text-xs font-semibold text-foreground">
+                      {draft.name.trim() || "未命名公式"}
+                    </span>
+                    <Badge tone="warn" className="ml-auto">
+                      未保存
+                    </Badge>
+                  </div>
+                  <p className="mt-1 truncate text-2xs text-faint">新建草稿 · 编辑完成后在底栏保存</p>
+                </li>
+              )}
+              {list.map((d) => {
+                const on = !draft && current?.formula_id === d.formula_id;
+                const builtin = isBuiltin(d);
+                return (
+                  <li key={d.formula_id}>
+                    <button
+                      type="button"
+                      onClick={() => guardLeave({ kind: "open", def: d })}
+                      aria-current={on || undefined}
+                      className={cn(
+                        "block w-full border-b border-border-soft px-4 py-2.5 text-left transition-colors hover:bg-overlay/[.025]",
+                        on && "bg-muted/85",
+                      )}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span className="min-w-0 truncate text-xs font-medium text-foreground">{d.name}</span>
+                        <span className="ml-auto flex flex-none items-center gap-1">
+                          {on && detailDirty && (
+                            <Badge tone="warn">
+                              已修改
+                            </Badge>
+                          )}
+                          {!builtin && !d.archived && <Badge tone="mute">自定义</Badge>}
+                          {d.archived && <Badge>已归档</Badge>}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex items-center gap-2 text-2xs text-faint">
+                        <span className="min-w-0 flex-1 truncate">
+                          {d.outputs.length ? (
+                            <>
+                              输出{" "}
+                              <span className="font-mono text-muted-foreground">
+                                {d.outputs.map((o) => o.name).join("、")}
+                              </span>
+                            </>
+                          ) : (
+                            "仅筛选"
+                          )}
+                        </span>
+                        {d.parameters.length > 0 && (
+                          <span className="flex-none font-mono text-2xs text-faint tabular-nums">
+                            {d.parameters.length} 参
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+
+            {!draft &&
+              list.length === 0 &&
+              (formulas.error ? (
+                <EmptyState
+                  compact
+                  tone="warn"
+                  title="公式列表读取失败"
+                  description={formulas.error.problem.message}
+                  action={
+                    <Button size="sm" variant="secondary" onClick={() => void formulas.refetch()}>
+                      <RefreshCw />
+                      重试
+                    </Button>
+                  }
+                />
+              ) : keyword ? (
+                <EmptyState
+                  compact
+                  icon={Search}
+                  title="没有匹配的公式"
+                  description={`未找到包含「${query.trim()}」的公式名称、输出或参数`}
+                  action={
+                    <Button size="sm" variant="secondary" onClick={() => setQuery("")}>
+                      清空搜索
+                    </Button>
+                  }
+                />
+              ) : filter === "archived" ? (
+                <EmptyState
+                  compact
+                  icon={Archive}
+                  title="没有已归档公式"
+                  description="归档后的公式会保留在此，供历史修订与回溯查阅"
+                  action={
+                    <Button size="sm" variant="secondary" onClick={() => selectFilter("active")}>
+                      查看可用公式
+                    </Button>
+                  }
+                />
+              ) : filter === "custom" ? (
+                <EmptyState
+                  compact
+                  icon={FileCode2}
+                  title="尚无自定义公式"
+                  description="新建公式或从内置模板复制改写，即可在工作流节点中引用"
+                  action={
+                    <Button size="sm" variant="primary" onClick={() => guardLeave({ kind: "new" })}>
+                      <Plus />
+                      新建公式
+                    </Button>
+                  }
+                />
+              ) : (
+                <EmptyState
+                  compact
+                  icon={Code2}
+                  title="尚无公式"
+                  description="新建公式以定义选股信号、排序指标与可调参数"
+                  action={
+                    <Button size="sm" variant="primary" onClick={() => guardLeave({ kind: "new" })}>
+                      <Plus />
+                      新建公式
+                    </Button>
+                  }
+                />
+              ))}
+          </>
+        )}
+      </div>
+    </section>
+  );
+
+  const detailPane = (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-inset/40 p-3 sm:p-4 dark:bg-background">
+      {initialLoading && !current ? (
+        <FormulaDetailSkeleton />
+      ) : current ? (
+        <FormulaDetail
+          key={`${current.formula_id}:${detailEpoch}`}
+          def={current}
+          isNew={!!draft}
+          onDirtyChange={setDetailDirty}
+          onCopy={() => guardLeave({ kind: "new", from: current })}
+          onCancelNew={() => guardLeave({ kind: "cancel-new" })}
+          onSaved={(d) => {
+            releaseGuard();
+            setDetailDirty(false);
+            setLastSaved(d);
+            setDraft(undefined);
+            openFormula(d.formula_id);
+            void formulas.refetch();
+          }}
+          onArchived={() => {
+            releaseGuard();
+            setDetailDirty(false);
+            clearFormula();
+            if (compact) setCompactView("list");
+            void formulas.refetch();
+          }}
+        />
+      ) : (
+        <Card className="grid h-full place-items-center">
+          <EmptyState
+            icon={Code2}
+            tone="primary"
+            title="新建公式后在这里编辑与试算"
+            description="支持通达信公式子集、参数自动识别、实时语法补全与单股试算，不影响运行中的工作流"
+            action={
+              <Button variant="primary" onClick={() => guardLeave({ kind: "new" })}>
+                <Plus />
+                新建公式
+              </Button>
+            }
+          />
+        </Card>
+      )}
+    </div>
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
@@ -268,275 +580,35 @@ export function FormulasPage() {
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:grid lg:grid-cols-[316px_minmax(0,1fr)] lg:overflow-hidden">
-        <section className="flex flex-none flex-col border-b border-border-soft bg-background lg:h-full lg:min-h-0 lg:overflow-hidden lg:border-r lg:border-b-0">
-          <CardHeader
-            title={
-              <>
-                公式列表
-                <CountBadge value={list.length} />
-              </>
-            }
-            aside={
-              <div className="flex items-center gap-1.5">
-                <RefreshButton
-                  tip="刷新公式列表"
-                  aria-label="刷新公式列表"
-                  refreshing={formulas.isRefetching}
-                  onRefresh={() => refetchAll(formulas)}
-                />
-                <Button size="sm" variant="secondary" onClick={() => guardLeave({ kind: "new" })}>
-                  <Plus />
-                  新建
-                </Button>
-              </div>
-            }
-          />
-
-          <div className="flex-none border-b border-border-soft p-2.5">
-            <Tabs value={filter} onValueChange={(next) => selectFilter(next as FilterKey)}>
-              <TabsList
-                aria-label="公式分类筛选"
-                className="grid w-full grid-cols-4 gap-0.5"
+      {compact ? (
+        compactView === "list" ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{listSection}</div>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="flex h-9 flex-none items-center justify-between gap-2 border-b border-border-soft bg-background px-3">
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 gap-1 px-2 text-xs"
+                onClick={() => guardLeave({ kind: "back-to-list" })}
               >
-                {FILTERS.map((key) => {
-                  const count = counts[key];
-                  const meta = FILTER_META[key];
-                  const tipText =
-                    key === "active" ? `自定义 ${counts.custom} · 内置 ${counts.builtin}` : meta.hint;
-                  return (
-                    <Tip key={key} content={tipText}>
-                      <TabsTrigger
-                        value={key}
-                        className="h-7 justify-center gap-1 px-1 text-2xs"
-                      >
-                        <span className="truncate">{meta.label}</span>
-                        {initialLoading ? (
-                          <Skeleton className="h-3 w-3.5" />
-                        ) : (
-                          <span className="font-mono text-[10px] text-faint tabular-nums">
-                            {count}
-                          </span>
-                        )}
-                      </TabsTrigger>
-                    </Tip>
-                  );
-                })}
-              </TabsList>
-            </Tabs>
-
-            {(all.length > 0 || query !== "") && (
-              <div className="relative mt-2">
-                <Search
-                  aria-hidden
-                  className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
-                />
-                <Input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="搜索名称、输出、参数或编号"
-                  aria-label="搜索公式"
-                  className="h-7 pr-7 pl-8 text-2xs"
-                />
-                {query && (
-                  <button
-                    type="button"
-                    aria-label="清空公式搜索"
-                    onClick={() => setQuery("")}
-                    className="absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded text-faint hover:bg-overlay/5 hover:text-foreground"
-                  >
-                    <X className="size-3" />
-                  </button>
-                )}
-              </div>
-            )}
+                <ArrowLeft className="size-3.5" />
+                返回公式列表
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => guardLeave({ kind: "new" })}>
+                <Plus />
+                新建
+              </Button>
+            </div>
+            {detailPane}
           </div>
-
-          <div className="lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
-            {initialLoading ? (
-              <FormulaListSkeleton />
-            ) : (
-              <>
-                <ul>
-                  {draft && (
-                    <li className="border-b border-border-soft bg-muted/85 px-4 py-2.5">
-                      <div className="flex items-center gap-1.5">
-                        <span className="min-w-0 truncate text-xs font-semibold text-foreground">
-                          {draft.name.trim() || "未命名公式"}
-                        </span>
-                        <Badge tone="warn" className="ml-auto">
-                          未保存
-                        </Badge>
-                      </div>
-                      <p className="mt-1 truncate text-2xs text-faint">新建草稿 · 编辑完成后在底栏保存</p>
-                    </li>
-                  )}
-                  {list.map((d) => {
-                    const on = !draft && current?.formula_id === d.formula_id;
-                    const builtin = isBuiltin(d);
-                    return (
-                      <li key={d.formula_id}>
-                        <button
-                          type="button"
-                          onClick={() => guardLeave({ kind: "open", def: d })}
-                          aria-current={on || undefined}
-                          className={cn(
-                            "block w-full border-b border-border-soft px-4 py-2.5 text-left transition-colors hover:bg-overlay/[.025]",
-                            on && "bg-muted/85",
-                          )}
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <span className="min-w-0 truncate text-xs font-medium text-foreground">{d.name}</span>
-                            <span className="ml-auto flex flex-none items-center gap-1">
-                              {on && detailDirty && (
-                                <Badge tone="warn">
-                                  已修改
-                                </Badge>
-                              )}
-                              {!builtin && !d.archived && <Badge tone="mute">自定义</Badge>}
-                              {d.archived && <Badge>已归档</Badge>}
-                            </span>
-                          </div>
-                          <div className="mt-1 flex items-center gap-2 text-2xs text-faint">
-                            <span className="min-w-0 flex-1 truncate">
-                              {d.outputs.length ? (
-                                <>
-                                  输出{" "}
-                                  <span className="font-mono text-muted-foreground">
-                                    {d.outputs.map((o) => o.name).join("、")}
-                                  </span>
-                                </>
-                              ) : (
-                                "仅筛选"
-                              )}
-                            </span>
-                            {d.parameters.length > 0 && (
-                              <span className="flex-none font-mono text-2xs text-faint tabular-nums">
-                                {d.parameters.length} 参
-                              </span>
-                            )}
-                          </div>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-
-                {!draft &&
-                  list.length === 0 &&
-                  (formulas.error ? (
-                    <EmptyState
-                      compact
-                      tone="warn"
-                      title="公式列表读取失败"
-                      description={formulas.error.problem.message}
-                      action={
-                        <Button size="sm" variant="secondary" onClick={() => void formulas.refetch()}>
-                          <RefreshCw />
-                          重试
-                        </Button>
-                      }
-                    />
-                  ) : keyword ? (
-                    <EmptyState
-                      compact
-                      icon={Search}
-                      title="没有匹配的公式"
-                      description={`未找到包含「${query.trim()}」的公式名称、输出或参数`}
-                      action={
-                        <Button size="sm" variant="secondary" onClick={() => setQuery("")}>
-                          清空搜索
-                        </Button>
-                      }
-                    />
-                  ) : filter === "archived" ? (
-                    <EmptyState
-                      compact
-                      icon={Archive}
-                      title="没有已归档公式"
-                      description="归档后的公式会保留在此，供历史修订与回溯查阅"
-                      action={
-                        <Button size="sm" variant="secondary" onClick={() => selectFilter("active")}>
-                          查看可用公式
-                        </Button>
-                      }
-                    />
-                  ) : filter === "custom" ? (
-                    <EmptyState
-                      compact
-                      icon={FileCode2}
-                      title="尚无自定义公式"
-                      description="新建公式或从内置模板复制改写，即可在工作流节点中引用"
-                      action={
-                        <Button size="sm" variant="primary" onClick={() => guardLeave({ kind: "new" })}>
-                          <Plus />
-                          新建公式
-                        </Button>
-                      }
-                    />
-                  ) : (
-                    <EmptyState
-                      compact
-                      icon={Code2}
-                      title="尚无公式"
-                      description="新建公式以定义选股信号、排序指标与可调参数"
-                      action={
-                        <Button size="sm" variant="primary" onClick={() => guardLeave({ kind: "new" })}>
-                          <Plus />
-                          新建公式
-                        </Button>
-                      }
-                    />
-                  ))}
-              </>
-            )}
-          </div>
-        </section>
-
-        <div className="flex min-w-0 flex-none flex-col bg-background p-3 sm:p-4 lg:min-h-0 lg:flex-1 lg:overflow-hidden lg:bg-inset/40 dark:lg:bg-background">
-          {initialLoading && !current ? (
-            <FormulaDetailSkeleton />
-          ) : current ? (
-            <FormulaDetail
-              key={`${current.formula_id}:${detailEpoch}`}
-              def={current}
-              isNew={!!draft}
-              onDirtyChange={setDetailDirty}
-              onCopy={() => guardLeave({ kind: "new", from: current })}
-              onCancelNew={() => guardLeave({ kind: "cancel-new" })}
-              onSaved={(d) => {
-                releaseGuard();
-                setDetailDirty(false);
-                setLastSaved(d);
-                setDraft(undefined);
-                openFormula(d.formula_id);
-                void formulas.refetch();
-              }}
-              onArchived={() => {
-                releaseGuard();
-                setDetailDirty(false);
-                clearFormula();
-                void formulas.refetch();
-              }}
-            />
-          ) : (
-            <Card className="grid h-full place-items-center">
-              <EmptyState
-                icon={Code2}
-                tone="primary"
-                title="新建公式后在这里编辑与试算"
-                description="支持通达信公式子集、参数自动识别、实时语法补全与单股试算，不影响运行中的工作流"
-                action={
-                  <Button variant="primary" onClick={() => guardLeave({ kind: "new" })}>
-                    <Plus />
-                    新建公式
-                  </Button>
-                }
-              />
-            </Card>
-          )}
+        )
+      ) : (
+        <div className="grid min-h-0 flex-1 grid-cols-[284px_minmax(0,1fr)] overflow-hidden xl:grid-cols-[316px_minmax(0,1fr)]">
+          {listSection}
+          {detailPane}
         </div>
-      </div>
+      )}
 
       <ConfirmDialog
         open={!!pendingLeave}
@@ -554,7 +626,13 @@ export function FormulasPage() {
             </div>
           )
         }
-        confirmLabel={pendingLeave?.kind === "cancel-new" ? "放弃草稿" : "放弃并切换"}
+        confirmLabel={
+          pendingLeave?.kind === "cancel-new"
+            ? "放弃草稿"
+            : pendingLeave?.kind === "back-to-list"
+              ? "放弃并返回"
+              : "放弃并切换"
+        }
         cancelLabel="继续编辑"
         onConfirm={() => {
           if (pendingLeave) executeLeave(pendingLeave);
@@ -712,8 +790,8 @@ function FormulaDetail({
   const numberCount = effectiveDraft.outputs.length - signalCount;
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-col gap-3 lg:h-full lg:overflow-hidden">
-      <div className="min-h-0 flex-1 lg:overflow-y-auto lg:pr-0.5">
+    <div className="flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden">
+      <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
         <div className="flex flex-col gap-4 pb-1">
           <Card className="overflow-hidden">
             <div className="flex flex-wrap items-start gap-3 px-3.5 pt-4 pb-3.5 sm:gap-4 sm:px-5">

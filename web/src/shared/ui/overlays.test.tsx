@@ -86,6 +86,8 @@ it("浮层合并外部 ref 与容器焦点，并支持显式指定首焦点", as
   const trigger = screen.getByRole("button", { name: "筛选" });
   fireEvent.click(trigger);
   await waitFor(() => expect(ref.current).toHaveFocus());
+  expect(ref.current?.className).toContain("max-w-[calc(100vw-1rem)]");
+  expect(ref.current?.className).toContain("max-h-(--available-height)");
   fireEvent.keyDown(ref.current!, { key: "Escape" });
   await waitFor(() => expect(ref.current).toBeNull());
   rerender(popup(true));

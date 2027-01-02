@@ -69,7 +69,7 @@ export function SyntaxReferencePopover({
           </Button>
         }
       />
-      <PopoverContent align="end" className="flex max-h-[430px] w-[420px] flex-col p-0">
+      <PopoverContent align="end" className="flex max-h-[min(430px,var(--available-height))] w-[min(420px,calc(100vw-1rem))] flex-col p-0">
         <div className="flex items-center justify-between gap-2 border-b border-border-soft px-3.5 py-2.5">
           <span className="text-xs font-semibold text-foreground">通达信公式子集速查</span>
           <Tabs value={tab} onValueChange={(next) => setTab(next as typeof tab)}>

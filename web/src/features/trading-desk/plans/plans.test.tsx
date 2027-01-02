@@ -193,6 +193,7 @@ function mockPlansQueue(
 afterEach(() => {
   cleanup();
   toast.clear();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -628,4 +629,82 @@ it("待确认交易计划与快速预览按品种将场内 ETF 限价固定展�
   expect(await drawer.findByText("1.230 元/股")).toBeInTheDocument();
   expect(drawer.getByText(/限价 1\.230 元/)).toBeInTheDocument();
   expect(drawer.getByText("5.00 元")).toBeInTheDocument();
+});
+
+it("窄窗 1023px 下支持路由选中打开抽屉，宽转窄保持已选计划详情抽屉打开，首列吸左不透底", async () => {
+  let isCompact = true;
+  const listeners = new Set<(event: MediaQueryListEvent) => void>();
+  const matchMediaSpy = vi.fn((query: string) => ({
+    get matches() {
+      return query === "(max-width: 1023px)" ? isCompact : false;
+    },
+    media: query,
+    onchange: null,
+    addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+      listeners.add(listener);
+    },
+    removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+      listeners.delete(listener);
+    },
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }));
+  vi.stubGlobal("matchMedia", matchMediaSpy);
+
+  const pendingPlan: Plan = {
+    ...WAITING,
+    plan_id: "compact-plan-1",
+    status: "pending",
+    reason: null,
+    position: { unit_id: "u1", security: { market: "SH", code: "600000", name: "浦发银行" } },
+  };
+  mockPlansQueue([pendingPlan]);
+  vi.spyOn(api, "planResources").mockResolvedValue({
+    environment: "live",
+    plan_amount: "1000.00",
+    unit_available_cash: "50000.00",
+    unit_sellable_shares: 0,
+    remaining_holding_quota: 2,
+    account_available_cash: "80000.00",
+    account_sellable_shares: 0,
+    account_baseline: BASIS,
+    account_resource_issues: [],
+  });
+
+  window.location.hash = "#/plans/compact-plan-1";
+  const narrowView = renderPlans();
+
+  const narrowDrawer = within(await screen.findByRole("dialog"));
+  expect(matchMediaSpy).toHaveBeenCalledWith("(max-width: 1023px)");
+  expect(await narrowDrawer.findByRole("heading", { name: /浦发银行/ })).toBeInTheDocument();
+  expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+  narrowView.unmount();
+
+  isCompact = false;
+  window.location.hash = "#/plans";
+  renderPlans();
+
+  const planIdHeader = await screen.findByRole("columnheader", { name: "计划号" });
+  expect(planIdHeader).toHaveClass("sticky", "left-0", "z-20", "bg-inset");
+  const rowFirstCell = screen.getByRole("row", { name: /浦发银行/ }).querySelector("td")!;
+  expect(rowFirstCell).toHaveClass("sticky", "left-0", "z-10", "bg-muted");
+
+  const docked = within(await screen.findByRole("complementary"));
+  expect(await docked.findByRole("heading", { name: /浦发银行/ })).toBeInTheDocument();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("row", { name: /浦发银行/ }));
+  await waitFor(() => expect(window.location.hash).toContain("#/plans/compact-plan-1"));
+
+  act(() => {
+    isCompact = true;
+    for (const listener of listeners) {
+      listener({ matches: true, media: "(max-width: 1023px)" } as MediaQueryListEvent);
+    }
+  });
+
+  const transitionedDrawer = within(await screen.findByRole("dialog"));
+  expect(await transitionedDrawer.findByRole("heading", { name: /浦发银行/ })).toBeInTheDocument();
+  expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
 });

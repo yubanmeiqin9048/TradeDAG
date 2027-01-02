@@ -155,7 +155,7 @@ function UnitRows({
             )}
             <td
               className={cn(
-                "min-w-0 py-2 pr-2 align-middle",
+                "sticky left-0 z-10 min-w-0 bg-inset py-2 pr-2 align-middle",
                 renderSelectionCell ? "pl-6" : "pl-7",
               )}
               colSpan={2}
@@ -515,7 +515,7 @@ export function BacktestReportListView({
               <col className="w-[112px] 2xl:w-[124px]" />
               <col className="w-[118px] 2xl:w-[126px]" />
             </colgroup>
-            <DataTableHeader>
+            <DataTableHeader className="z-20">
               <tr>
                 {hasSelectionColumn && (
                   <DataTableHead className="pr-1 pl-3 first:pl-3">
@@ -526,7 +526,7 @@ export function BacktestReportListView({
                   active={sortState.sort === "created_at"}
                   order={sortState.order}
                   onSort={() => handleSort("created_at")}
-                  className={cn("px-2.5 2xl:px-3.5", !hasSelectionColumn && "first:pl-3")}
+                  className={cn("sticky left-0 z-20 bg-card px-2.5 shadow-[inset_0_-1px_0_var(--border-soft)] 2xl:px-3.5", !hasSelectionColumn && "first:pl-3")}
                 >
                   报告 / 工作流
                 </SortableHead>
@@ -611,7 +611,7 @@ export function BacktestReportListView({
                       )}
                       <td
                         className={cn(
-                          "min-w-0 px-2.5 py-2 align-middle 2xl:px-3.5",
+                          "sticky left-0 z-10 min-w-0 bg-card px-2.5 py-2 align-middle 2xl:px-3.5",
                           !hasSelectionColumn && "pl-3",
                         )}
                       >

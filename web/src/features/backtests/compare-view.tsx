@@ -951,7 +951,7 @@ export function BacktestCompareView({
                 />
               </label>
             )}
-            <div className="w-48">
+            <div className="w-auto min-w-[9rem] max-w-[12rem]">
               <Select items={benchmarkSelectItems} value={effectiveSelectValue} onValueChange={handleBenchmarkSelect}>
                 <SelectTrigger size="sm" aria-label="对比视图切换基准" className="h-7 text-2xs">
                   <SelectValue />

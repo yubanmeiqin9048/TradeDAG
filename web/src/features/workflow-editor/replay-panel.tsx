@@ -885,9 +885,9 @@ export function ReplayWorkspacePanel({
   return (
     <section
       aria-label="画布回放追溯面板"
-      className="flex h-[296px] flex-none flex-col border-t border-border bg-card text-xs md:flex-row"
+      className="flex h-[340px] max-h-[48vh] flex-none flex-col border-t border-border bg-card text-xs md:h-[268px] md:max-h-[38vh] md:flex-row xl:h-[296px]"
     >
-      <div className="flex w-full flex-none flex-col border-b border-border-soft bg-inset/30 md:w-[292px] md:border-r md:border-b-0">
+      <div className="flex max-h-[124px] min-h-0 w-full flex-none flex-col overflow-hidden border-b border-border-soft bg-inset/30 md:max-h-none md:w-[292px] md:border-r md:border-b-0">
         <div className="flex flex-none flex-col gap-2 border-b border-border-soft px-3 py-2">
           <div className="flex items-center gap-1">
             <Button

@@ -2180,6 +2180,13 @@ it("历史回测列表页锁定外层一屏高度并在表内采用统一滚动�
   );
   expect(table).toHaveClass("table-fixed", "min-w-[1016px]");
   expect(tableScroll).toHaveClass("w-full", "min-h-0", "flex-1", "overflow-auto");
+  expect(screen.getByRole("columnheader", { name: "报告 / 工作流" })).toHaveClass(
+    "sticky",
+    "left-0",
+    "z-20",
+    "bg-card",
+  );
+  expect(reportLink.closest("td")).toHaveClass("sticky", "left-0", "z-10", "bg-card");
 
   const headerCount = table.querySelectorAll("thead th").length;
   expect(table.querySelectorAll("colgroup col")).toHaveLength(headerCount);

@@ -117,4 +117,23 @@ describe("PnlChart", () => {
     expect(screen.getByText("12-22")).toHaveAttribute("x", "361");
     expect(container.querySelector("rect[data-hit-date]")).toHaveAttribute("width", "606");
   });
+
+  it("读数条支持自动换行不裁切，并响应 pointerEnter 与 pointerDown 切换读数", () => {
+    const { container } = render(<PnlChart data={SAMPLE_CURVE} mode="cumulative" />);
+    const dateEl = screen.getByText("2026-12-22");
+    const row1 = dateEl.parentElement!;
+    const row2 = row1.nextElementSibling!;
+    expect(row1.className).toContain("flex-wrap");
+    expect(row1.className).not.toContain("overflow-hidden");
+    expect(row1.className).not.toContain("whitespace-nowrap");
+    expect(row2.className).toContain("flex-wrap");
+    expect(row2.className).not.toContain("overflow-hidden");
+    expect(row2.className).not.toContain("whitespace-nowrap");
+
+    fireEvent.pointerEnter(container.querySelector('rect[data-hit-date="2026-12-21"]')!);
+    expect(screen.getByText("2026-12-21")).toBeInTheDocument();
+
+    fireEvent.pointerDown(container.querySelector('rect[data-hit-date="2026-12-18"]')!);
+    expect(screen.getByText("2026-12-18")).toBeInTheDocument();
+  });
 });

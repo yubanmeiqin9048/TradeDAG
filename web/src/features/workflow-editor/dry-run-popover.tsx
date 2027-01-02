@@ -125,7 +125,10 @@ export function DryRunControl({
             }
           />
         </Tip>
-        <PopoverContent align="end" className="w-[348px] p-3.5">
+        <PopoverContent
+          align="end"
+          className="max-h-[min(540px,var(--available-height))] w-[min(348px,calc(100vw-1rem))] overflow-y-auto p-3.5"
+        >
           <div className="flex items-center justify-between gap-2 pb-2.5">
             <span className="text-xs font-semibold text-foreground">试运行设置</span>
             <div className="flex items-center gap-1">

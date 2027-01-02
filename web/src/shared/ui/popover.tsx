@@ -33,7 +33,7 @@ export function PopoverContent({
         initialFocus={initialFocus ?? contentRef}
         className={cnState(
           className,
-          "origin-(--transform-origin) overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-popover outline-none",
+          "max-h-(--available-height) max-w-[calc(100vw-1rem)] origin-(--transform-origin) overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-popover outline-none",
           "transition-[opacity,scale] duration-150 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0 data-instant:transition-none motion-reduce:transition-none",
         )}
         {...props}

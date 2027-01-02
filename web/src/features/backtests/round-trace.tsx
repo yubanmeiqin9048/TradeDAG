@@ -697,13 +697,13 @@ export function BacktestRoundTracePanel({
       <div
         className={cn(
           "flex flex-col lg:flex-row lg:overflow-hidden",
-          fullHeight ? "min-h-0 flex-1" : "lg:h-[clamp(660px,76vh,800px)]",
+          fullHeight ? "min-h-0 flex-1 overflow-y-auto lg:overflow-hidden" : "lg:h-[clamp(660px,76vh,800px)]",
         )}
       >
         <div
           role="region"
           aria-label="运行轮次列表"
-          className="flex max-h-[280px] min-h-0 w-full flex-none flex-col border-b border-border-soft bg-inset/25 lg:h-full lg:max-h-none lg:w-[252px] lg:border-r lg:border-b-0 xl:w-[268px]"
+          className="flex max-h-[220px] min-h-0 w-full flex-none flex-col border-b border-border-soft bg-inset/25 lg:h-full lg:max-h-none lg:w-[244px] lg:border-r lg:border-b-0 xl:w-[268px]"
         >
           <div className="flex flex-none items-center justify-between gap-2 border-b border-border-soft bg-inset/40 px-3 py-1.5 text-2xs">
             <span className="font-medium text-muted-foreground">触发轮次</span>
@@ -829,7 +829,7 @@ export function BacktestRoundTracePanel({
           )}
         </div>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:h-full">
+        <div className="flex min-w-0 flex-none flex-col lg:h-full lg:min-h-0 lg:flex-1 lg:overflow-hidden">
           {!selectedRunId ? (
             <div className="grid flex-1 place-items-center p-6">
               <EmptyState
@@ -905,13 +905,10 @@ export function BacktestRoundTracePanel({
                 </Banner>
               )}
 
-              <div className="flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden">
+              <div className="flex flex-col lg:min-h-0 lg:flex-1 lg:overflow-hidden xl:flex-row">
                 <div
                   aria-label="报告锁定只读画布"
-                  className={cn(
-                    "relative min-w-0 flex-1 overflow-hidden border-b border-border-soft bg-inset lg:border-r lg:border-b-0",
-                    fullHeight ? "min-h-[260px] lg:min-h-0" : "h-[360px] flex-none lg:h-auto",
-                  )}
+                  className="relative h-[300px] min-w-0 flex-none overflow-hidden border-b border-border-soft bg-inset lg:h-auto lg:min-h-[250px] lg:flex-1 xl:min-h-0 xl:border-r xl:border-b-0"
                 >
                   <Canvas
                     ref={canvasRef}
@@ -972,7 +969,7 @@ export function BacktestRoundTracePanel({
                   />
                 </div>
 
-                <div className="flex min-h-[300px] w-full flex-col bg-card lg:h-full lg:min-h-0 lg:w-[416px] lg:flex-none xl:w-[468px] 2xl:w-[536px]">
+                <div className="flex min-h-[340px] w-full flex-none flex-col bg-card lg:h-[280px] lg:min-h-0 lg:flex-none xl:h-full xl:w-[456px] 2xl:w-[536px]">
                   <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/40 px-3 py-1.5">
                     <Tabs
                       value={inspectorTab}

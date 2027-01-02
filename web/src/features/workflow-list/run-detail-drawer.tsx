@@ -210,7 +210,7 @@ export function RunDetailDrawer({
         >
           {drawerState.mode === "overview" ? (
             <>
-              <div className="flex flex-none items-start gap-3 border-b border-border-soft bg-card px-5 py-3">
+              <div className="flex flex-none items-start gap-3 border-b border-border-soft bg-card px-3 py-2.5 sm:px-5 sm:py-3">
                 <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -270,7 +270,7 @@ export function RunDetailDrawer({
                           key={r.result_id}
                           data-overview-result={r.result_id}
                           className={cn(
-                            "group flex flex-col gap-2 px-5 py-3 transition-colors hover:bg-inset/45",
+                            "group flex flex-col gap-2 px-3 py-2.5 transition-colors hover:bg-inset/45 sm:px-5 sm:py-3",
                             meta.attention && "bg-inset",
                           )}
                         >

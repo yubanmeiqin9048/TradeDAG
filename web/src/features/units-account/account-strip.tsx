@@ -101,8 +101,8 @@ export function AccountStrip({
   };
 
   return (
-    <Card className="flex-none overflow-hidden">
-      <div className="grid grid-cols-1 divide-y divide-border-soft xl:grid-cols-[1.15fr_1.35fr] xl:divide-x xl:divide-y-0">
+    <Card className="@container flex-none overflow-hidden">
+      <div className="grid grid-cols-1 divide-y divide-border-soft @[900px]:grid-cols-[1.15fr_1.35fr] @[900px]:divide-x @[900px]:divide-y-0">
         <div className="flex flex-col">
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-b border-border-soft bg-inset px-3.5 py-1.5 text-2xs">
             <span className="font-semibold text-body">{PROJECTION_GROUP_LABEL}</span>
@@ -141,7 +141,7 @@ export function AccountStrip({
                 />
               </PopoverTrigger>
               {projectedResources && (
-                <PopoverContent align="start" className="w-80 p-3.5 text-2xs">
+                <PopoverContent align="start" className="w-[min(320px,calc(100vw-1rem))] p-3.5 text-2xs">
                   <div className="flex items-center justify-between gap-2 pb-2">
                     <div className="flex items-center gap-1.5">
                       <span className="text-xs font-semibold text-foreground">账户推算持仓</span>
@@ -365,7 +365,7 @@ function ProjectionBasisPopover({ basis }: { basis: ProjectionBasis }) {
       >
         <Info className="size-3" />
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-72 p-3.5 text-2xs">
+      <PopoverContent align="start" className="w-[min(288px,calc(100vw-1rem))] p-3.5 text-2xs">
         <div className="flex items-center justify-between gap-2 pb-2">
           <span className="text-xs font-semibold text-foreground">本地推算基准</span>
         </div>
@@ -403,7 +403,7 @@ function SnapshotPopover({ snapshot }: { snapshot: Account }) {
       >
         <Info className="size-3" />
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-72 p-3.5 text-2xs">
+      <PopoverContent align="end" className="w-[min(288px,calc(100vw-1rem))] p-3.5 text-2xs">
         <div className="flex items-center justify-between gap-2 pb-2">
           <span className="text-xs font-semibold text-foreground">账户快照详情</span>
         </div>

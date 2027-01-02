@@ -2218,3 +2218,74 @@ it("添加节点菜单提供原生触发入口与交易节点，并可在检查�
     "true",
   );
 });
+
+it("小于 1024px 时三栏调试弹窗展示三段切换条，保持三栏挂载并仅全高显示当前选中栏", async () => {
+  vi.spyOn(api, "strategies").mockResolvedValue([]);
+  vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "formulas").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "watchlists").mockResolvedValue([]);
+  vi.spyOn(api, "workflowDraft").mockResolvedValue({ workflow_id: "wf-1", draft_version: 0, draft: null });
+  vi.spyOn(api, "inspectGraph").mockResolvedValue({ valid: true, issues: [], warnings: [] });
+
+  const originalMatchMedia = window.matchMedia;
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    matches: query.includes("1023px"),
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }));
+
+  try {
+    const { container } = render(
+      <TooltipProvider>
+        <GraphEditor wf={WF} revision={REV} nodeTypes={NODE_TYPES} onSaved={() => {}} onClose={() => {}} />
+      </TooltipProvider>,
+    );
+
+    const srcCard = container.querySelector("[data-canvas-node='n-src']") as HTMLElement;
+    expect(srcCard).not.toBeNull();
+    fireEvent.doubleClick(srcCard);
+
+    const dialogEl = await screen.findByRole("dialog");
+    const dialog = within(dialogEl);
+
+    const tablist = dialog.getByRole("tablist", { name: "调试分栏切换" });
+    const inputTab = within(tablist).getByRole("tab", { name: "输入" });
+    const configTab = within(tablist).getByRole("tab", { name: /参数配置/ });
+    const outputTab = within(tablist).getByRole("tab", { name: /本节点输出/ });
+
+    const inputSection = dialogEl.querySelector('section[aria-label="上游输入"]') as HTMLElement;
+    const configSection = dialogEl.querySelector('section[aria-label="节点配置"]') as HTMLElement;
+    const outputSection = dialogEl.querySelector('section[aria-label="试算输出"]') as HTMLElement;
+    expect(inputSection).not.toBeNull();
+    expect(configSection).not.toBeNull();
+    expect(outputSection).not.toBeNull();
+
+    expect(configTab).toHaveAttribute("aria-selected", "true");
+    expect(configSection.className).not.toContain("hidden");
+    expect(inputSection.className).toContain("hidden");
+    expect(outputSection.className).toContain("hidden");
+
+    fireEvent.click(inputTab);
+    expect(inputTab).toHaveAttribute("aria-selected", "true");
+    expect(inputSection.className).not.toContain("hidden");
+    expect(configSection.className).toContain("hidden");
+    expect(outputSection.className).toContain("hidden");
+
+    fireEvent.click(outputTab);
+    expect(outputTab).toHaveAttribute("aria-selected", "true");
+    expect(outputSection.className).not.toContain("hidden");
+    expect(inputSection.className).toContain("hidden");
+    expect(configSection.className).toContain("hidden");
+
+    fireEvent.keyDown(tablist, { key: "ArrowLeft" });
+    expect(configTab).toHaveAttribute("aria-selected", "true");
+    expect(configSection.className).not.toContain("hidden");
+  } finally {
+    window.matchMedia = originalMatchMedia;
+  }
+});

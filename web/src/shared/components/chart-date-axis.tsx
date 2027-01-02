@@ -117,6 +117,8 @@ export function useChartDateAxis({
             fill="transparent"
             className={onSelectDate ? "cursor-pointer" : undefined}
             onMouseEnter={() => setHoveredDate(date)}
+            onPointerEnter={() => setHoveredDate(date)}
+            onPointerDown={() => setHoveredDate(date)}
             onClick={() => {
               setHoveredDate(date);
               onSelectDate?.(date);

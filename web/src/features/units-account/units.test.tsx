@@ -1271,3 +1271,46 @@ it("交易单元支持配置基准总仓位上限、快捷/自定义单日临时
   fireEvent.click(editDialog.getByRole("button", { name: "保存配置" }));
   expect(await screen.findByText("持久基准 70%")).toBeInTheDocument();
 });
+
+it("窄窗 <900px 下点击交易单元打开右侧详情抽屉", async () => {
+  const matchMediaSpy = vi.fn((query: string) => ({
+    matches: query === "(max-width: 899px)",
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }));
+  vi.stubGlobal("matchMedia", matchMediaSpy);
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/units")) return Response.json({ items: [UNIT_A], total: 1, refreshed_at: NOW });
+      if (path.endsWith("/account")) return Response.json(SNAPSHOT);
+      if (path.endsWith("/account/unassigned")) return Response.json(UNASSIGNED_DATA);
+      if (path.endsWith("/account/fee-rule")) return Response.json(FEE);
+      if (path.endsWith("/account/reconciliation")) return Response.json(null);
+      if (path.endsWith("/account/resources")) {
+        return Response.json({ baseline: null, available_cash: "100000.00", holdings: [], issues: [] });
+      }
+      return Response.json({ items: [], total: 0, refreshed_at: NOW });
+    }),
+  );
+
+  window.location.hash = "#/units";
+  render(<UnitsPage />);
+
+  const unitBtn = await screen.findByRole("button", { name: /动量主仓/ });
+  expect(matchMediaSpy).toHaveBeenCalledWith("(max-width: 899px)");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "动量主仓" })).not.toBeInTheDocument();
+
+  fireEvent.click(unitBtn);
+  const drawer = within(await screen.findByRole("dialog"));
+  expect(drawer.getByRole("heading", { name: "交易单元详情" })).toBeInTheDocument();
+  expect(await drawer.findByRole("heading", { name: "动量主仓" })).toBeInTheDocument();
+});

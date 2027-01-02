@@ -3537,3 +3537,43 @@ it("运行记录侧栏与跳过记录支持统一分页、切换每页条数与�
     expect(skipsSpy).toHaveBeenLastCalledWith("wf-1", "alpha", { offset: 0, limit: 20, order: "asc" }, expect.any(AbortSignal)),
   );
 });
+
+it("小于 960px 时运行记录隐藏常驻左栏，通过顶部切换栏打开左侧抽屉切换轮次并自动收起", async () => {
+  historyPage();
+  const originalMatchMedia = window.matchMedia;
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    matches: query.includes("959px"),
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }));
+
+  try {
+    renderPage(<WorkflowsPage />);
+
+    const oldCanvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
+    expect(oldCanvas.getByText("原始入口")).toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "轮次记录列表" })).not.toBeInTheDocument();
+
+    const switchBar = within(screen.getByRole("region", { name: "轮次切换栏" }));
+    expect(switchBar.getByText("alpha")).toBeInTheDocument();
+
+    fireEvent.click(switchBar.getByRole("button", { name: "轮次记录" }));
+    const sheet = within(await screen.findByRole("dialog", { name: "轮次记录" }));
+    fireEvent.click(await sheet.findByRole("button", { name: /beta/ }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "轮次记录" })).not.toBeInTheDocument(),
+    );
+    const recentCanvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
+    expect(await recentCanvas.findByText("候选 7")).toBeInTheDocument();
+    expect(recentCanvas.getByText("新版入口")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "轮次切换栏" })).getByText("beta")).toBeInTheDocument();
+  } finally {
+    window.matchMedia = originalMatchMedia;
+  }
+});
