@@ -11,6 +11,7 @@ import {
   isLargeCashSyncDelta,
   isNonZeroDecimal,
   isPositiveDecimal,
+  multiplyDecimalByInt,
   subtractDecimal,
   sumDecimal,
 } from "./decimal";
@@ -22,6 +23,9 @@ describe("decimal exact math", () => {
     expect(subtractDecimal("5000.00", "1234.56")).toBe("3765.44");
     expect(compareDecimal("100.00", "99.999")).toBe(1);
     expect(compareDecimal("-0.01", "0")).toBe(-1);
+    expect(multiplyDecimalByInt("27.39712179487179487179487179", 7800)?.slice(0, 10)).toBe("213697.549");
+    expect(multiplyDecimalByInt("10.00", 100)).toBe("1000.00");
+    expect(multiplyDecimalByInt(null, 100)).toBeNull();
   });
 
   it("checks sign, zero, and large sync delta threshold", () => {

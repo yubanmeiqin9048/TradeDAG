@@ -57,6 +57,18 @@ export function subtractDecimal(a: string, b: string): string {
   return sumDecimal([a, negated]);
 }
 
+export function multiplyDecimalByInt(value: string | null | undefined, factor: number): string | null {
+  const p = parseSignedDecimal(value);
+  if (!p || !Number.isInteger(factor)) return null;
+  const scale = p.frac.length;
+  const product = p.sign * BigInt(p.int + p.frac) * BigInt(factor);
+  const neg = product < 0n;
+  const abs = (neg ? -product : product).toString().padStart(scale + 1, "0");
+  const intPart = abs.slice(0, abs.length - scale);
+  const fracPart = scale > 0 ? abs.slice(abs.length - scale) : "";
+  return `${neg ? "-" : ""}${intPart}${fracPart ? `.${fracPart}` : ""}`;
+}
+
 export function isPositiveDecimal(value: string | null | undefined): boolean {
   const p = parseSignedDecimal(value);
   if (!p || p.sign < 0n) return false;

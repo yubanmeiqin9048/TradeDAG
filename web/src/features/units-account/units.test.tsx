@@ -1113,7 +1113,10 @@ it("单元明细持仓支持行内展开买入明细、舍入成本价展示，�
 
   expect(await within(posCard).findByRole("heading", { name: /持仓\s*62/ })).toBeInTheDocument();
   expect(within(posCard).getByText("27.397")).toBeInTheDocument();
+  expect(within(posCard).getByText("2,739.71")).toBeInTheDocument();
   expect(within(posCard).queryByText("27.39712179487179487179487179")).not.toBeInTheDocument();
+  expect(within(posCard).queryByRole("columnheader", { name: "预占（股）" })).not.toBeInTheDocument();
+  expect(within(posCard).getByRole("columnheader", { name: "成本金额（元）" })).toBeInTheDocument();
   expect(await within(resCard).findByRole("heading", { name: /在途预占\s*25/ })).toBeInTheDocument();
   expect(lots).not.toHaveBeenCalled();
 

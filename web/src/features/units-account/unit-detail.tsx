@@ -93,6 +93,7 @@ import {
   compareDecimal,
   isNonZeroDecimal,
   isPositiveDecimal,
+  multiplyDecimalByInt,
   signedYuan,
   subtractDecimal,
   sumDecimal,
@@ -1055,15 +1056,6 @@ export function UnitDetail({
                   </SortableHead>
                   <SortableHead
                     numeric
-                    active={posSort.sort === "reserved_shares"}
-                    order={posSort.order}
-                    onSort={() => setPosSort((prev) => nextSortState(prev, "reserved_shares", "desc"))}
-                    className="px-2.5 first:pl-3.5 last:pr-3.5"
-                  >
-                    预占（股）
-                  </SortableHead>
-                  <SortableHead
-                    numeric
                     active={posSort.sort === "cost_price"}
                     order={posSort.order}
                     onSort={() => setPosSort((prev) => nextSortState(prev, "cost_price", "desc"))}
@@ -1071,6 +1063,9 @@ export function UnitDetail({
                   >
                     成本价（元）
                   </SortableHead>
+                  <DataTableHead numeric className="px-2.5 first:pl-3.5 last:pr-3.5">
+                    成本金额（元）
+                  </DataTableHead>
                 </tr>
               </DataTableHeader>
               <DataTableBody>
@@ -1078,10 +1073,15 @@ export function UnitDetail({
                   const secKey = `${p.position.security.market}.${p.position.security.code}`;
                   const secLabel = securityText(p.position.security);
                   const expanded = expandedSecurities.has(secKey);
-                  const locked = Math.max(0, p.shares - p.sellable_shares);
+                  const t1Locked = Math.max(0, p.shares - p.sellable_shares - p.reserved_shares);
+                  const lockReasons = [
+                    t1Locked > 0 ? `T+1 冻结 ${shares(t1Locked)} 股` : null,
+                    p.reserved_shares > 0 ? `在途卖单预占 ${shares(p.reserved_shares)} 股` : null,
+                  ].filter((item): item is string => item !== null);
                   const roundedCost = roundDecimal(p.cost_price, 3);
                   const exactCost = decimal(p.cost_price, 3);
                   const hasExtraPrecision = exactCost !== roundedCost;
+                  const costAmount = multiplyDecimalByInt(p.cost_price, p.shares);
                   return (
                     <Fragment key={secKey}>
                       <DataTableRow
@@ -1110,11 +1110,18 @@ export function UnitDetail({
                           </span>
                         </td>
                         <td>
-                          {locked > 0 ? (
-                            <Tip content={`含 ${shares(locked)} 股 T+1 冻结不可卖`}>
+                          {lockReasons.length > 0 ? (
+                            <Tip content={`不可卖构成：${lockReasons.join("；")}`}>
                               <span className="inline-flex cursor-default items-center gap-1 font-mono text-body">
                                 {shares(p.sellable_shares)}
-                                <span className="rounded bg-overlay/[.05] px-1 text-2xs text-faint">T+1</span>
+                                {t1Locked > 0 && (
+                                  <span className="rounded bg-overlay/[.05] px-1 text-2xs text-faint">T+1</span>
+                                )}
+                                {p.reserved_shares > 0 && (
+                                  <span className="rounded bg-overlay/[.05] px-1 text-2xs text-muted-foreground">
+                                    预占 {shares(p.reserved_shares)}
+                                  </span>
+                                )}
                               </span>
                             </Tip>
                           ) : (
@@ -1122,16 +1129,6 @@ export function UnitDetail({
                               {shares(p.sellable_shares)}
                             </span>
                           )}
-                        </td>
-                        <td>
-                          <span
-                            className={cn(
-                              "font-mono",
-                              p.reserved_shares > 0 ? "font-semibold text-foreground" : "text-faint",
-                            )}
-                          >
-                            {shares(p.reserved_shares)}
-                          </span>
                         </td>
                         <td>
                           {hasExtraPrecision ? (
@@ -1145,6 +1142,11 @@ export function UnitDetail({
                               {roundedCost}
                             </span>
                           )}
+                        </td>
+                        <td>
+                          <span className="font-mono font-medium text-foreground tabular-nums">
+                            {yuan(costAmount)}
+                          </span>
                         </td>
                       </DataTableRow>
                       {expanded && <PositionLotsRow unitId={id} security={p.position.security} />}
