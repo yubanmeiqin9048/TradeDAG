@@ -210,7 +210,7 @@ export function FillsPage() {
                     active={sortState.sort === "time"}
                     order={sortState.order}
                     onSort={() => toggleSort("time")}
-                    className="sticky left-0 z-20 bg-card shadow-[inset_0_-1px_0_var(--border-soft)]"
+                    className="sticky left-0 z-20 bg-table-head shadow-[inset_0_-1px_0_var(--border-soft)]"
                   >
                     成交时间 / 交易日
                   </SortableHead>

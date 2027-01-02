@@ -1398,7 +1398,7 @@ it("支持折叠与展开收益曲线及风险剖析面板，并为明细表启�
   expect(firstBuyTh?.className).toContain("sticky");
   expect(firstBuyTh?.className).toContain("left-0");
   expect(firstBuyTh?.className).toContain("z-20");
-  expect(firstBuyTh?.className).toContain("bg-card");
+  expect(firstBuyTh?.className).toContain("bg-table-head");
   expect(firstBuyTd?.className).toContain("sticky");
   expect(firstBuyTd?.className).toContain("left-0");
   expect(firstBuyTd?.className).toContain("z-10");
@@ -1428,7 +1428,7 @@ it("总览四张明细宽表首列均启用不透明吸左表头与单元格", a
     expect(th?.className).toContain("sticky");
     expect(th?.className).toContain("left-0");
     expect(th?.className).toContain("z-20");
-    expect(th?.className).toContain("bg-card");
+    expect(th?.className).toContain("bg-table-head");
     expect(td?.className).toContain("sticky");
     expect(td?.className).toContain("left-0");
     expect(td?.className).toContain("z-10");

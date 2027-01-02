@@ -57,8 +57,8 @@ export function DataTableHeader({
     <thead
       className={cn(
         sticky
-          ? "sticky top-0 z-10 bg-card shadow-[inset_0_-1px_0_var(--border-soft)]"
-          : "border-b border-border-soft bg-card",
+          ? "sticky top-0 z-10 bg-table-head shadow-[inset_0_-1px_0_var(--border-soft)]"
+          : "border-b border-border-soft bg-table-head",
         className,
       )}
       {...props}
@@ -91,7 +91,7 @@ export function DataTableHead({
   return (
     <th
       className={cn(
-        "h-8 bg-overlay/[.018] px-3.5 text-2xs font-medium whitespace-nowrap text-faint first:pl-5 last:pr-5",
+        "h-8 bg-table-head px-3.5 text-2xs font-medium whitespace-nowrap text-faint first:pl-5 last:pr-5",
         numeric ? "text-right" : "text-left",
         className,
       )}

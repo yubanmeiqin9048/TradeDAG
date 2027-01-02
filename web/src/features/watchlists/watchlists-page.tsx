@@ -360,7 +360,7 @@ export function WatchlistsPage() {
                         active={memberSort.sort === "security"}
                         order={memberSort.order}
                         onSort={() => setMemberSort((prev) => nextSortState(prev, "security", "asc"))}
-                        className="sticky left-0 z-20 bg-card px-3 shadow-[inset_0_-1px_0_var(--border-soft)] first:pl-4 last:pr-4"
+                        className="sticky left-0 z-20 bg-table-head px-3 shadow-[inset_0_-1px_0_var(--border-soft)] first:pl-4 last:pr-4"
                       >
                         证券
                       </SortableHead>

@@ -1602,7 +1602,7 @@ function OpenPositionsTable({
     <DataTable containerClassName={containerClassName}>
       <DataTableHeader className="z-20">
         <tr>
-          <DataTableHead className="sticky left-0 z-20 bg-card shadow-[inset_0_-1px_0_var(--border-soft)]">证券 / 板块</DataTableHead>
+          <DataTableHead className="sticky left-0 z-20 bg-table-head shadow-[inset_0_-1px_0_var(--border-soft)]">证券 / 板块</DataTableHead>
             <DataTableHead>交易单元</DataTableHead>
             <DataTableHead>来源工作流</DataTableHead>
             <DataTableHead numeric>持仓 / 可卖</DataTableHead>
@@ -1777,7 +1777,7 @@ function BuyPerformanceTable({
             active={sort === "date"}
             order={order}
             onSort={() => onSort("date")}
-            className="sticky left-0 z-20 bg-card shadow-[inset_0_-1px_0_var(--border-soft)]"
+            className="sticky left-0 z-20 bg-table-head shadow-[inset_0_-1px_0_var(--border-soft)]"
           >
             买入日期
           </SortableHead>
@@ -1937,7 +1937,7 @@ function ClosedTradesTable({
             active={sort === "date"}
             order={order}
             onSort={() => onSort("date")}
-            className="sticky left-0 z-20 bg-card shadow-[inset_0_-1px_0_var(--border-soft)]"
+            className="sticky left-0 z-20 bg-table-head shadow-[inset_0_-1px_0_var(--border-soft)]"
           >
             卖出日期
           </SortableHead>
@@ -2092,7 +2092,7 @@ function AttributionTable({
     <DataTable containerClassName={containerClassName}>
       <DataTableHeader className="z-20">
         <tr>
-          <DataTableHead className="sticky left-0 z-20 bg-card shadow-[inset_0_-1px_0_var(--border-soft)]">{headLabel}</DataTableHead>
+          <DataTableHead className="sticky left-0 z-20 bg-table-head shadow-[inset_0_-1px_0_var(--border-soft)]">{headLabel}</DataTableHead>
             <SortableHead numeric active={sort === "trade_count"} order={order} onSort={() => onSort("trade_count")}>
               买/平 (持仓)
             </SortableHead>

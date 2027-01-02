@@ -2200,7 +2200,7 @@ it("历史回测列表页锁定外层一屏高度并在表内采用统一滚动�
     "sticky",
     "left-0",
     "z-20",
-    "bg-card",
+    "bg-table-head",
   );
   expect(reportLink.closest("td")).toHaveClass("sticky", "left-0", "z-10", "bg-card");
 

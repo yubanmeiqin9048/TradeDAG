@@ -514,7 +514,7 @@ export function PlansPage() {
                 <col className="w-[84px] @[880px]:w-[132px]" />
                 <col className={filter === "invalid" ? "w-[76px]" : "w-[112px]"} />
               </colgroup>
-              <thead className="sticky top-0 z-20 bg-inset/95 backdrop-blur-[2px]">
+              <thead className="sticky top-0 z-20 bg-inset">
                 <tr className="text-left text-2xs text-faint [&>th]:h-8 [&>th]:border-b [&>th]:border-border-soft [&>th]:px-2 [&>th]:font-medium [&>th:first-child]:pl-4 [&>th:last-child]:pr-4">
                   <th className="sticky left-0 z-20 bg-inset">计划号</th>
                   <th>状态</th>

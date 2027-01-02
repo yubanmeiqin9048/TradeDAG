@@ -679,7 +679,7 @@ function ExecutionTable<T>({
       <DataTable className="[&_td]:h-7">
         <DataTableHeader>
           <tr>
-            <DataTableHead className="sticky left-0 z-10 w-56 bg-card">指标</DataTableHead>
+            <DataTableHead className="sticky left-0 z-10 w-56 bg-table-head">指标</DataTableHead>
             {columns.map(({ id, heading }) => <DataTableHead key={id} numeric>{heading}</DataTableHead>)}
           </tr>
         </DataTableHeader>
@@ -1343,7 +1343,7 @@ export function BacktestCompareView({
                     <DataTable>
                       <DataTableHeader>
                         <tr>
-                          <DataTableHead className="sticky left-0 z-10 w-44 bg-card">指标</DataTableHead>
+                          <DataTableHead className="sticky left-0 z-10 w-44 bg-table-head">指标</DataTableHead>
                           {data.reports.map((rep, idx) => {
                             const isBaseline = effectiveBaselineId === rep.comparison_id;
                             return (

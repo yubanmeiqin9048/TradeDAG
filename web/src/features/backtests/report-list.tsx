@@ -526,7 +526,7 @@ export function BacktestReportListView({
                   active={sortState.sort === "created_at"}
                   order={sortState.order}
                   onSort={() => handleSort("created_at")}
-                  className={cn("sticky left-0 z-20 bg-card px-2.5 shadow-[inset_0_-1px_0_var(--border-soft)] 2xl:px-3.5", !hasSelectionColumn && "first:pl-3")}
+                  className={cn("sticky left-0 z-20 bg-table-head px-2.5 shadow-[inset_0_-1px_0_var(--border-soft)] 2xl:px-3.5", !hasSelectionColumn && "first:pl-3")}
                 >
                   报告 / 工作流
                 </SortableHead>

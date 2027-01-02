@@ -272,6 +272,7 @@
   --color-sidebar-inset: var(--sidebar-inset);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
+  --color-table-head: color-mix(in srgb, var(--overlay) 1.8%, var(--card));
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-scrim: var(--scrim);

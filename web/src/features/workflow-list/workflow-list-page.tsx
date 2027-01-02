@@ -574,8 +574,8 @@ export function WorkflowListPage({
           <Card className="overflow-hidden">
             <DataTable>
               <DataTableHeader sticky={false}>
-                <DataTableRow interactive={false} className="bg-inset/60">
-                  <DataTableHead className="sticky left-0 z-20 w-[24%] bg-inset pl-4">工作流</DataTableHead>
+                <DataTableRow interactive={false}>
+                  <DataTableHead className="sticky left-0 z-20 w-[24%] bg-table-head pl-4">工作流</DataTableHead>
                   <DataTableHead className="w-[40%]">触发入口与调度</DataTableHead>
                   <DataTableHead className="w-[24%]">提交许可（实盘 / 模拟）</DataTableHead>
                   <DataTableHead className="w-[12%] pr-4 text-right">操作</DataTableHead>
@@ -609,12 +609,12 @@ export function WorkflowListPage({
                     <Fragment key={w.workflow_id}>
                       <DataTableRow
                         className={cn(
-                          "group/row cursor-pointer transition-colors hover:bg-inset/50",
+                          "group/row cursor-pointer transition-colors hover:bg-overlay/[.02]",
                           w.archived && "opacity-70",
                         )}
                         onClick={() => openStudio(w.workflow_id, "edit")}
                       >
-                        <DataTableCell className="sticky left-0 z-10 bg-card py-3 pl-4 transition-colors group-hover/row:bg-inset">
+                        <DataTableCell className="sticky left-0 z-10 bg-card py-3 pl-4 transition-colors group-hover/row:bg-table-head">
                           <div className="flex items-center gap-2">
                             <Tip content={pinned ? "取消置顶" : "置顶工作流"}>
                               <button

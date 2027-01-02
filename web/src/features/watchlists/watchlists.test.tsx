@@ -141,7 +141,7 @@ describe("WatchlistsPage", () => {
 
     expect(await screen.findByText("贵州茅台")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: "证券" })).toHaveClass("sticky", "left-0", "z-20", "bg-card");
+    expect(screen.getByRole("columnheader", { name: "证券" })).toHaveClass("sticky", "left-0", "z-20", "bg-table-head");
     expect(screen.getByText(/early_strength: 88.2/)).toBeInTheDocument();
     expect(screen.getByText(/有 1 只成员入池时缺少有效报价/)).toBeInTheDocument();
     expect(screen.getByText("入池时缺少有效最新价")).toBeInTheDocument();

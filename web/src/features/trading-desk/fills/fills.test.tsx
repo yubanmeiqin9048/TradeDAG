@@ -355,7 +355,7 @@ it("成交明细页支持列头升/降序切换并重置回第 1 页", async () 
   );
 
   const timeHeader = screen.getByRole("columnheader", { name: "成交时间 / 交易日" });
-  expect(timeHeader).toHaveClass("sticky", "left-0", "z-20", "bg-card");
+  expect(timeHeader).toHaveClass("sticky", "left-0", "z-20", "bg-table-head");
   const firstRowCell = screen.getByRole("row", { name: /实盘主仓/ }).querySelector("td")!;
   expect(firstRowCell).toHaveClass("sticky", "left-0", "z-10", "bg-card");
 });
