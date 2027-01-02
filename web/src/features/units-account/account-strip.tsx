@@ -51,8 +51,8 @@ export function AccountStrip({
   onViewUnassigned,
   onRefreshed,
 }: {
-  account: BasicQuery<Account>;
-  unassigned: BasicQuery<Unassigned>;
+  account: BasicQuery<Account | null>;
+  unassigned: BasicQuery<Unassigned | null>;
   viewingUnassigned: boolean;
   onViewUnassigned: () => void;
   onRefreshed: () => void;
@@ -80,8 +80,7 @@ export function AccountStrip({
   const largeCashSyncDelta = hasCashSyncDelta && isLargeCashSyncDelta(cashSync.delta);
   const accountSnapshot = account.data;
   const unassignedAssets = unassigned.data;
-  const missing =
-    account.error && account.error.problem.code !== "not_found" ? account.error.problem.message : "尚无账户快照";
+  const missing = account.error ? account.error.problem.message : "尚无账户快照";
   const hasUnassignedCash = isPositiveDecimal(unassignedAssets?.cash);
   const hasUnassignedHoldings = (unassignedAssets?.holdings.length ?? 0) > 0;
   const projectedHoldingsUnknown =

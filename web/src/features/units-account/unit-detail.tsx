@@ -376,7 +376,7 @@ export function UnitDetail({
 }: {
   onCopy?: () => void;
   unit: Unit;
-  unassigned: BasicQuery<Unassigned>;
+  unassigned: BasicQuery<Unassigned | null>;
   onChanged: () => void;
   onOpenAllocate: () => void;
 }) {

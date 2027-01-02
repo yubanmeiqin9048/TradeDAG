@@ -73,6 +73,11 @@ function matchesTopics(
   return subscribed.some((topic) => incoming.includes(topic));
 }
 
+function isRecoverableQueryError(error: ApiError | null): boolean {
+  if (!error) return false;
+  return error.status === 0 || error.status >= 500;
+}
+
 export interface LiveQueryCoordinator {
   onConnected: (reconnected: boolean) => void;
   onDisconnected: () => void;
@@ -129,7 +134,7 @@ function attachLiveCoordinator(queryClient: QueryClient): LiveQueryCoordinator {
   function needsFallback(query: AnyWorkbenchQuery): boolean {
     if (!query.isActive() || !allowsFallbackPoll(query)) return false;
     const hasTopics = queryTopics(query).length > 0;
-    if (query.state.status === "error") return true;
+    if (query.state.status === "error" && isRecoverableQueryError(query.state.error)) return true;
     return !hasTopics || !liveConnected;
   }
 
@@ -227,7 +232,11 @@ function attachLiveCoordinator(queryClient: QueryClient): LiveQueryCoordinator {
         if (!topics.length) continue;
         if (reconnected) {
           invalidateAndRefresh(query);
-        } else if (query.isActive() && query.state.status === "error") {
+        } else if (
+          query.isActive() &&
+          query.state.status === "error" &&
+          isRecoverableQueryError(query.state.error)
+        ) {
           if (query.state.fetchStatus === "fetching") {
             dirtyHashes.add(query.queryHash);
           } else {

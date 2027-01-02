@@ -961,11 +961,17 @@ class WorkbenchLedger(ExternalSettlementMixin):
                 raise Rejected(Problem("insufficient_assets", "未分配持仓或可卖量已变化"))
         return remaining_cash, tuple(ExternalLotDeduction(lid, qty) for lid, qty in deductions.items())
 
+    def saved_fee_rule(self, tx: ReadTx) -> FeeRule | None:
+        """
+        读取已保存的账户费用规则，尚未配置时返回 None。
+        """
+        return self.store.get_fee_rule(tx)
+
     def fee_rule(self, tx: ReadTx) -> FeeRule:
         """
         读取用户明确设置的费用规则；新库尚未设置时不能按零费用规划。
         """
-        rule = self.store.get_fee_rule(tx)
+        rule = self.saved_fee_rule(tx)
         if rule is None:
             raise Rejected(Problem("missing_input", "尚未配置账户费用规则"))
         return rule

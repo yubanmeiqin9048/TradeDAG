@@ -41,8 +41,8 @@ export function AllocationSheet({
   preset: AllocationPreset | null;
   onClose: () => void;
   activeUnits: Unit[];
-  account: BasicQuery<Account>;
-  unassigned: BasicQuery<Unassigned>;
+  account: BasicQuery<Account | null>;
+  unassigned: BasicQuery<Unassigned | null>;
   onConfirmed: () => void;
 }) {
   const open = preset !== null;
@@ -83,8 +83,8 @@ function AllocationWorkflow({
 }: {
   preset: AllocationPreset;
   activeUnits: Unit[];
-  account: BasicQuery<Account>;
-  unassigned: BasicQuery<Unassigned>;
+  account: BasicQuery<Account | null>;
+  unassigned: BasicQuery<Unassigned | null>;
   onConfirmed: () => void;
   onClose: () => void;
 }) {

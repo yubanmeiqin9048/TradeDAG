@@ -12,10 +12,10 @@ import { UNKNOWN, beijingTime } from "@/shared/lib/format";
 import { cn } from "@/shared/lib/utils";
 
 export type Reconciliation = Awaited<ReturnType<typeof api.refreshAccount>>;
-export type Account = Awaited<ReturnType<typeof api.account>>;
+export type Account = NonNullable<Awaited<ReturnType<typeof api.account>>>;
 export type AccountResources = Awaited<ReturnType<typeof api.accountResources>>;
 export type ProjectionBasis = NonNullable<AccountResources["baseline"]>;
-export type Unassigned = Awaited<ReturnType<typeof api.unassigned>>;
+export type Unassigned = NonNullable<Awaited<ReturnType<typeof api.unassigned>>>;
 
 export type BasicQuery<T> = Pick<UseQueryResult<T, ApiError>, "data" | "error" | "isPending" | "refetch">;
 

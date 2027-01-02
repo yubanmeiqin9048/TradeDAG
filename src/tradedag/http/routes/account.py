@@ -43,9 +43,9 @@ router = APIRouter(prefix="/api/workbench", tags=["P05"])
 
 
 @router.get("/account", operation_id="account_snapshot")
-def account_snapshot(account: AccountDep) -> AccountSnapshot:
+def account_snapshot(account: AccountDep) -> AccountSnapshot | None:
     """
-    读取最近保存的终端实测账户快照，不触发外部采集。
+    读取最近保存的终端实测账户快照，尚未采集时返回 null，不触发外部采集。
     """
     return account.latest_account()
 
@@ -76,9 +76,9 @@ def refresh_account(coordinator: AccountOrchestrationDep) -> AccountReconciliati
 
 
 @router.get("/account/unassigned", operation_id="unassigned_assets")
-def unassigned_assets(account: AccountDep) -> Unassigned:
+def unassigned_assets(account: AccountDep) -> Unassigned | None:
     """
-    读取保存基准下的未分配资产及当前差异提示，不触发外部采集。
+    读取保存基准下的未分配资产及当前差异提示，尚未采集过账户快照时返回 null，不触发外部采集。
     """
     return account.latest_unassigned()
 

@@ -43,15 +43,12 @@ class AccountService:
         self.clock = clock
         self.store = store or AccountStore()
 
-    def latest_account(self) -> AccountSnapshot:
+    def latest_account(self) -> AccountSnapshot | None:
         """
-        页面只读最近保存的实测账户快照，未采集时明确返回缺失，不触发外部终端。
+        页面只读最近保存的实测账户快照，尚未采集时返回 None，不触发外部终端。
         """
         with self.uow.read() as tx:
-            account = self.latest_account_in_tx(tx)
-        if account is None:
-            raise Rejected(Problem("read_failed", "尚无账户快照，请主动刷新"))
-        return account
+            return self.latest_account_in_tx(tx)
 
     def latest_account_in_tx(self, tx: ReadTx) -> AccountSnapshot | None:
         """
@@ -178,22 +175,22 @@ class AccountService:
             environment="live",
         )
 
-    def latest_unassigned(self) -> Unassigned:
+    def latest_unassigned(self) -> Unassigned | None:
         """
-        在同一只读快照内读取已保存基准下的未分配资产与差异提示，不触发外部采集。
+        在同一只读快照内读取已保存基准下的未分配资产与差异提示，尚未采集过账户快照时返回 None，不触发外部采集。
         """
         with self.uow.read() as tx:
-            return self.unassigned_in_tx(tx)
+            return self.latest_unassigned_in_tx(tx)
 
-    def unassigned_in_tx(self, tx: ReadTx) -> Unassigned:
+    def latest_unassigned_in_tx(self, tx: ReadTx) -> Unassigned | None:
         """
-        在调用方事务内组合保存基准推算资源与交易单元账本，计算当前未分配资产视图。
+        在调用方事务内组合保存基准推算资源与交易单元账本，计算当前未分配资产视图；尚未采集过账户快照时返回 None。
         """
         account = self.saved_resources(tx)
         if account.baseline is None:
             snapshot = self.latest_account_in_tx(tx)
             if snapshot is None:
-                raise Rejected(Problem("read_failed", "尚无账户快照，请主动刷新"))
+                return None
             return self.ledger.unassigned_from_snapshot(tx, snapshot)
         units = {unit.unit_id: unit for unit in self.ledger.units(tx, ()) if unit.environment == "live"}
         unit_cash = sum((unit.cash - unit.reserved_cash for unit in units.values()), ZERO)
@@ -225,6 +222,15 @@ class AccountService:
             holdings=tuple(holdings),
             differences=tuple(sorted(differences)),
         )
+
+    def unassigned_in_tx(self, tx: ReadTx) -> Unassigned:
+        """
+        在调用方事务内读取用于归属预览或确认的未分配资产视图，尚未采集过账户快照时拒绝。
+        """
+        unassigned = self.latest_unassigned_in_tx(tx)
+        if unassigned is None:
+            raise Rejected(Problem("read_failed", "尚无账户快照，请主动刷新"))
+        return unassigned
 
     def preview_allocation(self, request: Allocation) -> AllocationView:
         """

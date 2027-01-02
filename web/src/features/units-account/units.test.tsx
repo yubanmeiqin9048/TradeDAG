@@ -1325,3 +1325,38 @@ it("窄窗 <900px 下点击交易单元打开右侧详情抽屉", async () => {
   expect(drawer.getByRole("heading", { name: "交易单元详情" })).toBeInTheDocument();
   expect(await drawer.findByRole("heading", { name: "动量主仓" })).toBeInTheDocument();
 });
+
+it("尚无账户快照且未配置交易费率时，接口返回 null 展示正常空态且不出现读取失败报错", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/units")) return Response.json({ items: [], total: 0, refreshed_at: NOW });
+      if (path.endsWith("/account")) return Response.json(null);
+      if (path.endsWith("/account/unassigned")) return Response.json(null);
+      if (path.endsWith("/account/reconciliation")) return Response.json(null);
+      if (path.endsWith("/account/fee-rule")) return Response.json(null);
+      if (path.endsWith("/account/resources")) {
+        return Response.json({
+          baseline: null,
+          available_cash: null,
+          holdings: [],
+          issues: [{ scope: "all", security: null, reason: "尚无账户核对基准" }],
+          cash_sync: null,
+        });
+      }
+      return Response.json({ items: [], total: 0, refreshed_at: NOW });
+    }),
+  );
+
+  const view = render(<UnitsPage embedded tab="unassigned" />);
+  expect((await screen.findAllByText("尚无账户快照")).length).toBeGreaterThanOrEqual(3);
+  expect(screen.queryByText("未分配资产读取失败")).not.toBeInTheDocument();
+  expect(screen.queryByText("账户快照读取失败")).not.toBeInTheDocument();
+  expect(screen.queryByText("没有未分配持仓")).not.toBeInTheDocument();
+
+  view.rerender(<UnitsPage embedded tab="fee-rule" />);
+  expect(await screen.findByText("未配置")).toBeInTheDocument();
+  expect(screen.getByLabelText(/^佣金费率/)).toHaveValue("");
+  expect(screen.queryByText("A 股交易费用读取失败")).not.toBeInTheDocument();
+});

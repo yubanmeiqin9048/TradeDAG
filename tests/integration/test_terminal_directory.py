@@ -37,7 +37,9 @@ def test_empty_plugin_environment_keeps_workbench_available(tmp_path: Path) -> N
             and terminal["service_state"] == "limited"
         )
         assert http.get("/api/workbench/formulas").json()["total"] == len(BUILTIN_FORMULAS)
-        assert http.get("/api/workbench/account").status_code == 503
+        account_response = http.get("/api/workbench/account")
+        assert account_response.status_code == 200
+        assert account_response.json() is None
 
 
 SOURCE = """from tradedag_sdk import ConfigField

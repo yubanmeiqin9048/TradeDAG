@@ -51,8 +51,8 @@ export function UnassignedDetail({
   onAllocateAll,
   onAllocateHolding,
 }: {
-  account: BasicQuery<Account>;
-  unassigned: BasicQuery<Unassigned>;
+  account: BasicQuery<Account | null>;
+  unassigned: BasicQuery<Unassigned | null>;
   canAllocate: boolean;
   onAllocateAll: () => void;
   onAllocateHolding: (holding: Account["holdings"][number]) => void;
@@ -89,7 +89,7 @@ export function UnassignedDetail({
               </div>
             }
           />
-          {unassigned.isPending && !u ? (
+          {unassigned.isPending && u === undefined ? (
             <TableSkeleton rows={3} />
           ) : unassigned.error && !u ? (
             <EmptyState
@@ -103,7 +103,15 @@ export function UnassignedDetail({
                 </Button>
               }
             />
-          ) : u && u.holdings.length > 0 ? (
+          ) : !u ? (
+            <EmptyState
+              compact
+              icon={AlertTriangle}
+              tone="warn"
+              title="尚无账户快照"
+              description="点击顶部「刷新账户」从下单终端采集最新快照后查看未分配资产"
+            />
+          ) : u.holdings.length > 0 ? (
             <Table
               maxHeight="max-h-[300px]"
               head={canAllocate ? ["证券", "持仓（股）", "可卖（股）", "操作"] : ["证券", "持仓（股）", "可卖（股）"]}
@@ -153,9 +161,9 @@ export function UnassignedDetail({
             hint="下单终端最近一次账户快照"
             aside={a && `收到于 ${beijingDateTime(a.received_at)}`}
           />
-          {account.isPending && !a ? (
+          {account.isPending && a === undefined ? (
             <TableSkeleton rows={3} />
-          ) : account.error && account.error.problem.code !== "not_found" && !a ? (
+          ) : account.error && !a ? (
             <EmptyState
               compact
               tone="warn"
@@ -373,7 +381,7 @@ function FeeEstimateSample({
   );
 }
 
-export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | undefined; onSaved: () => void; unitId?: string }) {
+export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | null | undefined; onSaved: () => void; unitId?: string }) {
   const base = rule ?? EMPTY_FEE;
   const [draft, setDraft] = useState<FeeRule>(base);
   const [sampleYuan, setSampleYuan] = useState<number>(50000);

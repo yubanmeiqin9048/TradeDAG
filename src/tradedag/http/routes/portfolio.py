@@ -377,12 +377,12 @@ def external_trades(
 
 
 @router.get("/account/fee-rule", operation_id="get_fee_rule")
-def get_fee_rule(ledger: LedgerDep) -> FeeRule:
+def get_fee_rule(ledger: LedgerDep) -> FeeRule | None:
     """
-    查询账户级实盘交易费用规则。
+    查询账户级实盘交易费用规则，尚未配置时返回 null。
     """
     with ledger.uow.read() as tx:
-        return ledger.fee_rule(tx)
+        return ledger.saved_fee_rule(tx)
 
 
 @router.put("/account/fee-rule", operation_id="set_fee_rule")

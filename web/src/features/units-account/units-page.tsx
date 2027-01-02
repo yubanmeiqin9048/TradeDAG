@@ -138,8 +138,6 @@ export function UnitsPage({
       ? undefined
       : (list.find((u) => u.unit_id === unitId) ?? list[0]);
 
-  const feeMissing = !fee.data && fee.error?.problem.code === "missing_input";
-
   const totalOccupied = visible.reduce((n, u) => n + u.occupied_holding_quota, 0);
   const totalMax = visible.reduce((n, u) => n + u.config.max_holdings, 0);
   const cashLabel = filter === "simulated" ? "模拟现金" : "实盘现金";
@@ -223,8 +221,8 @@ export function UnitsPage({
       ) : viewingFee ? (
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto bg-inset/40 p-3 sm:p-4 dark:bg-background">
           {accountStrip}
-          {fee.data || feeMissing ? (
-            <FeeCard key={JSON.stringify(fee.data ?? null)} rule={fee.data} onSaved={() => void fee.refetch()} />
+          {fee.data !== undefined ? (
+            <FeeCard key={JSON.stringify(fee.data)} rule={fee.data} onSaved={() => void fee.refetch()} />
           ) : fee.isPending ? (
             <Card className="mx-auto w-full max-w-4xl shrink-0 overflow-hidden">
               <CardHeader title="A 股交易费用" hint="实盘统一费率与虚拟单元初始费率" />

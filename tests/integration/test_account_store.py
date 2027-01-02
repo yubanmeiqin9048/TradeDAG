@@ -464,8 +464,8 @@ def test_account_service_saved_only_reads_projection_blockers_and_own_reservatio
     assert not hasattr(account, "reconcile_account")
     assert not hasattr(account, "require_account_allocation")
 
-    with pytest.raises(Rejected, match="尚无账户快照"):
-        account.latest_account()
+    assert account.latest_account() is None
+    assert account.latest_unassigned() is None
     assert account.latest_reconciliation() is None
     with db.read() as tx:
         empty = account.account_resources(tx)

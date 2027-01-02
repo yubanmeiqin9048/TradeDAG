@@ -50,8 +50,14 @@ def test_official_assembly_has_builtin_formulas_but_no_account_evidence(tmp_path
         assert http.get("/openapi.json").json() == openapi_contract()
         assert http.get("/api/workbench/formulas").json()["total"] == len(BUILTIN_FORMULAS)
         result = http.get("/api/workbench/account")
-        assert result.status_code == 503
-        assert result.json()["code"] == "read_failed"
+        assert result.status_code == 200
+        assert result.json() is None
+        unassigned = http.get("/api/workbench/account/unassigned")
+        assert unassigned.status_code == 200
+        assert unassigned.json() is None
+        fee_rule = http.get("/api/workbench/account/fee-rule")
+        assert fee_rule.status_code == 200
+        assert fee_rule.json() is None
 
 
 def test_upgrade_installs_missing_limit_status_once_and_preserves_user_edit(tmp_path: Path) -> None:

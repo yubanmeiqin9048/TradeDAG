@@ -3,6 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { ApiError } from "@/shared/api/client";
 import { statusQueryOptions } from "@/shared/api/queries";
 import { api, type ServiceStatus } from "@/shared/api/resources";
 import { LiveProvider } from "@/shared/hooks/use-live";
@@ -434,4 +435,55 @@ it("多组件订阅相同 statusQueryOptions 共享缓存并自动去重，无�
   expect(spy).toHaveBeenCalledTimes(1);
   expect(result.current.first.data).toEqual(statuses);
   expect(result.current.second.data).toEqual(statuses);
+});
+
+it("SSE 已连接时，4xx 确定性错误不触发 5 秒轮询重试，5xx 可恢复错误仍按 5 秒重试", async () => {
+  vi.useFakeTimers();
+  const loadNotFound = vi.fn(async () => {
+    throw new ApiError(404, { code: "not_found", message: "记录不存在" });
+  });
+  const loadServerError = vi.fn(async () => {
+    throw new ApiError(503, { code: "read_failed", message: "数据库读取失败" });
+  });
+  const { wrapper } = createWrapper();
+
+  renderHook(
+    () => ({
+      notFound: useQuery(
+        workbenchQueryOptions({
+          queryKey: ["test", "404-no-poll"],
+          queryFn: loadNotFound,
+          topics: ["account"],
+        }),
+      ),
+      serverError: useQuery(
+        workbenchQueryOptions({
+          queryKey: ["test", "503-poll"],
+          queryFn: loadServerError,
+          topics: ["account"],
+        }),
+      ),
+    }),
+    { wrapper },
+  );
+  await act(async () => {});
+  expect(loadNotFound).toHaveBeenCalledTimes(1);
+  expect(loadServerError).toHaveBeenCalledTimes(1);
+
+  const source = FakeEventSource.instances[0]!;
+  await act(async () => source.emit("open"));
+  expect(loadNotFound).toHaveBeenCalledTimes(1);
+  expect(loadServerError).toHaveBeenCalledTimes(2);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(FALLBACK_POLL_MS);
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(FALLBACK_POLL_MS);
+  });
+  expect(loadNotFound).toHaveBeenCalledTimes(1);
+  expect(loadServerError).toHaveBeenCalledTimes(4);
+
+  await act(async () => source.emit("change", '["account"]'));
+  expect(loadNotFound).toHaveBeenCalledTimes(2);
 });
