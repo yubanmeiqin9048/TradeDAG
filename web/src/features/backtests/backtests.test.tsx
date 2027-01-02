@@ -1057,13 +1057,23 @@ it("报告详情页醒目展示锁定修订、假设与降级/停牌警示横幅
 
   expect(await screen.findByRole("heading", { name: "双图精调正式报告" }, { timeout: 5000 })).toBeInTheDocument();
 
-  // 打开回测配置抽屉核对锁定修订与撮合参数
+  // 打开回测配置抽屉核对锁定修订、近似开关与可折叠费用明细
   await user.click(screen.getByRole("button", { name: /回测配置/ }));
   const configDialog = await screen.findByRole("dialog", { name: /回测配置/ });
+  expect(within(configDialog).getByText("已锁定快照")).toBeInTheDocument();
   expect(within(configDialog).getByText("早盘竞价主图")).toBeInTheDocument();
   expect(within(configDialog).getByText("午盘止损副图")).toBeInTheDocument();
   expect(within(configDialog).getByText(/r-A1B2/)).toBeInTheDocument();
   expect(within(configDialog).getByText(/精细模式（缺分笔自动降级）/)).toBeInTheDocument();
+  expect(within(configDialog).getByText("历史数据近似")).toBeInTheDocument();
+  expect(within(configDialog).getByText("已开启 3 项")).toBeInTheDocument();
+
+  // 多单元时费用规则默认折叠并提供摘要，展开后可查看完整股/ETF 费率
+  const feeTriggers = within(configDialog).getAllByRole("button", { name: /费用规则/ });
+  expect(feeTriggers.length).toBeGreaterThanOrEqual(2);
+  await user.click(feeTriggers[0]!);
+  expect(await within(configDialog).findByText("场内 ETF 佣金 / 最低")).toBeInTheDocument();
+
   fireEvent.keyDown(configDialog, { key: "Escape" });
 
   // 总览展示紧凑摘要条、8 项 KPI 与联动主副图（水下回撤/每日仓位/每日盈亏）
