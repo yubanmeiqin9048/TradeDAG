@@ -16,7 +16,14 @@ import { Button } from "@/shared/ui/button";
 import { Card, CardHeader } from "@/shared/ui/card";
 import { Checkbox } from "@/shared/ui/checkbox";
 import { CountBadge } from "@/shared/ui/count-badge";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/shared/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/shared/ui/dialog";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
@@ -654,15 +661,20 @@ export function WatchlistsPage() {
               </div>
             </div>
             {createAct.error && <ErrorBanner error={createAct.error} />}
-            <div className="flex justify-end gap-2 pt-2">
-              <Button variant="secondary" onClick={() => setCreateOpen(false)}>
-                取消
-              </Button>
-              <Button onClick={() => void handleCreate()} disabled={!newName.trim() || createAct.pending}>
-                创建
-              </Button>
-            </div>
           </div>
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={() => setCreateOpen(false)}>
+              取消
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => void handleCreate()}
+              disabled={!newName.trim() || createAct.pending}
+            >
+              创建
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -699,18 +711,20 @@ export function WatchlistsPage() {
             </label>
             {addError && <p className="text-xs text-fail-fg">{addError}</p>}
             {addMembersAct.error && <ErrorBanner error={addMembersAct.error} />}
-            <div className="flex justify-end gap-2 pt-2">
-              <Button variant="secondary" onClick={closeAddDialog}>
-                取消
-              </Button>
-              <Button
-                onClick={() => void handleManualAdd()}
-                disabled={!addInput.trim() || addMembersAct.pending}
-              >
-                添加
-              </Button>
-            </div>
           </div>
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={closeAddDialog}>
+              取消
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => void handleManualAdd()}
+              disabled={!addInput.trim() || addMembersAct.pending}
+            >
+              添加
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -727,15 +741,20 @@ export function WatchlistsPage() {
               onChange={(e) => setRenameText(e.target.value)}
             />
             {renameAct.error && <ErrorBanner error={renameAct.error} />}
-            <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setRenameTarget(null)}>
-                取消
-              </Button>
-              <Button onClick={() => void handleRename()} disabled={!renameText.trim() || renameAct.pending}>
-                保存
-              </Button>
-            </div>
           </div>
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={() => setRenameTarget(null)}>
+              取消
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => void handleRename()}
+              disabled={!renameText.trim() || renameAct.pending}
+            >
+              保存
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

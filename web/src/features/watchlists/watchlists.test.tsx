@@ -150,7 +150,9 @@ describe("WatchlistsPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
     fireEvent.change(await screen.findByLabelText("股票代码"), { target: { value: "600036" } });
-    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    const addSubmit = screen.getByRole("button", { name: "添加" });
+    expect(addSubmit).toHaveClass("bg-primary");
+    fireEvent.click(addSubmit);
     await waitFor(() =>
       expect(addSpy).toHaveBeenCalledWith("wl-daily", {
         securities: [{ market: "SH", code: "600036" }],
@@ -169,7 +171,9 @@ describe("WatchlistsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "新建股票池" }));
     fireEvent.change(await screen.findByLabelText("股票池名称"), { target: { value: "尾盘备选池" } });
     fireEvent.click(screen.getByRole("button", { name: /长期有效/ }));
-    fireEvent.click(screen.getByRole("button", { name: "创建" }));
+    const createSubmit = screen.getByRole("button", { name: "创建" });
+    expect(createSubmit).toHaveClass("bg-primary");
+    fireEvent.click(createSubmit);
     await waitFor(() =>
       expect(createSpy).toHaveBeenCalledWith({
         name: "尾盘备选池",

@@ -65,8 +65,10 @@ export function ComparisonPicker({
             </fieldset>
           ))}
           <DialogFooter>
-            <Button variant="secondary" onClick={() => setSelection(null)}>取消</Button>
+            <Button type="button" variant="secondary" onClick={() => setSelection(null)}>取消</Button>
             <Button
+              type="button"
+              variant="primary"
               disabled={!selection || selection.length < 2}
               onClick={() => {
                 if (selection) onCompare(selection);
