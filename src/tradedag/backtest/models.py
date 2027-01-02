@@ -1538,9 +1538,9 @@ type FillDifference = Literal["presence", "shares", "amount", "weighted_price", 
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
-class BacktestFillDiff:
+class BacktestFillComparison:
     """
-    共同完整交易日内所选视角的成交差异。证券按市场与代码识别。
+    共同完整交易日内所选视角的逐日成交对照项，涵盖完全一致与存在差异的成交。证券按市场与代码识别。
     """
 
     trading_date: Annotated[date, Field(description="成交交易日")]
@@ -1551,11 +1551,11 @@ class BacktestFillDiff:
     side: Annotated[Side, Field(description="买卖方向")]
     values: Annotated[
         dict[str, BacktestFillAggregate | None],
-        Field(description="按 comparison_id 映射的实际成交汇总，空值表示该报告在此分组中无成交"),
+        Field(description="按 comparison_id 映射的实际成交汇总，空值表示该对象在此分组中无成交"),
     ]
     differences: Annotated[
         tuple[FillDifference, ...],
-        Field(description="各视角间的差异项，presence 表示仅部分视角有成交"),
+        Field(description="各视角间的差异项；为空表示全部视角成交完全一致，presence 表示仅部分视角有成交"),
     ]
     split_only: Annotated[bool, Field(description="是否仅原单数或成交笔数不同，量、额、加权均价与费用均相同")]
 
@@ -1608,7 +1608,10 @@ class BacktestCommonPeriod:
     comparable_unit_ids: Annotated[
         tuple[str, ...], Field(description="纯组合对比时所有报告均有的单元标识，含单元对比时为空")
     ]
-    fill_diffs: Annotated[tuple[BacktestFillDiff, ...], Field(description="共同区间内各视角的成交差异，含纯拆分")]
+    fill_comparisons: Annotated[
+        tuple[BacktestFillComparison, ...],
+        Field(description="共同区间内各视角的逐日成交对照，包含一致项与各类差异项"),
+    ]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -1672,7 +1675,7 @@ __all__ = [
     "BacktestEquityPoint",
     "BacktestExposure",
     "BacktestFillAggregate",
-    "BacktestFillDiff",
+    "BacktestFillComparison",
     "BacktestFillRecord",
     "BacktestFineFallback",
     "BacktestHoldingSummary",

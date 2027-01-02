@@ -2055,7 +2055,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
             },
           ],
           comparable_unit_ids: ["u-1"],
-          fill_diffs: [
+          fill_comparisons: [
             {
               trading_date: "2026-10-15",
               unit_id: "u-1",
@@ -2064,6 +2064,24 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
               values: { "bt-c1": fill, "bt-c2": { ...fill, fill_count: 2 }, "bt-c3": fill },
               differences: ["fill_count"],
               split_only: true,
+            },
+            {
+              trading_date: "2026-10-15",
+              unit_id: "u-1",
+              security: { market: "SZ", code: "000001", name: "平安银行" },
+              side: "buy",
+              values: { "bt-c1": fill, "bt-c2": fill, "bt-c3": fill },
+              differences: [],
+              split_only: false,
+            },
+            {
+              trading_date: "2026-10-16",
+              unit_id: "u-1",
+              security: { market: "SH", code: "601872", name: "招商轮船" },
+              side: "buy",
+              values: { "bt-c1": null, "bt-c2": fill, "bt-c3": null },
+              differences: ["presence"],
+              split_only: false,
             },
             {
               trading_date: "2026-10-30",
@@ -2195,19 +2213,37 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(within(fillSection).getByText("共同区间外")).toBeInTheDocument();
     expect(within(fillSection).getByText(/2 单 · 成交 3 笔/)).toHaveTextContent("2026-11-15");
     expect(within(fillSection).getByText(/1 单 · 成交 0 笔/)).toHaveTextContent("2026-09-01");
+    expect(within(fillSection).getByText("2026-10-15")).toBeInTheDocument();
+    expect(within(fillSection).getByText("2026-10-16")).toBeInTheDocument();
+    expect(within(fillSection).queryByText("2026-10-30")).not.toBeInTheDocument();
+    expect(within(fillSection).getAllByText("平安银行").length).toBeGreaterThan(0);
+    expect(within(fillSection).getByText("招商轮船")).toBeInTheDocument();
+    expect(within(fillSection).getByText("独有")).toBeInTheDocument();
+
+    await user.click(within(fillSection).getByRole("switch", { name: "仅看成交差异" }));
+    expect(within(fillSection).queryByText("2026-10-15")).not.toBeInTheDocument();
+    expect(within(fillSection).getByText("2026-10-16")).toBeInTheDocument();
+
+    await user.click(within(fillSection).getByRole("button", { name: "含同股量价" }));
+    expect(within(fillSection).getByText("2026-10-15")).toBeInTheDocument();
+    expect(within(fillSection).getByText(/另有 1 项一致/)).toBeInTheDocument();
+
+    await user.click(within(fillSection).getByRole("button", { name: /展开 2026-10-15/ }));
     expect(within(fillSection).getByText("仅拆分不同 · 成交笔数")).toBeInTheDocument();
+    expect(within(fillSection).getAllByText("10.416667")).toHaveLength(3);
+    expect(within(fillSection).getAllByText("3,125.00")).toHaveLength(3);
+
+    await user.click(within(fillSection).getByRole("button", { name: "卖出" }));
+    expect(within(fillSection).getByText("2026-10-30")).toBeInTheDocument();
+    expect(within(fillSection).queryByText("2026-10-16")).not.toBeInTheDocument();
+    await user.click(within(fillSection).getByRole("button", { name: /展开 2026-10-30/ }));
     expect(within(fillSection).getByText("部分对象无成交")).toBeInTheDocument();
-    expect(within(fillSection).getByText("无成交")).toBeInTheDocument();
-    const splitOrder = within(fillSection).getAllByRole("row")[2]!;
-    for (const value of ["精细分笔严苛费率报告", "300", "3,125.00", "10.416667", "5.03", "2"]) {
-      expect(within(splitOrder).getByText(value)).toBeInTheDocument();
-    }
 
     const refresh = screen.getByRole("button", { name: "刷新回测对比数据" });
     const unavailable = buildComparisonFixture("SZ399006");
     compareSpy.mockResolvedValueOnce({
       ...unavailable,
-      common_period: { ...unavailable.common_period!, comparable_unit_ids: [], fill_diffs: [] },
+      common_period: { ...unavailable.common_period!, comparable_unit_ids: [], fill_comparisons: [] },
     });
     await user.click(refresh);
     expect(await screen.findByText(/没有标识相同的回测单元/)).toBeInTheDocument();

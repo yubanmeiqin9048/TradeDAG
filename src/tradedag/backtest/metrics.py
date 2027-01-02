@@ -711,7 +711,7 @@ def _common_period(
         execution_by_target={rid: perf.analysis.execution for rid, perf in period_performances.items()},
         outside_periods=outside_periods,
         comparable_unit_ids=tuple(sorted(unit_ids)) if unit_ids is not None else (),
-        fill_diffs=compare_fills(fills_by_report, common_days, unit_ids),
+        fill_comparisons=compare_fills(fills_by_report, common_days, unit_ids),
     )
 
 

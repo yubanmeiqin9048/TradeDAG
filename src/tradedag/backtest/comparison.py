@@ -7,7 +7,7 @@ from decimal import Decimal
 
 from tradedag_sdk.types import Security, Side
 
-from tradedag.backtest.models import BacktestFillAggregate, BacktestFillDiff, FillDifference
+from tradedag.backtest.models import BacktestFillAggregate, BacktestFillComparison, FillDifference
 from tradedag.trading.models import FillRecord
 
 type _FillKey = tuple[date, str | None, Security, Side]
@@ -35,11 +35,12 @@ def compare_fills(
     fills_by_report: Mapping[str, Sequence[FillRecord]],
     trading_days: set[date],
     unit_ids: set[str] | None,
-) -> tuple[BacktestFillDiff, ...]:
+) -> tuple[BacktestFillComparison, ...]:
     """
-    在共同完整交易日内对齐实际成交。指定共同单元时逐单元比较，传入 None 时按各视角的已筛选成交汇总。
+    在共同完整交易日内对齐全部实际成交并标记差异。指定共同单元时逐单元比较，传入 None 时按各视角的已筛选成交汇总。
     """
     groups: dict[_FillKey, dict[str, BacktestFillAggregate]] = defaultdict(dict)
+    names: dict[tuple[str, str], str] = {}
     for report_id, fills in fills_by_report.items():
         buckets: dict[_FillKey, list[FillRecord]] = defaultdict(list)
         for fill in fills:
@@ -47,31 +48,34 @@ def compare_fills(
                 continue
             if unit_ids is not None and fill.position.unit_id not in unit_ids:
                 continue
+            security = fill.position.security
+            if security.name:
+                names.setdefault((security.market, security.code), security.name)
             unit_id = fill.position.unit_id if unit_ids is not None else None
-            buckets[fill.trading_date, unit_id, fill.position.security, fill.side].append(fill)
+            buckets[fill.trading_date, unit_id, security, fill.side].append(fill)
         for key, bucket in buckets.items():
             groups[key][report_id] = _aggregate(bucket)
 
     fields: tuple[FillDifference, ...] = ("shares", "amount", "weighted_price", "fees", "order_count", "fill_count")
-    rows: list[BacktestFillDiff] = []
+    rows: list[BacktestFillComparison] = []
     for key in sorted(groups, key=_sort_key):
         group = groups[key]
         differences: list[FillDifference] = []
         if len(group) < len(fills_by_report):
             differences.append("presence")
         differences.extend(field for field in fields if len({getattr(v, field) for v in group.values()}) > 1)
-        if not differences:
-            continue
         day, unit_id, security, side = key
+        resolved_name = security.name or names.get((security.market, security.code))
+        resolved_security = Security(security.market, security.code, resolved_name)
         rows.append(
-            BacktestFillDiff(
+            BacktestFillComparison(
                 trading_date=day,
                 unit_id=unit_id,
-                security=security,
+                security=resolved_security,
                 side=side,
                 values={report_id: group.get(report_id) for report_id in fills_by_report},
                 differences=tuple(differences),
-                split_only=set(differences) <= {"order_count", "fill_count"},
+                split_only=bool(differences) and set(differences) <= {"order_count", "fill_count"},
             )
         )
     return tuple(rows)

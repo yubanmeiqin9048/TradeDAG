@@ -2279,7 +2279,11 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
         ]
         assert cmp_body["aligned_series"][0]["nav_by_report"][rep3_id] is None
         assert cmp_body["aligned_series"][1]["nav_by_report"][rep3_id] is not None
-        (split,) = [row for row in cmp_body["common_period"]["fill_diffs"] if row["unit_id"] == uid_etf]
+        (split,) = [
+            row
+            for row in cmp_body["common_period"]["fill_comparisons"]
+            if row["unit_id"] == uid_etf and row["differences"]
+        ]
         assert split["trading_date"] == D3.isoformat()
         assert split["split_only"] and split["differences"] == ["fill_count"]
         assert split["values"][rep2_id]["fill_count"] == 1
@@ -2333,10 +2337,10 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
         config = {row["key"]: row["values"] for row in compared["config_diffs"]}
         assert u2["name"] not in config["unit_capital"][keys[0]]
         assert u1["name"] not in config["unit_capital"][keys[1]]
-        differences = compared["common_period"]["fill_diffs"]
-        assert differences and all(d["unit_id"] is None for d in differences)
-        for diff in differences:
-            values = diff["values"]
+        comparisons = compared["common_period"]["fill_comparisons"]
+        assert comparisons and all(d["unit_id"] is None for d in comparisons)
+        for item in comparisons:
+            values = item["values"]
             assert (values[keys[0]] is None) != (values[keys[1]] is None)
             assert values[keys[2]] == (values[keys[0]] or values[keys[1]])
 

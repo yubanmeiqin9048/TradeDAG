@@ -238,7 +238,7 @@ def test_compare_rebases_previous_equity_benchmark_and_carries_buy_lots(count: i
     assert metrics["stamp_tax_fees"]["first"] == Decimal("0.45")
     expected_turnover = (Decimal(900 * 125) / Decimal("20284.53")).quantize(Decimal("0.000001"))
     assert metrics["annualized_turnover"]["first"] == expected_turnover
-    (diff,) = period.fill_diffs
+    (diff,) = period.fill_comparisons
     assert diff.trading_date == DAY3 and diff.side == "sell"
     assert diff.differences == ("presence",)
     assert len(diff.values) == count and diff.values["1"] is None
@@ -343,20 +343,25 @@ def test_compare_excludes_intraday_close_and_nonmatching_units_without_zero_fill
     assert period.aligned_series[0].benchmark_nav is None
     assert period.outside_periods["b"] == (BacktestOutsidePeriod((DAY3,), 0, 0),)
     assert period.execution_by_target["a"].submitted_order_count == 0
-    assert not period.fill_diffs
+    assert not period.fill_comparisons
     different = _report("c", (DAY3,), unit=replace(UNIT, unit_id="another"))
     period = _compare(first, different).common_period
-    assert period is not None and not period.comparable_unit_ids and not period.fill_diffs
+    assert period is not None and not period.comparable_unit_ids and not period.fill_comparisons
     assert _compare(partial, different).common_period is None
     assert _compare(first, _report("d", (DAY4,))).common_period is None
 
 
-def test_fill_diff_aggregates_partial_fills_and_separates_economic_changes_from_splits() -> None:
+def test_fill_comparison_retains_identical_fills_and_separates_economic_changes_from_splits() -> None:
     second = replace(BUY, fill_id="second", shares=200, price=Decimal(11), amount=Decimal(2200), fee=Decimal("0.02"))
     renamed = replace(BUY, position=PositionKey(UNIT.unit_id, Security("SH", "600000", "浦发银行")), workflow_id="wf2")
     split = replace(second, order_id="second-order")
     identical = replace(renamed, shares=300, amount=Decimal(3200), price=Decimal(3200) / 300, fee=Decimal("5.03"))
-    assert not compare_fills({"a": (BUY,), "b": (renamed,)}, {DAY1}, {UNIT.unit_id})
+    (matched,) = compare_fills({"a": (BUY,), "b": (renamed,)}, {DAY1}, {UNIT.unit_id})
+    assert matched.differences == ()
+    assert not matched.split_only
+    assert matched.security.name == "浦发银行"
+    assert matched.values["a"] is not None and matched.values["b"] is not None
+    assert matched.values["a"].shares == matched.values["b"].shares == 100
     (row,) = compare_fills({"a": (BUY, second), "b": (identical,)}, {DAY1}, {UNIT.unit_id})
     assert row.split_only and row.differences == ("fill_count",)
     a, b = row.values["a"], row.values["b"]

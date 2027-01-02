@@ -12,14 +12,12 @@ import {
   type ComparedBacktestReport,
 } from "@/shared/api/resources";
 import { useChartDateAxis, useChartSize, type ChartHoverSync } from "@/shared/components/chart-date-axis";
-import { SecurityLabel } from "@/shared/components/security-label";
 import { Badge } from "@/shared/ui/badge";
 import { Banner, ErrorBanner } from "@/shared/ui/banner";
 import { Button } from "@/shared/ui/button";
 import { Card, CardHeader } from "@/shared/ui/card";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
-import { PaginationBar, paginateItems, usePagination } from "@/shared/ui/pagination";
 import { RefreshButton } from "@/shared/ui/refresh-button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Skeleton } from "@/shared/ui/skeleton";
@@ -34,12 +32,11 @@ import {
 } from "@/shared/ui/table";
 import { HelpTip } from "@/shared/ui/tooltip";
 import { compareDecimal, parseSignedDecimal, subtractDecimal } from "@/shared/lib/decimal";
-import { UNKNOWN, roundDecimal, shares, yuan } from "@/shared/lib/format";
+import { UNKNOWN, roundDecimal, yuan } from "@/shared/lib/format";
 import { refetchAll, workbenchQueryOptions } from "@/shared/lib/query";
 import { useOrigin } from "@/shared/lib/return-link";
 import type { BacktestCompareTab } from "@/shared/lib/search";
 import { cn } from "@/shared/lib/utils";
-import { SidePill } from "@/features/trading-desk/plans/helpers";
 
 import {
   CUSTOM_ETF_OPTION,
@@ -56,6 +53,7 @@ import {
 } from "./helpers";
 import { niceTicks } from "./charts";
 import { ComparisonPicker } from "./comparison-picker";
+import { FillComparisonSection } from "./fill-comparison";
 
 interface SeriesStyle {
   readonly stroke: string;
@@ -683,9 +681,6 @@ function formatMetricDelta(
   return { text: `Δ ${rawText}`, toneClass };
 }
 
-type CommonPeriod = NonNullable<BacktestComparisonResponse["common_period"]>;
-type FillDiff = CommonPeriod["fill_diffs"][number];
-
 function executionRate(rate: string | null | undefined, count?: number, total?: number) {
   if (rate == null) return <span className="text-faint">—</span>;
   return (
@@ -744,181 +739,6 @@ function ExecutionTable<T>({
         </DataTable>
       </div>
     </Card>
-  );
-}
-
-const FILL_DIFFERENCE_LABELS = {
-  presence: "部分对象无成交",
-  shares: "成交量",
-  amount: "成交额",
-  weighted_price: "加权均价",
-  fees: "费用",
-  order_count: "原单数",
-  fill_count: "成交笔数",
-} satisfies Record<FillDiff["differences"][number], string>;
-
-function differenceLabels(row: FillDiff) {
-  return row.differences.map((key) => FILL_DIFFERENCE_LABELS[key]).join("、");
-}
-
-function FillDifferences({
-  reports,
-  labels,
-  period,
-  range,
-}: {
-  reports: ComparedBacktestReport[];
-  labels: readonly string[];
-  period: CommonPeriod;
-  range: string;
-}) {
-  const pagination = usePagination({ initialPageSize: 20, resetDeps: [reports] });
-  const rows = paginateItems(period.fill_diffs, pagination.page, pagination.pageSize);
-  const unitNames = new Map(reports[0]?.locked_config.units.map((u) => [u.unit_id, u.name]));
-  const byScope = reports.some((report) => report.scope_id !== "portfolio");
-  const outside = reports.flatMap(({ comparison_id }, index) =>
-    period.outside_periods[comparison_id].map((segment) => ({ ...segment, comparison_id, index })),
-  );
-  const excluded = byScope ? [] : reports.flatMap((report) =>
-    report.locked_config.units
-      .filter((unit) => !period.comparable_unit_ids.includes(unit.unit_id))
-      .map((unit) => report.summary.name + " · " + unit.name),
-  );
-  return (
-    <section aria-label="成交差异对比" className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <CardHeader
-          title="成交差异对比"
-          aside={<span className="font-mono text-2xs tabular-nums">共同完整区间 {range}</span>}
-          className="min-h-10 py-1.5"
-        />
-        {outside.length > 0 && (
-          <div className="flex flex-none flex-wrap items-center gap-x-5 gap-y-1 border-b border-border-soft bg-inset/45 px-4 py-1.5 text-2xs text-muted-foreground tabular-nums">
-            <span className="text-xs font-medium text-foreground">共同区间外</span>
-            {outside.map(({ comparison_id, index, trading_dates, order_count, fill_count }) => (
-              <span key={comparison_id + trading_dates[0]} className="inline-flex flex-wrap items-center gap-1.5">
-                <i aria-hidden className={cn("size-2 rounded-full", REPORT_SERIES_PALETTE[index]!.dotClass)} />
-                <span className="max-w-48 truncate" title={comparisonName(reports[index]!)}>{labels[index]}</span>
-                <span className="border-l border-border pl-1.5 font-mono" title={trading_dates.join("、")}>
-                  {trading_dates[0]}
-                  {trading_dates.length > 1 && <> ~ {trading_dates.at(-1)}（{trading_dates.length} 日）</>}
-                </span>
-                · 提交 {order_count} 单 · 成交 {fill_count} 笔
-              </span>
-            ))}
-          </div>
-        )}
-        {excluded.length > 0 && (
-          <p className="flex-none border-b border-border-soft px-4 py-2 text-xs text-muted-foreground">
-            以下单元在部分报告中缺失，成交不可比。{excluded.join("、")}
-          </p>
-        )}
-        {rows.length === 0 ? (
-          <p className="px-4 py-6 text-center text-xs text-muted-foreground">
-            {!byScope && period.comparable_unit_ids.length === 0
-              ? "所选报告没有标识相同的回测单元，无法比较成交。"
-              : "共同完整区间内，逐日成交汇总无差异。"}
-          </p>
-        ) : (
-          <>
-            <div className="min-h-0 flex-1 overflow-auto">
-              <DataTable containerClassName="overflow-visible" className="[&_td]:h-8">
-                <DataTableHeader>
-                  <tr>
-                    <DataTableHead>{byScope ? "交易日" : "交易日 / 单元"}</DataTableHead>
-                    <DataTableHead>证券 / 方向</DataTableHead>
-                    <DataTableHead>差异项</DataTableHead>
-                    <DataTableHead>对比对象</DataTableHead>
-                    <DataTableHead numeric>成交量</DataTableHead>
-                    <DataTableHead numeric>成交额（元）</DataTableHead>
-                    <DataTableHead numeric>加权均价（元）</DataTableHead>
-                    <DataTableHead numeric>费用（元）</DataTableHead>
-                    <DataTableHead numeric>原单数</DataTableHead>
-                    <DataTableHead numeric>成交笔数</DataTableHead>
-                  </tr>
-                </DataTableHeader>
-                {rows.map((row) => (
-                  <DataTableBody
-                    key={[row.trading_date, row.unit_id, row.security.market, row.security.code, row.side].join(":")}
-                    className="border-b border-border"
-                  >
-                    {reports.map((report, index) => {
-                      const value = row.values[report.comparison_id];
-                      return (
-                        <DataTableRow key={report.comparison_id}>
-                          {index === 0 && (
-                            <>
-                              <DataTableCell rowSpan={reports.length} className="py-2 align-top text-xs">
-                                <div className="font-mono text-foreground tabular-nums">{row.trading_date}</div>
-                                {row.unit_id && (
-                                  <div className="mt-0.5 text-2xs text-muted-foreground" title={row.unit_id}>
-                                    {unitNames.get(row.unit_id) ?? row.unit_id}
-                                  </div>
-                                )}
-                              </DataTableCell>
-                              <DataTableCell rowSpan={reports.length} className="py-2 align-top text-xs">
-                                <div className="inline-flex items-center gap-1.5">
-                                  <SecurityLabel security={row.security} />
-                                  <SidePill side={row.side} />
-                                </div>
-                              </DataTableCell>
-                              <DataTableCell rowSpan={reports.length} className="py-2 align-top text-xs">
-                                {row.split_only ? (
-                                  <Badge tone="mute">仅拆分不同 · {differenceLabels(row)}</Badge>
-                                ) : (
-                                  <div className="max-w-44 whitespace-normal leading-snug text-warn-fg">
-                                    {differenceLabels(row)}
-                                  </div>
-                                )}
-                              </DataTableCell>
-                            </>
-                          )}
-                          <DataTableCell className="max-w-64 text-xs first:pl-3.5" title={comparisonName(report)}>
-                            <span className="inline-flex max-w-full items-center gap-1.5">
-                              <i
-                                aria-hidden
-                                className={cn(
-                                  "size-2 flex-none rounded-full",
-                                  REPORT_SERIES_PALETTE[index % REPORT_SERIES_PALETTE.length]!.dotClass,
-                                )}
-                              />
-                              <span className="truncate">{labels[index]}</span>
-                            </span>
-                          </DataTableCell>
-                          {value ? (
-                            <>
-                              <DataTableCell numeric className="text-xs">{shares(value.shares)}</DataTableCell>
-                              <DataTableCell numeric className="text-xs">{yuan(value.amount)}</DataTableCell>
-                              <DataTableCell numeric className="text-xs">{roundDecimal(value.weighted_price, 6)}</DataTableCell>
-                              <DataTableCell numeric className="text-xs">{yuan(value.fees)}</DataTableCell>
-                              <DataTableCell numeric className="text-xs">{value.order_count}</DataTableCell>
-                              <DataTableCell numeric className="text-xs">{value.fill_count}</DataTableCell>
-                            </>
-                          ) : (
-                            <DataTableCell colSpan={6} className="text-center text-xs text-faint">无成交</DataTableCell>
-                          )}
-                        </DataTableRow>
-                      );
-                    })}
-                  </DataTableBody>
-                ))}
-              </DataTable>
-            </div>
-            <PaginationBar
-              className="flex-none"
-              density="compact"
-              page={pagination.page}
-              pageSize={pagination.pageSize}
-              total={period.fill_diffs.length}
-              itemCount={rows.length}
-              unitLabel="组"
-              onPageChange={pagination.setPage}
-              onPageSizeChange={pagination.setPageSize}
-            />
-          </>
-        )}
-      </Card>
-    </section>
   );
 }
 
@@ -1121,6 +941,12 @@ export function BacktestCompareView({
   });
   const sameInitialCapital = hasSameInitialCapital(active.metric_rows, reportIds);
   const sourceReports = [...new Map(data.reports.map((report) => [report.summary.report_id, report])).values()];
+  const presenceDiffCount = common
+    ? common.fill_comparisons.filter((item) => item.differences.includes("presence")).length
+    : 0;
+  const anyFillDiffCount = common
+    ? common.fill_comparisons.filter((item) => item.differences.length > 0).length
+    : 0;
   const compareTabs: { id: BacktestCompareTab; label: string; badge?: ReactNode }[] = [
     { id: "performance", label: "净值与绩效" },
     { id: "execution", label: "执行质量" },
@@ -1139,9 +965,14 @@ export function BacktestCompareView({
           {
             id: "fills" as const,
             label: "成交差异",
-            badge: (
-              <span className="font-mono text-2xs text-faint tabular-nums">{common.fill_diffs.length}</span>
-            ),
+            badge:
+              presenceDiffCount > 0 ? (
+                <span className="inline-grid h-4 min-w-4 place-items-center rounded-full border border-warn-border bg-warn-surface px-1 font-mono text-2xs leading-none font-semibold text-warn-fg tabular-nums">
+                  {presenceDiffCount}
+                </span>
+              ) : (
+                <span className="font-mono text-2xs text-faint tabular-nums">{anyFillDiffCount}</span>
+              ),
           },
         ]
       : []),
@@ -1687,7 +1518,13 @@ export function BacktestCompareView({
         )}
 
         {resolvedTab === "fills" && common && (
-          <FillDifferences reports={data.reports} labels={labels} period={common} range={commonRange} />
+          <FillComparisonSection
+            reports={data.reports}
+            labels={labels}
+            period={common}
+            range={commonRange}
+            palette={REPORT_SERIES_PALETTE}
+          />
         )}
       </div>
     </div>
